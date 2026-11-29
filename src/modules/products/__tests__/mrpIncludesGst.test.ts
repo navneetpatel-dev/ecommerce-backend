@@ -8,6 +8,7 @@ import { taxService } from '@modules/tax/tax.service';
 import { ProductVariant } from '@database/models/productVariant.model';
 import { productsRepository } from '../products.repository';
 import { productsService } from '../products.service';
+import { Product } from '@database/models/product.model';
 
 const product = {
   categoryId: '00000000-0000-4000-8000-000000000001',
@@ -25,7 +26,8 @@ describe('MRP includes GST', () => {
 
   function stub() {
     mock.method(sequelize, 'transaction', async (callback: (t: unknown) => Promise<unknown>) => callback({}));
-    mock.method(productsRepository, 'findBySlug', async () => null);
+    // Neither the name nor its address is taken.
+    mock.method(Product, 'count', async () => 0 as never);
     mock.method(categoriesService, 'assertActiveCategory', async () => undefined);
     mock.method(taxService, 'getGstRateRule', async () => ({ gstPercentage: 18, gstPriceBand: null }));
     return mock.method(productsRepository, 'create', async () => {

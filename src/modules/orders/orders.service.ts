@@ -7,6 +7,7 @@ import { assertPartPaidFor } from '@modules/suborders/subOrderTransitions';
 import { returnableOrderItemIds } from './orderReturnability';
 import { canReviewLine, orderItemReviewStates } from './orderItemReviews';
 import { ORDER_VENDOR_ATTRIBUTES } from './orderPublicAttributes';
+import { markSuspendedSellers } from './suspendedParts';
 import { sequelize } from '@database/models';
 import { OrderItem } from '@database/models/orderItem.model';
 import { Vendor } from '@database/models/vendor.model';
@@ -159,7 +160,7 @@ export class OrdersService {
       ...summary,
     };
     // A shopper reading their own order never sees the seller's figures.
-    return userId ? withoutSellerFigures(detail) : detail;
+    return userId ? withoutSellerFigures(detail) : markSuspendedSellers(detail);
   }
 
   async cancelPaidOrder(orderId: string, userId: string, isAdmin: boolean) {

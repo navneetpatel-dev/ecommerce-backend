@@ -106,8 +106,12 @@ router.patch('/:id', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISS
 // Deleting takes product.delete (the vendor and the Super Admin); product.manage alone can only archive.
 router.delete('/:id', authenticate, authorize(PERMISSIONS.PRODUCT_DELETE), checkOwnership('product'), productsController.deleteProduct);
 router.post('/:id/submit', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.submitForApproval);
+// The vendor takes their own listing off sale and puts it back (the service refuses anyone else).
+router.post('/:id/pause', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.pauseProduct);
+router.post('/:id/resume', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.resumeProduct);
 
 // Admin product approval
+router.get('/:id/review-changes', authenticate, authorize(PERMISSIONS.PRODUCT_APPROVE), productsController.getReviewChanges);
 router.post('/:id/approve', authenticate, authorize(PERMISSIONS.PRODUCT_APPROVE), validate(ApproveProductSchema), productsController.approveProduct);
 router.post('/:id/reject', authenticate, authorize(PERMISSIONS.PRODUCT_APPROVE), validate(RejectProductSchema), productsController.rejectProduct);
 router.post('/:id/archive', authenticate, authorize(PERMISSIONS.PRODUCT_MANAGE), productsController.archiveProduct);

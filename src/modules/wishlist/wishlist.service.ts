@@ -5,6 +5,8 @@ import { WishlistItem } from '@database/models/wishlistItem.model';
 import { Product } from '@database/models/product.model';
 import { PURCHASABLE_PRODUCT_INCLUDE } from '@core/catalog/purchasableInclude';
 import { markProductAboveMrp } from '@modules/tax/markAboveMrp';
+import { toShopperProduct } from '@modules/products/productPublicFields';
+import { shopperStock } from '@core/constants/stock';
 import { CartItem } from '@database/models/cartItem.model';
 import { Cart } from '@database/models/cart.model';
 import { sequelize } from '@database/models';
@@ -23,29 +25,35 @@ function mapWishlistProduct(product: Product | null | undefined) {
   const plain = toPlain<PlainProduct>(product);
   const primaryImage =
     plain.images?.find((img) => img.isPrimary)?.url || plain.images?.[0]?.url || '';
-  const variants = (plain.variants ?? []).map((variant) => ({
-    ...variant,
-    price: Number(variant.price ?? 0),
-    stock: Number(variant.stock ?? 0),
-  }));
-  const stockFromVariants = variants.reduce((sum: number, variant: { stock: number }) => sum + variant.stock, 0);
+  // Only options that may be sold (within the MRP) make a saved product available.
+  const sellable = (plain.variants ?? []).filter((variant) => !(variant as { aboveMrp?: boolean }).aboveMrp);
+  const stockFromVariants = sellable.reduce((sum: number, variant) => sum + Number(variant.stock ?? 0), 0);
   const vendor = plain.vendor ?? plain.Vendor ?? null;
   const stock = Number(plain.stock ?? stockFromVariants);
   const basePrice = roundMoney(plain.basePrice);
   // The GST-inclusive price customers see; the MRP includes GST, so "% off" uses it.
   const displayPrice = plain.displayPrice != null ? roundMoney(plain.displayPrice) : basePrice;
-  const variantPrices = variants.map((variant: { price: number }) => variant.price);
-  const priceRangeMax = variantPrices.length ? roundMoney(Math.max(...variantPrices)) : basePrice;
+  const variantPrices = sellable.map((variant) => Number(variant.price ?? 0));
+  const priceRangeMax = variantPrices.length ? roundMoney(Math.max(basePrice, ...variantPrices)) : basePrice;
   const compareAtPrice = plain.compareAtPrice == null ? null : roundMoney(plain.compareAtPrice);
   const { isAvailable, unavailableReason } = resolveItemAvailability({
     product: plain,
     vendor,
     stock,
     quantity: 1,
+    removed: Boolean(product.deletedAt),
   });
+  // A shopper's view: none of the team's fields.
+  const { deletedAt: _deletedAt, ...shown } = toShopperProduct(plain) as typeof plain & { deletedAt?: unknown };
+
+  const variants = ((shown.variants ?? []) as Array<{ price?: unknown; stock?: unknown }>).map((variant) => ({
+    ...variant,
+    price: Number(variant.price ?? 0),
+    stock: Number(variant.stock ?? 0),
+  }));
 
   return {
-    ...plain,
+    ...shown,
     variants,
     basePrice,
     displayPrice,
@@ -55,7 +63,7 @@ function mapWishlistProduct(product: Product | null | undefined) {
     priceRangeMax,
     hasPriceRange: priceRangeMax > basePrice,
     avgRating: Number(plain.avgRating ?? 0),
-    stock,
+    stock: shopperStock(stock),
     imageUrl: primaryImage,
     isWishlisted: true,
     vendor: vendor
@@ -78,12 +86,13 @@ export class WishlistService {
       return { items: [] };
     }
 
-    // Unscoped product/vendor — report availability instead of silently dropping rows.
+    // Unscoped product/vendor, deleted ones included — report availability instead of silently dropping rows.
     const items = await WishlistItem.findAll({
       where: { wishlistId: wishlist.id },
       include: [{
         model: Product,
         as: 'product',
+        paranoid: false,
         include: ['images', 'variants', ...PURCHASABLE_PRODUCT_INCLUDE],
       }],
     });
@@ -99,7 +108,7 @@ export class WishlistService {
         const priceAtAdd = roundMoney(plain.priceAtAdd);
         // The saved price is before GST; the drop is shown in the GST-inclusive prices
         // the customer sees.
-        const priceDropAmount = product
+        const priceDropAmount = product && !(item as WishlistItem & { product?: Product }).product?.deletedAt
           ? wishlistPriceDrop(
               priceWithRuleGst(await ruleFor(product.categoryId), priceAtAdd),
               product.displayPrice,

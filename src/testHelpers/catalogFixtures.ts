@@ -30,7 +30,7 @@ let sequence = 0;
 /** A short unique suffix for names, slugs and SKUs. */
 export const unique = () => `${Date.now().toString(36)}${process.pid.toString(36)}${(sequence += 1)}`;
 
-async function createActor(role: RoleName, vendorId: string | null = null): Promise<Actor> {
+export async function createActor(role: RoleName, vendorId: string | null = null): Promise<Actor> {
   const roleRow = await Role.findOne({ where: { name: role } });
   if (!roleRow) throw new Error(`role ${role} is missing: run the migrations and seeders`);
   const email = `fx-${unique()}@example.invalid`;
@@ -73,7 +73,8 @@ async function createVendor(): Promise<TestVendor> {
 
 export async function startCatalogWorld() {
   const { app } = await import('../app');
-  const server: Server = app.listen(0);
+  // On the address the calls use, so the port picked cannot belong to another local program.
+  const server: Server = app.listen(0, '127.0.0.1');
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 
@@ -136,6 +137,11 @@ export async function startCatalogWorld() {
     return { id, name, categoryId, variantId: variant.data.id as string, imageId: image.data.id as string, slug: created.data.slug as string };
   }
 
+  /** A moderator's approval, as after a vendor's pricing change to an approved listing. */
+  async function approve(productId: string) {
+    expectStatus(await call('POST', `/products/${productId}/approve`, admin, {}), 200, 'approve');
+  }
+
   async function liveProduct(vendor: TestVendor, options: Parameters<typeof draftProduct>[1] = {}) {
     const product = await draftProduct(vendor, options);
     expectStatus(await call('POST', `/products/${product.id}/submit`, vendor.owner), 200, 'submit');
@@ -146,7 +152,7 @@ export async function startCatalogWorld() {
 
   return {
     base, call, a, b, admin, customer, addressId: String(address.id),
-    category, draftProduct, liveProduct, expectStatus, createActor, createVendor,
+    category, draftProduct, liveProduct, approve, expectStatus, createActor, createVendor,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     requestId: () => randomUUID(),
   };

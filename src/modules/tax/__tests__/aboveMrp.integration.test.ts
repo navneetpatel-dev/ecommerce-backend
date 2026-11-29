@@ -26,7 +26,7 @@ describe('nothing sells above its MRP (bug 10)', { skip: SKIP_ON_DEV_DB }, () =>
   async function taxedProduct() {
     const category = await world.category();
     const rule = world.expectStatus(
-      await world.call('POST', '/tax/rules', world.admin, { categoryId: category.id, gstPercentage: 5 }), 201, 'rule',
+      await world.call('POST', '/tax/rules', world.admin, { categoryId: category.id, gstPercentage: 5, reason: 'Set for this test' }), 201, 'rule',
     ).data;
     const name = `Mrp Probe ${unique()}`;
     const product = await world.liveProduct(world.a, { categoryId: category.id, name, price: 100 });
@@ -35,11 +35,13 @@ describe('nothing sells above its MRP (bug 10)', { skip: SKIP_ON_DEV_DB }, () =>
       await world.call('POST', `/products/${product.id}/variants`, world.a.owner, { sku: `DEAR-${unique()}`, price: 150, stock: 5 }),
       201, 'variant',
     ).data;
+    // The vendor's new MRP and option are pricing changes: on sale again once approved.
+    await world.approve(product.id);
     return { ...product, category, rule, dearId: dear.id as string };
   }
   /** Changing the rule refreshes in the background; the test runs the same refresh and waits for it. */
   async function raiseGst(ruleId: string, gstPercentage: number) {
-    world.expectStatus(await world.call('PATCH', `/tax/rules/${ruleId}`, world.admin, { gstPercentage }), 200, 'raise');
+    world.expectStatus(await world.call('PATCH', `/tax/rules/${ruleId}`, world.admin, { gstPercentage, reason: 'Raised for this test' }), 200, 'raise');
     await refreshAllProductDisplayPrices();
   }
 
@@ -72,15 +74,20 @@ describe('nothing sells above its MRP (bug 10)', { skip: SKIP_ON_DEV_DB }, () =>
     assert.equal(add.error?.code, 'ITEM_ABOVE_MRP', add.text);
     assert.equal((await world.call('POST', '/cart/items', world.customer, { variantId: product.variantId, quantity: 1 })).status, 201);
 
-    const told = sent.filter((entry) => entry.type === 'PRODUCT_ABOVE_MRP' && entry.userId === world.a.owner.id);
+    const toldNow = () => sent.filter((entry) => entry.type === 'PRODUCT_ABOVE_MRP' && entry.userId === world.a.owner.id);
+    // The refresh the rule change started may be the one that sends it, once it has been through
+    // the whole catalog, which can be after this test's own refresh.
+    for (let tries = 0; tries < 300 && !toldNow().length; tries += 1) await new Promise((resolve) => setTimeout(resolve, 100));
+    const told = toldNow();
     assert.equal(told.length, 1, 'one email to the vendor');
     await refreshAllProductDisplayPrices();
     assert.equal(sent.filter((entry) => entry.type === 'PRODUCT_ABOVE_MRP' && entry.userId === world.a.owner.id).length, 1);
   });
 
-  it('hides a listing whose every option is above the MRP, until the vendor corrects it', async () => {
+  it("hides a listing whose every option is above the MRP, until the vendor's correction is approved", async () => {
     const product = await taxedProduct();
     await world.call('PATCH', `/products/${product.id}`, world.a.owner, { compareAtPrice: 158 });
+    await world.approve(product.id);
     await raiseGst(product.rule.id, 80);
 
     assert.equal((await world.call('GET', `/products/${product.id}`, world.customer)).status, 404);
@@ -91,6 +98,7 @@ describe('nothing sells above its MRP (bug 10)', { skip: SKIP_ON_DEV_DB }, () =>
     // The vendor still sees it and can fix it.
     assert.equal((await world.call('GET', `/products/${product.id}`, world.a.owner)).data.aboveMrp, true);
     world.expectStatus(await world.call('PATCH', `/products/${product.id}`, world.a.owner, { compareAtPrice: 300 }), 200, 'fix');
+    await world.approve(product.id);
     assert.equal((await world.call('GET', `/products/${product.id}`, world.customer)).status, 200);
   });
 });

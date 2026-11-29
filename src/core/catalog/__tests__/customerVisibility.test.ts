@@ -53,14 +53,13 @@ describe('resolveItemAvailability stock reasons (B-66)', () => {
 
 describe('a product is off sale outside an active category', () => {
   const vendor = { status: VENDOR_STATUS.APPROVED, kycVerified: true };
-  const live = { status: PRODUCT_STATUS.LIVE, name: 'Mug', Category: { status: 'ACTIVE' } };
+  const live = { status: PRODUCT_STATUS.LIVE, Category: { status: 'ACTIVE' } };
 
-  it('refuses an archived category, a missing one and a seed placeholder', () => {
+  it('refuses an archived category and a missing one', () => {
     assert.equal(isProductCustomerVisible(live, vendor), true);
     for (const product of [
       { ...live, Category: { status: 'ARCHIVED' } },
       { ...live, Category: undefined },
-      { ...live, name: 'Seed Mug' },
     ]) {
       assert.equal(isProductCustomerVisible(product, vendor), false);
       assert.equal(

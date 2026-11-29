@@ -33,6 +33,13 @@ export class Product extends Model<InferAttributes<Product>, InferCreationAttrib
   declare status: ProductStatus;
   declare approvedById: string | null;
   declare rejectionNote: string | null;
+  /** When it was last sent for approval, and when that was decided (null while waiting). */
+  declare submittedAt: CreationOptional<Date | null>;
+  declare reviewedAt: CreationOptional<Date | null>;
+  /** Set while the vendor has it paused, including while a change to it is back in review. */
+  declare pausedAt: CreationOptional<Date | null>;
+  /** Why the platform archived it. */
+  declare archiveReason: CreationOptional<string | null>;
   /** Created by the platform on the vendor's behalf (assisted listing). */
   declare listedByPlatform: CreationOptional<boolean>;
   /** How the vendor agreed to a platform submission (recorded when an admin submits on their behalf). */
@@ -65,7 +72,6 @@ export class Product extends Model<InferAttributes<Product>, InferCreationAttrib
     Product.addScope('customerVisible', {
       where: {
         status: PRODUCT_STATUS.LIVE,
-        name: { [Op.notILike]: 'Seed %' },
         // False while at least one price it sells at is within the MRP.
         aboveMrp: false,
         // A column condition, not raw SQL on "Product": Sequelize qualifies it with
@@ -120,6 +126,10 @@ export const initProductModel = (sequelize: Sequelize) => {
       },
       approvedById: { type: DataTypes.UUID, allowNull: true },
       rejectionNote: { type: DataTypes.TEXT, allowNull: true },
+      submittedAt: { type: DataTypes.DATE, allowNull: true },
+      reviewedAt: { type: DataTypes.DATE, allowNull: true },
+      pausedAt: { type: DataTypes.DATE, allowNull: true },
+      archiveReason: { type: DataTypes.TEXT, allowNull: true },
       listedByPlatform: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       vendorConsentNote: { type: DataTypes.TEXT, allowNull: true },
       tags: { type: DataTypes.ARRAY(DataTypes.STRING), defaultValue: [] },

@@ -16,6 +16,7 @@ import {
   S3_ENTITY_TYPES,
 } from '@core/s3';
 import type { CreatePromoBannerRequest, UpdatePromoBannerRequest } from './homepage.dto';
+import { categoriesService } from '@modules/categories/categories.service';
 
 type SerializedPromoBanner = {
   id: string;
@@ -25,6 +26,8 @@ type SerializedPromoBanner = {
   linkTargetId: string | null;
   linkUrl: string | null;
   linkSlug: string | null;
+  /** Category banners: the full `a/b/c` path of the category page. */
+  linkPath: string | null;
   startDate: Date | null;
   endDate: Date | null;
   status: PromoBanner['status'];
@@ -35,7 +38,7 @@ type SerializedPromoBanner = {
 
 function serializeBanner(
   banner: PromoBanner,
-  extras?: { linkSlug?: string | null },
+  extras?: { linkSlug?: string | null; linkPath?: string | null },
 ): SerializedPromoBanner {
   const plain = banner.get({ plain: true });
   return {
@@ -46,6 +49,7 @@ function serializeBanner(
     linkTargetId: plain.linkTargetId,
     linkUrl: plain.linkUrl,
     linkSlug: extras?.linkSlug ?? null,
+    linkPath: extras?.linkPath ?? null,
     startDate: plain.startDate,
     endDate: plain.endDate,
     status: plain.status,
@@ -140,7 +144,11 @@ export async function getActiveBanners() {
     }
     if (await isLinkTargetVisible(banner.linkType, banner.linkTargetId)) {
       const linkSlug = await resolveLinkSlug(banner.linkType, banner.linkTargetId);
-      visible.push(serializeBanner(banner, { linkSlug }));
+      const isCategory = banner.linkType === PROMO_BANNER_LINK_TYPE.CATEGORY;
+      const linkPath = isCategory ? await categoriesService.browsePath(banner.linkTargetId!) : null;
+      // A category under an archived parent has no page to open.
+      if (isCategory && !linkPath) continue;
+      visible.push(serializeBanner(banner, { linkSlug, linkPath }));
     }
   }
   return visible;

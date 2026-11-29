@@ -8,7 +8,10 @@ import { ProductVariant } from '@database/models/productVariant.model';
 import { productActor } from '@modules/products/productActor';
 import { recordStockEdit } from '@modules/products/productAdminChanges';
 import { cancelStockAlertByToken } from './stockAlerts.service';
-import { LowStockQuerySchema } from './inventory.dto';
+import { LowStockQuerySchema, StockHistoryQuerySchema, StockListQuerySchema } from './inventory.dto';
+import { listStock } from './stockList';
+import { stockHistory } from './stockHistory';
+import { myStockAlerts } from './myStockAlerts';
 
 export const getLowStock = asyncHandler(async (req: Request, res: Response) => {
   const query = LowStockQuerySchema.parse(req.query);
@@ -17,6 +20,19 @@ export const getLowStock = asyncHandler(async (req: Request, res: Response) => {
   const vendorId = req.user!.vendorId ?? query.vendorId;
   const { rows, pagination } = await inventoryService.getLowStock({ ...query, vendorId });
   res.json(ok(rows, { pagination }));
+});
+
+export const getStock = asyncHandler(async (req: Request, res: Response) => {
+  const query = StockListQuerySchema.parse(req.query);
+  // As for low stock: a vendor only ever sees its own.
+  const { variants, criticalUnits, pagination } = await listStock({ ...query, vendorId: req.user!.vendorId ?? query.vendorId });
+  res.json(ok(variants, { pagination, criticalUnits }));
+});
+
+export const getStockHistory = asyncHandler(async (req: Request, res: Response) => {
+  const { page, limit } = StockHistoryQuerySchema.parse(req.query);
+  const { movements, pagination } = await stockHistory(req.params.variantId!, page, limit, req.user!);
+  res.json(ok(movements, { pagination }));
 });
 
 export const updateStock = asyncHandler(async (req: Request, res: Response) => {
@@ -40,6 +56,10 @@ export const deleteStockAlert = asyncHandler(async (req: Request, res: Response)
   const isAdmin = await userHasPermission(req.user, PERMISSIONS.PRODUCT_MANAGE);
   await inventoryService.deleteStockAlert(req.params.id!, { userId: req.user!.id, isAdmin });
   res.json(ok({ success: true }));
+});
+
+export const listMyStockAlerts = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await myStockAlerts(req.user!.id)));
 });
 
 export const cancelStockAlert = asyncHandler(async (req: Request, res: Response) => {

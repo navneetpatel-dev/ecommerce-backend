@@ -1,4 +1,6 @@
 import type { Transaction } from 'sequelize';
+import { deleteS3ObjectByUrl } from '@core/s3';
+import { hasBeenOrdered } from './soldImages';
 import { isS3Configured } from '@config/s3';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { MAX_PRODUCT_IMAGES } from '@core/constants/product';
@@ -6,8 +8,16 @@ import { ValidationError } from '@core/errors/ValidationError';
 import { NOT_AN_UPLOAD, isOwnStorageUrl } from '@core/s3/ownStorageUrl';
 import { ProductImage } from '@database/models/productImage.model';
 
-/** Whether uploads can be verified at all (a seam so tests can switch it). */
-export const mediaStorage = { configured: () => isS3Configured() };
+/** The file store, as products use it (a seam so tests can switch it). */
+export const mediaStorage = { configured: () => isS3Configured(), remove: (url: string) => deleteS3ObjectByUrl(url) };
+
+/**
+ * Removes a picture's file once nothing shows it. A product that has been ordered keeps its
+ * files: order emails already sent link to them.
+ */
+export async function removeProductImageFile(productId: string, url: string): Promise<void> {
+  if (!(await hasBeenOrdered(productId))) await mediaStorage.remove(url);
+}
 
 type MediaPurpose = 'images' | 'video' | 'size-chart';
 

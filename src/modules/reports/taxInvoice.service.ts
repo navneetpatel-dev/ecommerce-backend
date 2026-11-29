@@ -1,3 +1,4 @@
+import { asHsnCode } from '@core/constants/tax';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { ValidationError } from '@core/errors/ValidationError';
@@ -78,7 +79,7 @@ async function hsnMapForOrder(order: InvoiceOrder): Promise<Map<string, string>>
     for (const item of sub.items ?? []) {
       const product = item.variant?.product;
       if (!product) continue;
-      let hsn = product.hsnCode?.trim() || null;
+      let hsn = asHsnCode(product.hsnCode);
       if (!hsn) {
         const key = product.categoryId ?? '';
         if (!byCategory.has(key)) {

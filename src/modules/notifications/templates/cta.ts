@@ -29,7 +29,7 @@ const RETURN_TYPES = new Set<NotificationType>([
 const VENDOR_TYPES = new Set<NotificationType>([
   'VENDOR_APPROVED', 'VENDOR_NEW_ORDER', 'LOW_STOCK_ALERT', 'PAYOUT_PROCESSED', 'PAYOUT_PAID', 'PAYOUT_FAILED',
   'PRODUCT_APPROVED', 'PRODUCT_REJECTED', 'PRODUCT_LISTED_BY_PLATFORM', 'PRODUCT_UPDATED_BY_PLATFORM',
-  'PRODUCT_SUBMITTED_BY_PLATFORM', 'PRODUCT_ABOVE_MRP', 'COUPON_APPROVED', 'COUPON_REJECTED', 'COUPON_USAGE_LIMIT', 'COUPON_EXPIRING', 'KYC_DOCUMENT_RECEIVED',
+  'PRODUCT_SUBMITTED_BY_PLATFORM', 'PRODUCT_ABOVE_MRP', 'PRODUCT_ARCHIVED_BY_PLATFORM', 'PRODUCT_CATEGORY_ARCHIVED', 'VENDOR_TAX_RATE_CHANGED', 'COUPON_APPROVED', 'COUPON_REJECTED', 'COUPON_USAGE_LIMIT', 'COUPON_EXPIRING', 'KYC_DOCUMENT_RECEIVED',
   'KYC_DOCUMENT_APPROVED', 'KYC_PENDING_REMINDER', 'VENDOR_RETURN_REQUESTED',
   'VENDOR_NEW_QUESTION', 'VENDOR_NEW_REVIEW', 'COMMISSION_INVOICE_READY', 'VENDOR_WEEKLY_SUMMARY',
 ]);
@@ -108,6 +108,7 @@ export function defaultCta(type: NotificationType, data: EmailTemplateData): { l
     case 'ADMIN_RETURN_ESCALATION':
       return { label: EMAIL_COPY.ctaOpenAdmin, url: action(`${base}/admin/returns`) };
     case 'ADMIN_VENDOR_PRODUCT_EDITED':
+    case 'ADMIN_PRODUCT_REVIEW_REQUESTED':
       return { label: EMAIL_COPY.ctaOpenAdmin, url: action(`${base}/admin/products?search=${encodeURIComponent(str(data, 'productName'))}`) };
     case 'ADMIN_NEW_BUG_REPORT':
       return { label: EMAIL_COPY.ctaViewBugReport, url: action(`${base}/admin/bug-reports/${str(data, 'bugReportId')}`) };

@@ -69,6 +69,7 @@ export class ReturnRequest extends Model<InferAttributes<ReturnRequest>, InferCr
   declare disputeResolvedBy: CreationOptional<string | null>;
   declare disputeResolutionNotes: CreationOptional<string | null>;
   declare type: CreationOptional<ReturnType>;
+  declare replacementReservedAt: CreationOptional<Date | null>;
   declare replacementDeliveredAt: CreationOptional<Date | null>;
   declare resolvedById: string | null;
   declare resolvedAt: Date | null;
@@ -152,6 +153,7 @@ export const initReturnRequestModel = (sequelize: Sequelize) => {
       disputeResolvedBy: { type: DataTypes.UUID, allowNull: true },
       disputeResolutionNotes: { type: DataTypes.TEXT, allowNull: true },
       type: { type: DataTypes.ENUM(...RETURN_TYPE_VALUES), allowNull: false, defaultValue: RETURN_TYPE.REFUND },
+      replacementReservedAt: { type: DataTypes.DATE, allowNull: true },
       replacementDeliveredAt: { type: DataTypes.DATE, allowNull: true },
       resolvedById: { type: DataTypes.UUID, allowNull: true },
       resolvedAt: { type: DataTypes.DATE, allowNull: true },

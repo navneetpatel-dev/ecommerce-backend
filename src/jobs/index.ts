@@ -13,6 +13,7 @@ import {
   stopS3OrphanCleanupWorker,
 } from './s3OrphanCleanup.processor';
 import { scheduleWeeklyReportsJob } from './scheduledReports.processor';
+import { refreshPricesOnStart } from './priceRefresh';
 
 let emailWorkers: Worker[] = [];
 let reportExportWorker: Worker | null = null;
@@ -34,6 +35,7 @@ export async function startBackgroundWorkers(): Promise<void> {
   }
 
   startNotificationScheduler();
+  void refreshPricesOnStart();
   startEmailSweeper();
   startProductAffinityScheduler();
   workersStarted = true;

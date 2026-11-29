@@ -62,6 +62,7 @@ import { notifyOrderConfirmed } from '@modules/notifications/orderNotifications'
 import { notificationsService } from '@modules/notifications/notifications.service';
 import { buildCheckoutOrderTotals, resolveShippingDisplayKey, resolveTaxDisplayKey } from './checkoutOrderTotals';
 import { lockAndRecheckCart } from './lockAndRecheckCart';
+import { soldTerms } from '@modules/returns/returnWindow';
 import { assertCartItemsAvailable, isLineSellable, loadUserCart, type CartWithItems } from './userCart';
 import { assertExpectedGrandTotal } from './checkoutTotalCheck';
 import { confirmIfPaidAtGateway, paidCannotCancel } from './pendingPaymentGuard';
@@ -78,9 +79,10 @@ import { isIntraStateSupply } from '@modules/pricing/gstPlaceOfSupply';
 import { tdsRateForSale } from '@modules/pricing/tds194o';
 import { preGstCouponBreakdown } from './couponUsageAmounts';
 import { discardUnreachedOrder } from './paymentProviderErrors';
-import { withActualLineShares, withActualSavings } from './actualCouponSavings';
+import { withActualLineShares, withActualSavings, totalSaving } from './actualCouponSavings';
 import { taxService } from '@modules/tax/tax.service';
 import { orderReference } from '@modules/orders/orderReference';
+import { changeStock } from '@modules/inventory/stockLedger';
 
 /** Flat platform fee for checkout-time gift wrapping (v1: hardcoded, not vendor-specific). */
 export const GIFT_WRAP_FEE_RUPEES = 49;
@@ -329,7 +331,8 @@ export class CheckoutService {
       walletAmountToUse,
       amountDue,
       maxWalletApplicable,
-      appliedCoupon: applied,
+      // The coupons' figures are what they really take off the bill.
+      appliedCoupon: applied && { ...applied, discount: totalSaving(withActualSavings(appliedCoupons, actualLineDiscountPaise)) },
       appliedCoupons: withActualSavings(appliedCoupons, actualLineDiscountPaise),
       codAvailable,
     };
@@ -647,6 +650,7 @@ export class CheckoutService {
               subOrderId: subOrder.id,
               variantId: item.variantId,
               productName: item.variant.product.name,
+              ...(await soldTerms(item.variant.product.categoryId, { transaction: t, defaultDays: settings.defaultReturnWindow })),
               quantity: item.quantity,
               lineSubtotal: lineRupees.lineSubtotal,
               lineTotal: lineTotal(lineRupees.taxableAmount, lineRupees.tax.total),
@@ -667,10 +671,8 @@ export class CheckoutService {
           const hsnCode = await taxService.resolveHsnCode(item.variant.product);
           invoiceLines.push(taxInvoiceSnapshotLine(orderItem.id, linePaise, hsnCode));
 
-          await item.variant.decrement('stock', {
-            by: item.quantity,
-            transaction: t,
-          });
+          const sale = { reason: 'ORDER_PLACED', actorId: userId, referenceType: 'Order', referenceId: orderRow.id } as const;
+          await changeStock(item.variantId, -item.quantity, sale, t);
         }
         // The vendor's invoice is for the goods: value of supply + GST (the shipping on
         // this part is on the platform's shipping invoice). A coupon the platform funds is
@@ -891,7 +893,8 @@ export class CheckoutService {
       for (const subOrder of order.subOrders ?? []) {
         for (const item of subOrder.items ?? []) {
           restoreLines.push({ variantId: item.variantId, quantity: item.quantity });
-          await restoreStock(item.variantId, item.quantity, t);
+          const undone = { reason: 'ORDER_CANCELLED', actorId: userId, referenceType: 'Order', referenceId: order.id } as const;
+          await restoreStock(item.variantId, item.quantity, undone, t);
         }
 
         await subOrder.update({ status: ORDER_STATUS.CANCELLED }, { transaction: t });

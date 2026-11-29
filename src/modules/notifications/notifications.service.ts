@@ -15,6 +15,10 @@ function todayBucket(): string {
 
 import { broadcastService, type BroadcastInput, type BroadcastSendResult } from './broadcast.service';
 
+type ReviewedProduct = { id: string; status?: string; reviewedAt?: Date | string | null };
+const decisionReference = (product: ReviewedProduct) =>
+  `${product.id}:${product.reviewedAt ? new Date(product.reviewedAt).getTime() : 0}`;
+
 export class NotificationsService {
   async listLogs(filters: ListNotificationLogsQuery = {}) {
     const where: Record<string | symbol, unknown> = {};
@@ -327,13 +331,17 @@ export class NotificationsService {
     });
   }
 
-  sendProductApproved(userId: string, productId: string, templateData: EmailTemplateData = {}) {
+  /** A listing can be reviewed again and again, so each decision is its own email. */
+  sendProductApproved(userId: string, product: ReviewedProduct, templateData: EmailTemplateData = {}) {
     return this.enqueue({
       userId,
       type: 'PRODUCT_APPROVED',
       referenceType: 'Product',
-      referenceId: productId,
-      templateData,
+      referenceId: decisionReference(product),
+      templateData: {
+        availability: product.status === 'PAUSED' ? 'It is still paused: resume it when you are ready to sell.' : 'It is now on sale.',
+        ...templateData,
+      },
     });
   }
 
@@ -370,12 +378,12 @@ export class NotificationsService {
     });
   }
 
-  sendProductRejected(userId: string, productId: string, templateData: EmailTemplateData = {}) {
+  sendProductRejected(userId: string, product: ReviewedProduct, templateData: EmailTemplateData = {}) {
     return this.enqueue({
       userId,
       type: 'PRODUCT_REJECTED',
       referenceType: 'Product',
-      referenceId: productId,
+      referenceId: decisionReference(product),
       templateData,
     });
   }
@@ -456,12 +464,13 @@ export class NotificationsService {
     });
   }
 
-  sendPriceDropAlert(userId: string, productId: string, templateData: EmailTemplateData = {}) {
+  /** `referenceId` names the product and the price, so each price is announced once. */
+  sendPriceDropAlert(userId: string, referenceId: string, templateData: EmailTemplateData = {}) {
     return this.enqueue({
       userId,
       type: 'PRICE_DROP_ALERT',
       referenceType: 'Product',
-      referenceId: `${productId}:${todayBucket()}`,
+      referenceId,
       templateData,
       urgency: 'marketing',
     });

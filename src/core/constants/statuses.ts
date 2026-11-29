@@ -38,6 +38,8 @@ export const PRODUCT_STATUS = {
   DRAFT: 'DRAFT',
   PENDING_APPROVAL: 'PENDING_APPROVAL',
   LIVE: 'LIVE',
+  /** Approved, taken off sale by its vendor, who can put it back without a review. */
+  PAUSED: 'PAUSED',
   REJECTED: 'REJECTED',
   ARCHIVED: 'ARCHIVED',
 } as const;

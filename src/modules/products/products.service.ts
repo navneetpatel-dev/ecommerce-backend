@@ -5,10 +5,6 @@ import { AppError } from '@core/errors/AppError';
 import { PRODUCT_STATUS, REVIEW_STATUS } from '@core/constants/statuses';
 import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
-import {
-  deleteS3ObjectByUrl,
-  deleteS3ObjectIfReplaced,
-} from '@core/s3';
 import { productsRepository } from './products.repository';
 import { Category } from '@database/models/category.model';
 import { Vendor } from '@database/models/vendor.model';
@@ -33,10 +29,11 @@ import { taxService } from '@modules/tax/tax.service';
 import { isAboveMrp, priceWithRuleGst } from '@modules/tax/gstPricing';
 import { roundMoney, toPaise } from '@modules/pricing/money';
 import { gstRateForPieces } from '@modules/pricing/pricing.engine';
-import { CreateProductSchema } from './products.dto';
+import { importProducts } from './productImport';
+import { byCreation } from './listingRules';
 import { submitProductForApproval } from './productSubmission';
 import { assertApproverIndependent } from './productApprovalRules';
-import { assertCanAddImage, assertProductMediaUrl, assertProductMediaUrls } from './productMediaRules';
+import { assertCanAddImage, assertProductMediaUrl, assertProductMediaUrls, removeProductImageFile } from './productMediaRules';
 import {
   assertMrpCoversGstPrices,
   refreshProductDisplayPrice,
@@ -44,7 +41,11 @@ import {
   syncProductBasePrice,
 } from './productPricingState';
 import { addVariant, deleteVariant, updateVariant } from './productVariants.service';
-import { assertNotLastOfListing, deletedSlug } from './listingRules';
+import { assertNotLastOfListing, assertPriceIsEditable, deletedSlug, offSaleReason } from './listingRules';
+import { assertNameFreeForSeller, productSlugFor } from './productNames';
+import { archiveProduct, assertCategoryOpen, pauseProduct, resumeProduct, unarchiveProduct } from './productListingState';
+import { changedPricingFields } from './productPricingRules';
+import { announceNewOptions, isApprovedListing, productPricingChanges, sendBackForReview } from './productReview';
 import { forViewer, toShopperProduct, TEAM_VENDOR_ATTRIBUTES } from './productPublicFields';
 import type {
   CreateProductRequest,
@@ -52,7 +53,6 @@ import type {
   GetProductsQuery,
   RejectProductRequest,
   AddImageRequest,
-  BulkImportRowResult,
 } from './products.dto';
 import { toPlain } from '@core/repository/toPlain';
 import type { PlainProduct } from '@core/catalog/productRelations';
@@ -76,7 +76,8 @@ export function mapProductResponse(product: Product, reviewCount = 0) {
     plain.images?.find((img) => img.isPrimary)?.url || plain.images?.[0]?.url || plain.imageUrl || '';
   // Each variant's GST-inclusive price and "% off" need its tax rule, so the product page
   // (mapDetailResponse) adds them.
-  const variants = (plain.variants ?? []).map((variant) => ({
+  // In the order they were added: an unordered join reshuffles them after every save.
+  const variants = [...(plain.variants ?? [])].sort(byCreation).map((variant) => ({
     ...variant,
     price: Number(variant.price ?? 0),
     stock: Number(variant.stock ?? 0),
@@ -121,6 +122,7 @@ export function mapProductResponse(product: Product, reviewCount = 0) {
     imageUrl: primaryImage,
     vendor: plain.vendor ?? plain.Vendor ?? null,
     category: plain.category ?? plain.Category ?? null,
+    offSaleReason: offSaleReason(plain.status, plain.category ?? plain.Category),
     categoryName: plain.category?.name ?? plain.Category?.name ?? plain.categoryName,
     vendorName:
       plain.vendor?.businessName ?? plain.Vendor?.businessName ?? plain.vendorName ?? null,
@@ -196,6 +198,9 @@ async function mapDetailResponse(product: Product, reviewCount = 0) {
   return {
     ...mapped,
     ...productDisplay,
+    secondaryCategories: await Promise.all(
+      mapped.secondaryCategories.map(async (category) => ({ ...category, path: await categoriesService.browsePath(category.id) })),
+    ),
     variants,
     vendor,
     vendorFreeShippingThreshold,
@@ -251,13 +256,10 @@ export class ProductsService {
     // Every product has a seller: orders, invoices, commission and payouts are all filed under one.
     if (!vendorId) throw new ValidationError(ERROR_MESSAGES.PRODUCT_VENDOR_REQUIRED);
     const id = await sequelize.transaction(async (t) => {
-      const slug = generateSlug(data.name);
       const { secondaryCategoryIds = [], ...productFields } = data;
 
-      const existing = await productsRepository.findBySlug(slug);
-      if (existing) {
-        throw new ValidationError(ERROR_MESSAGES.PRODUCT_NAME_EXISTS);
-      }
+      await assertNameFreeForSeller(vendorId, data.name, null, t);
+      const slug = await productSlugFor(generateSlug(data.name), null, t);
 
       assertProductMediaUrls(data);
       await categoriesService.assertActiveCategory(data.categoryId, t);
@@ -281,40 +283,9 @@ export class ProductsService {
     return this.getProductById(id);
   }
 
-  /**
-   * Synchronous vendor CSV bulk import. Each row is validated against
-   * CreateProductSchema and created independently (via the same createProduct
-   * path as the single-product endpoint) so one bad row doesn't abort the batch.
-   */
-  async bulkImportProducts(
-    vendorId: string | null,
-    rows: Record<string, unknown>[],
-  ): Promise<BulkImportRowResult[]> {
-    const results: BulkImportRowResult[] = [];
-
-    for (let i = 0; i < rows.length; i++) {
-      const rowNumber = i + 2; // +1 for 0-index, +1 for the header row
-      const parsed = CreateProductSchema.safeParse(rows[i]);
-
-      if (!parsed.success) {
-        results.push({
-          row: rowNumber,
-          success: false,
-          error: parsed.error.issues.map((issue) => issue.message).join('; '),
-        });
-        continue;
-      }
-
-      try {
-        const product = await this.createProduct(vendorId, parsed.data);
-        results.push({ row: rowNumber, success: true, productId: product.id });
-      } catch (err) {
-        const message = err instanceof AppError ? err.message : 'Failed to create product';
-        results.push({ row: rowNumber, success: false, error: message });
-      }
-    }
-
-    return results;
+  /** Vendor CSV bulk import (see `productImport.ts`). */
+  bulkImportProducts(vendorId: string, actorId: string, rows: Record<string, unknown>[]) {
+    return importProducts(this, vendorId, actorId, rows);
   }
 
   /**
@@ -500,7 +471,7 @@ export class ProductsService {
     data: UpdateProductRequest,
     opts: { actorId?: string } = {},
   ) {
-    await sequelize.transaction(async (t) => {
+    const afterCommit = await sequelize.transaction(async (t) => {
       const product = await productsRepository.findById(id, { transaction: t });
       if (!product) throw new NotFoundError('Product');
 
@@ -510,6 +481,9 @@ export class ProductsService {
 
       const { secondaryCategoryIds, ...productFields } = data;
       assertProductMediaUrls(productFields, product);
+      await assertPriceIsEditable(product, productFields.basePrice, t);
+      // What the vendor changes about the pricing, read before the row is written.
+      const reviewed = vendorId ? productPricingChanges(product, productFields, changedPricingFields(product, productFields)) : [];
 
       if (productFields.categoryId) {
         await categoriesService.assertActiveCategory(productFields.categoryId, t);
@@ -544,13 +518,11 @@ export class ProductsService {
         );
       }
 
-      if (productFields.name) {
-        const slug = generateSlug(productFields.name);
-        const existing = await productsRepository.findBySlug(slug);
-        if (existing && existing.id !== id) {
-          throw new ValidationError(ERROR_MESSAGES.PRODUCT_NAME_EXISTS);
-        }
-        updateData.slug = slug;
+      if (productFields.name && productFields.name !== product.name) {
+        await assertNameFreeForSeller(product.vendorId, productFields.name, id, t);
+        // A published address keeps working: only a listing nobody has seen is renamed in it.
+        const unseen = product.status === PRODUCT_STATUS.DRAFT && !product.submittedAt;
+        if (unseen) updateData.slug = await productSlugFor(generateSlug(productFields.name), id, t);
       }
 
       if (Object.keys(updateData).length) {
@@ -571,7 +543,7 @@ export class ProductsService {
       const nextStatus =
         (typeof updateData.status === 'string' ? updateData.status : null) ?? product.status;
       const isLiveOrPending =
-        nextStatus === PRODUCT_STATUS.LIVE || nextStatus === PRODUCT_STATUS.PENDING_APPROVAL;
+        isApprovedListing(nextStatus) || nextStatus === PRODUCT_STATUS.PENDING_APPROVAL;
       const ownerVendorId = product.vendorId;
       if (isLiveOrPending && ownerVendorId) {
         let secondaryIds: string[];
@@ -590,7 +562,9 @@ export class ProductsService {
           ...secondaryIds,
         ]);
       }
+      return sendBackForReview(product, reviewed, { actorId: opts.actorId ?? '' }, t);
     });
+    afterCommit();
 
     return this.getProductById(id);
   }
@@ -661,16 +635,22 @@ export class ProductsService {
           ERROR_CODES.VENDOR_KYC_BLOCKS_PRODUCT,
         );
       }
+      await vendorsService.assertNotSuspended(row.vendorId);
       await vendorsService.assertCategoriesKycSatisfied(row.vendorId, categoryIds);
+      await assertCategoryOpen(row.categoryId, t);
 
+      // A listing its vendor had paused stays paused: they resume it.
       await productsRepository.update(id, {
-        status: PRODUCT_STATUS.LIVE,
+        status: row.pausedAt ? PRODUCT_STATUS.PAUSED : PRODUCT_STATUS.LIVE,
         approvedById: adminId,
         rejectionNote: null,
+        reviewedAt: new Date(),
       }, { transaction: t });
     });
 
     const product = await this.getProductById(id);
+    // Before this approval is logged: what changed since the previous one.
+    await announceNewOptions(id);
 
     await logAudit({
       actorId: adminId,
@@ -684,7 +664,7 @@ export class ProductsService {
       void User.findAll({ where: { vendorId: product.vendorId }, attributes: ['id'] })
         .then((vUsers) => {
           for (const u of vUsers) {
-            void notificationsService.sendProductApproved(u.id, product.id, {
+            void notificationsService.sendProductApproved(u.id, product, {
               productName: product.name,
             });
           }
@@ -706,6 +686,7 @@ export class ProductsService {
       await productsRepository.update(id, {
         status: PRODUCT_STATUS.REJECTED,
         rejectionNote: data.rejectionNote,
+        reviewedAt: new Date(),
       }, { transaction: t });
     });
 
@@ -725,7 +706,7 @@ export class ProductsService {
       void User.findAll({ where: { vendorId: product.vendorId }, attributes: ['id'] })
         .then((vUsers) => {
           for (const u of vUsers) {
-            void notificationsService.sendProductRejected(u.id, product.id, {
+            void notificationsService.sendProductRejected(u.id, product, {
               productName: product.name,
               reason: data.rejectionNote,
             });
@@ -736,48 +717,24 @@ export class ProductsService {
     return product;
   }
 
-  async archiveProduct(id: string, actorId?: string) {
-    await sequelize.transaction(async (t) => {
-      const product = await productsRepository.findById(id, { transaction: t });
-      if (!product) throw new NotFoundError('Product');
+  // Pause, resume, archive and unarchive (see `productListingState.ts`).
+  async pauseProduct(id: string, vendorId: string | null, actorId: string) {
+    await pauseProduct(id, vendorId, actorId);
+    return this.getProductById(id);
+  }
 
-      await productsRepository.update(id, { status: PRODUCT_STATUS.ARCHIVED }, { transaction: t });
+  async resumeProduct(id: string, vendorId: string | null, actorId: string) {
+    await resumeProduct(id, vendorId, actorId);
+    return this.getProductById(id);
+  }
 
-      if (actorId) {
-        await logAudit({
-          actorId,
-          action: 'PRODUCT_ARCHIVED',
-          entityType: 'Product',
-          entityId: id,
-          metadata: { name: product.name },
-          transaction: t,
-        });
-      }
-    });
+  async archiveProduct(id: string, actorId: string, reason: string) {
+    await archiveProduct(id, actorId, reason);
     return this.getProductById(id);
   }
 
   async unarchiveProduct(id: string, actorId?: string) {
-    await sequelize.transaction(async (t) => {
-      const product = await productsRepository.findById(id, { transaction: t });
-      if (!product) throw new NotFoundError('Product');
-      if (product.status !== PRODUCT_STATUS.ARCHIVED) {
-        throw new ValidationError('Only archived products can be unarchived');
-      }
-
-      await productsRepository.update(id, { status: PRODUCT_STATUS.DRAFT }, { transaction: t });
-
-      if (actorId) {
-        await logAudit({
-          actorId,
-          action: 'PRODUCT_UNARCHIVED',
-          entityType: 'Product',
-          entityId: id,
-          metadata: { name: product.name, restoredStatus: PRODUCT_STATUS.DRAFT },
-          transaction: t,
-        });
-      }
-    });
+    await unarchiveProduct(id, actorId);
     return this.getProductById(id);
   }
 
@@ -823,12 +780,12 @@ export class ProductsService {
       await row.destroy({ transaction: t });
       return row;
     });
-    await deleteS3ObjectByUrl(image.url);
+    await removeProductImageFile(image.productId, image.url);
   }
 
   /** Phase 2 replace — swaps image URL and deletes the previous S3 object. */
   async replaceImage(imageId: string, data: { url: string; isPrimary?: boolean }) {
-    const previousUrl = await sequelize.transaction(async (t) => {
+    const previous = await sequelize.transaction(async (t) => {
       const image = await ProductImage.findByPk(imageId, { transaction: t });
       if (!image) throw new NotFoundError('ProductImage');
 
@@ -847,10 +804,10 @@ export class ProductsService {
         },
         { transaction: t },
       );
-      return previous;
+      return { url: previous, productId: image.productId };
     });
 
-    await deleteS3ObjectIfReplaced(previousUrl, data.url);
+    if (previous.url !== data.url) await removeProductImageFile(previous.productId, previous.url);
     const updated = await ProductImage.findByPk(imageId);
     return updated!;
   }

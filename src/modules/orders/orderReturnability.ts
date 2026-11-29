@@ -4,6 +4,8 @@ import { isWithinReturnWindow, returnWindowFor } from '@modules/returns/returnWi
 type ReturnableLine = {
   id: string;
   quantity: number | string;
+  returnWindowDays?: number | null;
+  categoryId?: string | null;
   variant?: { product?: { categoryId?: string | null } | null } | null;
 };
 type ReturnablePart = {
@@ -15,7 +17,7 @@ type ReturnablePart = {
 
 /**
  * The order lines a customer may still ask to return: delivered, with units left, no
- * return request yet, and inside the category's return window. The same rule returns
+ * return request yet, and inside the window it was sold with. The same rule returns
  * enforce (`returnWindowFor`), so the order view never offers a return that is refused.
  */
 export async function returnableOrderItemIds(
@@ -30,7 +32,7 @@ export async function returnableOrderItemIds(
     const deliveredAt = part.shipment?.deliveredAt ?? part.updatedAt ?? null;
     for (const line of part.items ?? []) {
       if (Number(line.quantity) <= 0 || linesWithReturns.has(line.id)) continue;
-      const window = await returnWindowFor(line.variant?.product?.categoryId, deliveredAt);
+      const window = await returnWindowFor(line, deliveredAt, line.variant?.product?.categoryId);
       if (isWithinReturnWindow(window, now)) returnable.add(line.id);
       else windowClosed.add(line.id);
     }

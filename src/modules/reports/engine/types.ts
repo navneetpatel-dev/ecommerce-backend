@@ -55,6 +55,8 @@ export type ReportDefinition = {
   vendorScoped: boolean;
   /** Money reports (grouped separately in the scheduled digest settings). */
   financial: boolean;
+  /** Shows things as they are now: the chosen dates do not narrow it. */
+  currentOnly?: boolean;
   columns: ReportColumn[];
   query: (filters: ReportFilters) => Promise<ReportQueryResult>;
   /** Optional keyset/stream page for large exports (avoids deep OFFSET). */

@@ -44,6 +44,13 @@ router.get('/admin/:id', authenticate, authorize(PERMISSIONS.CATEGORY_MANAGE), c
 router.get('/admin/:id/impact', authenticate, authorize(PERMISSIONS.CATEGORY_MANAGE), categoriesController.getCategoryImpactHandler);
 router.patch('/:id/move', authenticate, authorize(PERMISSIONS.CATEGORY_MANAGE), validate(MoveCategorySchema), categoriesController.moveCategoryHandler);
 router.get('/:idOrSlug/facets', categoriesController.getCategoryFacets);
+// Product form: the options a variant of a product in this category may carry.
+router.get(
+  '/:id/variant-options',
+  authenticate,
+  authorize(PERMISSIONS.PRODUCT_CREATE, PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
+  categoriesController.getVariantOptions,
+);
 
 // admin category management (static admin paths before /:id)
 router.patch(

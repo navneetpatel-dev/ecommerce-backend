@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { pageLimitQuerySchema } from '@core/http/pagination';
+import { PRODUCT_STATUS_VALUES } from '@core/constants/statuses';
 
 export const UpdateStockSchema = z.object({
   stock: z.number().int().nonnegative(),
@@ -19,6 +20,16 @@ export const LowStockQuerySchema = pageLimitQuerySchema.extend({
 });
 
 export type LowStockQuery = z.infer<typeof LowStockQuerySchema>;
+
+/** Every variant, not only the low ones. */
+export const StockListQuerySchema = LowStockQuerySchema.omit({ threshold: true, level: true }).extend({
+  level: z.enum(['OUT_OF_STOCK', 'CRITICAL', 'LOW']).optional(),
+  status: z.enum(PRODUCT_STATUS_VALUES).optional(),
+});
+
+export type StockListQuery = z.infer<typeof StockListQuerySchema>;
+
+export const StockHistoryQuerySchema = pageLimitQuerySchema;
 
 export const CreateStockAlertSchema = z.object({
   variantId: z.string().uuid(),

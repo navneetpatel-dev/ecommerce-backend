@@ -76,6 +76,7 @@ import { initWebVitalModel, WebVital } from './webVital.model';
 import { initRecentlyViewedItemModel, RecentlyViewedItem } from './recentlyViewedItem.model';
 import { initSavedPaymentMethodModel, SavedPaymentMethod } from './savedPaymentMethod.model';
 import { initStockAlertModel, StockAlert } from './stockAlert.model';
+import { initStockMovementModel, StockMovement } from './stockMovement.model';
 import { initProductAffinityModel, ProductAffinity } from './productAffinity.model';
 import { initGiftCardModel, GiftCard } from './giftCard.model';
 import { initProductQuestionModel, ProductQuestion } from './productQuestion.model';
@@ -154,6 +155,7 @@ const models = {
   RecentlyViewedItem: initRecentlyViewedItemModel(sequelize),
   SavedPaymentMethod: initSavedPaymentMethodModel(sequelize),
   StockAlert: initStockAlertModel(sequelize),
+  StockMovement: initStockMovementModel(sequelize),
   ProductAffinity: initProductAffinityModel(sequelize),
   ProductQuestion: initProductQuestionModel(sequelize),
   ProductAnswer: initProductAnswerModel(sequelize),
@@ -197,6 +199,7 @@ export {
   RecentlyViewedItem,
   SavedPaymentMethod,
   StockAlert,
+  StockMovement,
   ProductAffinity,
   ProductQuestion,
   ProductAnswer,

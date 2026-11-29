@@ -73,7 +73,8 @@ export const unpaidOrders = {
       for (const subOrder of order.subOrders ?? []) {
         for (const item of subOrder.items ?? []) {
           restoreLines.push({ variantId: item.variantId, quantity: item.quantity });
-          await restoreStock(item.variantId, item.quantity, t);
+          const unpaid = { reason: 'PAYMENT_NOT_COMPLETED', actorId: null, referenceType: 'Order', referenceId: order.id } as const;
+          await restoreStock(item.variantId, item.quantity, unpaid, t);
         }
 
         await subOrder.update({ status: ORDER_STATUS.CANCELLED }, { transaction: t });

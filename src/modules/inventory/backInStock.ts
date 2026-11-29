@@ -13,7 +13,6 @@ import { markAboveMrp } from '@modules/tax/markAboveMrp';
 import { productPageUrl, stockAlertCancelUrl } from './stockAlertLinks';
 
 const BATCH = 500;
-const WISHLIST_LIMIT = 200;
 
 /** The email an alert asked for. False when nothing was queued, so the alert stays waiting. */
 async function sendRequestedAlert(alert: StockAlert, product: Product): Promise<boolean> {
@@ -59,6 +58,29 @@ async function tellSubscribers(variantId: string, product: Product): Promise<Set
   }
 }
 
+/** Everyone who saved the product and was not just told, a batch at a time. */
+async function tellSavers(product: Product, told: Set<string>): Promise<void> {
+  let after = '00000000-0000-0000-0000-000000000000';
+  for (;;) {
+    const saved = await WishlistItem.findAll({
+      where: { productId: product.id, id: { [Op.gt]: after } },
+      include: [{ model: Wishlist, required: true }],
+      order: [['id', 'ASC']],
+      limit: BATCH,
+    });
+    for (const item of saved) {
+      const userId = (item as WishlistItem & { Wishlist?: Wishlist }).Wishlist?.userId;
+      if (!userId || told.has(userId)) continue;
+      await notificationsService.sendBackInStock(userId, product.id, {
+        productName: product.name,
+        productUrl: productPageUrl(product.slug),
+      });
+    }
+    if (saved.length < BATCH) return;
+    after = saved[saved.length - 1]!.id;
+  }
+}
+
 /**
  * A variant came back: email those who asked about it, and those who saved the product (marketing
  * mail, so only with consent). Nothing is sent unless the variant can actually be bought. Never throws.
@@ -79,19 +101,7 @@ export async function notifyBackInStock(productId: string, variantId: string): P
     if (!isAvailable) return;
 
     const told = await tellSubscribers(variantId, product);
-    const saved = await WishlistItem.findAll({
-      where: { productId: product.id },
-      include: [{ model: Wishlist, required: true }],
-      limit: WISHLIST_LIMIT,
-    });
-    for (const item of saved) {
-      const userId = (item as WishlistItem & { Wishlist?: Wishlist }).Wishlist?.userId;
-      if (!userId || told.has(userId)) continue;
-      void notificationsService.sendBackInStock(userId, product.id, {
-        productName: product.name,
-        productUrl: productPageUrl(product.slug),
-      });
-    }
+    await tellSavers(product, told);
   } catch (error) {
     logger.error('Back-in-stock notices failed', {
       variantId,

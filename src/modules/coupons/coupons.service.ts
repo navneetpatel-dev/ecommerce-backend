@@ -786,10 +786,11 @@ export class CouponsService {
       code: result.primaryCoupon?.code ?? codes[0]!,
       codes,
       replacedCodes: replaced,
-      discount: result.discount,
+      // As the cart now bills it, which can differ from the coupon's face figure.
+      discount: cartView.appliedCoupon?.discount ?? result.discount,
       cashbackAmount: result.cashbackAmount,
       type: result.primaryCoupon?.type ?? result.coupons[0]!.type,
-      vendorDiscountShares: result.vendorDiscountShares,
+      vendorDiscountShares: cartView.appliedCoupon?.vendorDiscountShares ?? result.vendorDiscountShares,
       payNowGrandTotal,
     };
   }

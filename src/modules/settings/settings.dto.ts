@@ -21,6 +21,8 @@ const BaseUpdateSettingsSchema = z.object({
   autoApproveReviews: z.boolean().default(true),
   autoApproveQuestions: z.boolean().default(true),
   defaultReturnWindow: z.number().int().positive().max(365),
+  /** Stock at or under this many units shows as critical. Omitted: the saved figure stays. */
+  criticalStockUnits: z.number().int().min(0).max(10000).optional(),
   payoutCycle: z.enum(['DAILY', 'WEEKLY', 'BIWEEKLY', 'MONTHLY']),
   freeShippingThreshold: z.number().min(0),
   returnShippingFee: z.number().min(0).default(0),

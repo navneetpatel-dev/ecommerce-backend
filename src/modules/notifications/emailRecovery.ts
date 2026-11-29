@@ -4,6 +4,7 @@ import { User } from '@database/models/user.model';
 import { NOTIFICATION_STATUS } from '@core/constants/statuses';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
+import { IN_FLIGHT_WINDOW_MS } from './deliverEmail';
 import { clearSuppression } from './emailSuppression';
 import { addEmailJob, EmailUnavailableError, type EmailAttachmentSpec } from './notificationDelivery';
 import type { EmailTemplateData } from './templates/registry';
@@ -17,7 +18,8 @@ const TRANSIENT_ERROR = /too many login|etimedout|econnreset|econnrefused|esocke
  * Recovers emails that never left: rows still PENDING (the queue was down when they were
  * created) and rows that failed on a transient mail-server error such as Gmail's login
  * throttle. Each is queued again up to a few times; anything older than a day is closed
- * out rather than sent late.
+ * out rather than sent late. A row whose send started and never reported back is not queued
+ * again, because the email may have arrived: it is left for an admin to check and resend.
  */
 export async function sweepStaleEmails(now: Date = new Date()): Promise<{ requeued: number; expired: number }> {
   const stale = new Date(now.getTime() - 3 * 60 * 1000);
@@ -26,7 +28,11 @@ export async function sweepStaleEmails(now: Date = new Date()): Promise<{ requeu
 
   const [expired] = await NotificationLog.update(
     { status: NOTIFICATION_STATUS.FAILED, error: 'Expired before it could be delivered' },
-    { where: { status: NOTIFICATION_STATUS.PENDING, createdAt: { [Op.lt]: horizon } } },
+    { where: { status: NOTIFICATION_STATUS.PENDING, sendingAt: null, createdAt: { [Op.lt]: horizon } } },
+  );
+  await NotificationLog.update(
+    { status: NOTIFICATION_STATUS.FAILED, errorCategory: 'UNCERTAIN', error: 'The send started and never reported back; check and resend if needed', sendingAt: null },
+    { where: { status: NOTIFICATION_STATUS.PENDING, sendingAt: { [Op.lt]: new Date(now.getTime() - IN_FLIGHT_WINDOW_MS) } } },
   );
 
   const candidates = await NotificationLog.findAll({
@@ -35,7 +41,7 @@ export async function sweepStaleEmails(now: Date = new Date()): Promise<{ requeu
       attempts: { [Op.lt]: MAX_SWEEP_ATTEMPTS },
       createdAt: { [Op.gte]: horizon },
       [Op.or]: [
-        { status: NOTIFICATION_STATUS.PENDING, updatedAt: { [Op.lt]: stale } },
+        { status: NOTIFICATION_STATUS.PENDING, sendingAt: null, updatedAt: { [Op.lt]: stale } },
         { status: NOTIFICATION_STATUS.FAILED, errorCategory: { [Op.or]: [null, 'TEMPORARY'] }, updatedAt: { [Op.lt]: transientRetryAfter } },
       ],
     },

@@ -67,3 +67,20 @@ export function withActualLineShares<T extends { lines: SnapshotLine[] }>(
     }),
   }));
 }
+
+/** The applied coupons' total saving, added up from what each really took off. */
+export const totalSaving = (coupons: Array<{ discount: number }>): number =>
+  fromPaise(coupons.reduce((sum, coupon) => sum + toPaise(coupon.discount), 0));
+
+/** Each vendor's promised share replaced by what coupons really took off its items (paise). */
+export function actualVendorShares(
+  promised: Record<string, number>,
+  actualPaise: Record<string, Paise>,
+): Record<string, number> {
+  return Object.fromEntries(
+    Object.entries(promised).map(([vendorId, share]) => [
+      vendorId,
+      share > 0 && actualPaise[vendorId] != null ? fromPaise(actualPaise[vendorId]!) : share,
+    ]),
+  );
+}

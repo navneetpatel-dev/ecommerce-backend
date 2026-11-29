@@ -22,7 +22,7 @@ import { sequelize } from '@database/models';
 import type { AddToCartRequest, UpdateCartItemRequest } from './cart.dto';
 import { gstRuleResolver, priceWithRuleGst } from '@modules/tax/gstPricing';
 import { priceChangeFor } from './cartPriceChange';
-import { withActualSavings } from '@modules/checkout/actualCouponSavings';
+import { actualVendorShares, totalSaving, withActualSavings } from '@modules/checkout/actualCouponSavings';
 import type { CartItemWithProduct, ProductWithRelations } from '@core/catalog/productRelations';
 
 export type { CartView, CartViewItem } from './cart.types';
@@ -175,7 +175,7 @@ export class CartService {
       inactiveCoupons = revalidated.inactiveCoupons;
     }
 
-    const { preview: pricingPreview, inclusiveLines, actualLineDiscountPaise } = await this.buildPricingPreview({
+    const { preview: pricingPreview, inclusiveLines, actualLineDiscountPaise, vendorSavingPaise } = await this.buildPricingPreview({
       userId,
       items: available,
       vendorDiscountShares,
@@ -193,8 +193,15 @@ export class CartService {
       }
     }
 
-    if (appliedCoupon && appliedCoupon.cashbackAmount > 0) {
-      appliedCoupon = { ...appliedCoupon, payNowGrandTotal: pricingPreview.grandTotal };
+    // Every figure shown for a coupon is what it really takes off the bill.
+    const shownCoupons = withActualSavings(appliedCoupons ?? [], actualLineDiscountPaise ?? {});
+    if (appliedCoupon) {
+      appliedCoupon = {
+        ...appliedCoupon,
+        discount: totalSaving(shownCoupons),
+        vendorDiscountShares: actualVendorShares(vendorDiscountShares, vendorSavingPaise ?? {}),
+        ...(appliedCoupon.cashbackAmount > 0 ? { payNowGrandTotal: pricingPreview.grandTotal } : {}),
+      };
     }
 
     const vendorShippingWeights = computeVendorShippingWeightsByVendor(
@@ -213,7 +220,7 @@ export class CartService {
       pricingPreview,
       vendorShippingWeights,
       appliedCoupon,
-      appliedCoupons: withActualSavings(appliedCoupons ?? [], actualLineDiscountPaise ?? {}),
+      appliedCoupons: shownCoupons,
       removedCouponReason,
       inactiveCoupons,
     };
@@ -231,6 +238,7 @@ export class CartService {
     preview: NonNullable<CartView['pricingPreview']>;
     inclusiveLines: Record<string, { lineTotal: number; unitPrice: number }>;
     actualLineDiscountPaise?: Record<string, number>;
+    vendorSavingPaise?: Record<string, number>;
   }> {
     const merchandiseSubtotal = sumRupees(input.items.map((item) => item.lineSubtotal));
     if (input.items.length === 0) {
@@ -321,6 +329,7 @@ export class CartService {
     let itemsPaise = 0;
     let itemsPayablePaise = 0;
     const inclusiveLines: Record<string, { lineTotal: number; unitPrice: number }> = {};
+    const vendorSavingPaise: Record<string, number> = {};
     for (const [vendorId, priced] of Object.entries(pricedByVendor)) {
       const p = priced.paise;
       discountPaise += p.merchandiseDiscountPaise + p.shippingDiscountPaise;
@@ -331,6 +340,7 @@ export class CartService {
       const inclusive = inclusiveByVendor[vendorId];
       if (inclusive) {
         itemsPaise += inclusive.itemsPaise;
+        vendorSavingPaise[vendorId] = Math.max(0, inclusive.itemsPaise - p.taxablePaise - p.tax.total);
         for (const [key, line] of Object.entries(inclusive.lines)) {
           inclusiveLines[key] = {
             lineTotal: fromPaise(line.lineTotalPaise),
@@ -362,6 +372,7 @@ export class CartService {
       },
       inclusiveLines,
       actualLineDiscountPaise,
+      vendorSavingPaise,
     };
   }
 

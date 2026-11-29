@@ -9,6 +9,8 @@ import { NotFoundError } from '@core/errors/NotFoundError';
 import { lockedStockEdit } from './applyStockEdit';
 import { notifyBackInStock } from './backInStock';
 import { createStockAlert, deleteStockAlert } from './stockAlerts.service';
+import { auditStockEdit, recordStockMovement } from './stockLedger';
+import { criticalUnits } from './stockList';
 
 export class InventoryService {
   /** One page of low-stock variants (see `lowStockQuery`), emptiest first unless asked otherwise. */
@@ -18,7 +20,7 @@ export class InventoryService {
         ? [{ model: Product, as: 'product' }, 'name', 'ASC']
         : ['stock', query.sort === 'stock_desc' ? 'DESC' : 'ASC'];
     const { rows, count } = await ProductVariant.findAndCountAll({
-      ...lowStockQuery(query),
+      ...lowStockQuery({ ...query, criticalUnits: await criticalUnits() }),
       order: [sortBy, ['id', 'ASC']],
       limit: query.limit,
       offset: paginationOffset(query.page, query.limit),
@@ -39,6 +41,8 @@ export class InventoryService {
       });
       if (!variant) throw new NotFoundError('ProductVariant');
       const row = await variant.update({ stock: edit.next, updatedBy }, { transaction: t });
+      await recordStockMovement(row, edit.previous, edit.next, { reason: 'MANUAL_EDIT', actorId: updatedBy }, t);
+      await auditStockEdit(updatedBy, row, edit.previous, edit.next, t);
       return { updated: row, previousStock: edit.previous, stock: edit.next };
     });
 

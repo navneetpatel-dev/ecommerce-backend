@@ -11,10 +11,16 @@ import {
 } from '@core/constants/search';
 import type { SearchSuggestionDto } from './search.dto';
 import { buildAutocompleteLikePatterns } from './search.utils';
-import { inSelectedCategorySql } from '@modules/categories/categoryMembership';
+import {
+  displayPriceSql, liveProductFilters, productSearchWhere, searchOrderSql, skuMatchExists, type SearchSort,
+} from './searchSql';
 
 export interface SearchParams {
   term: string;
+  rating?: number;
+  sort?: SearchSort;
+  /** Only these products (the chosen category filters). */
+  productIds?: string[];
   categoryId?: string;
   vendorId?: string;
   minPrice?: number; maxPrice?: number;
@@ -72,21 +78,6 @@ interface CategoryAutocompleteRow {
   path: string;
   imageUrl: string;
 }
-const liveProductFilters = `
-  p."deletedAt" IS NULL
-  AND p.name NOT ILIKE 'Seed %' AND p."aboveMrp" = false
-  AND p.status = :liveStatus
-  AND v.status = :approvedStatus
-  AND v."kycVerified" = true
-  AND v."deletedAt" IS NULL
-  AND EXISTS (
-    SELECT 1 FROM categories c
-    WHERE c.id = p."categoryId"
-      AND c.status = 'ACTIVE'
-      AND c."deletedAt" IS NULL
-  )
-`;
-
 const primaryImageLateral = `
   LEFT JOIN LATERAL (
     SELECT pi.url
@@ -115,22 +106,6 @@ const defaultVariantLateral = `
   ) dv ON true
 `;
 
-const skuMatchExists = `
-  EXISTS (
-    SELECT 1
-    FROM product_variants pv
-    WHERE pv."productId" = p.id
-      AND pv."deletedAt" IS NULL
-      AND (
-        lower(pv.sku) = lower(:term)
-        OR pv.sku ILIKE :prefixPattern ESCAPE '\\'
-      )
-  )
-`;
-
-/** The GST-inclusive price customers see (the filter matches what the cards show). */
-const displayPriceSql = `COALESCE(p."displayPrice", p."basePrice")`;
-
 export class SearchRepository {
   async countSearchProducts(params: Omit<SearchParams, 'limit' | 'offset'>): Promise<number> {
     const { prefixPattern } = buildAutocompleteLikePatterns(params.term.trim());
@@ -140,15 +115,7 @@ export class SearchRepository {
       FROM products p
       JOIN vendors v ON v.id = p."vendorId" AND v."deletedAt" IS NULL
       , websearch_to_tsquery('english', :term) query
-      WHERE (
-          p.search_vector @@ query
-          OR ${skuMatchExists}
-        )
-        AND ${liveProductFilters}
-        AND (:categoryId::uuid IS NULL OR ${inSelectedCategorySql})
-        AND (:vendorId::uuid IS NULL OR p."vendorId" = :vendorId::uuid)
-        AND (:minPrice::numeric IS NULL OR ${displayPriceSql} >= :minPrice::numeric)
-        AND (:maxPrice::numeric IS NULL OR ${displayPriceSql} <= :maxPrice::numeric) AND (:inStock::boolean IS NOT TRUE OR EXISTS (SELECT 1 FROM product_variants iv WHERE iv."productId" = p.id AND iv."deletedAt" IS NULL AND iv.stock > 0 AND iv."aboveMrp" = false))
+      WHERE ${productSearchWhere}
       `,
       {
         replacements: this.searchReplacements(params, prefixPattern),
@@ -171,7 +138,7 @@ export class SearchRepository {
         (
           SELECT MAX(pv.price)
           FROM product_variants pv
-          WHERE pv."productId" = p.id AND pv."deletedAt" IS NULL
+          WHERE pv."productId" = p.id AND pv."deletedAt" IS NULL AND pv."aboveMrp" = false
         ) AS "priceRangeMax",
         p."compareAtPrice",
         p.brand,
@@ -191,7 +158,7 @@ export class SearchRepository {
           SELECT COALESCE(SUM(sv.stock), 0)::int
           FROM product_variants sv
           WHERE sv."productId" = p.id
-            AND sv."deletedAt" IS NULL
+            AND sv."deletedAt" IS NULL AND sv."aboveMrp" = false
         ) AS "stock",
         dv.variant AS "defaultVariant",
         json_build_object(
@@ -209,16 +176,8 @@ export class SearchRepository {
       ${primaryImageLateral}
       ${defaultVariantLateral}
       , websearch_to_tsquery('english', :term) query
-      WHERE (
-          p.search_vector @@ query
-          OR ${skuMatchExists}
-        )
-        AND ${liveProductFilters}
-        AND (:categoryId::uuid IS NULL OR ${inSelectedCategorySql})
-        AND (:vendorId::uuid IS NULL OR p."vendorId" = :vendorId::uuid)
-        AND (:minPrice::numeric IS NULL OR ${displayPriceSql} >= :minPrice::numeric)
-        AND (:maxPrice::numeric IS NULL OR ${displayPriceSql} <= :maxPrice::numeric) AND (:inStock::boolean IS NOT TRUE OR EXISTS (SELECT 1 FROM product_variants iv WHERE iv."productId" = p.id AND iv."deletedAt" IS NULL AND iv.stock > 0 AND iv."aboveMrp" = false))
-      ORDER BY rank DESC, p.name ASC, p.id ASC
+      WHERE ${productSearchWhere}
+      ORDER BY ${searchOrderSql(params.sort)}
       LIMIT :limit OFFSET :offset
       `,
       {
@@ -502,6 +461,10 @@ export class SearchRepository {
       vendorId: params.vendorId ?? null,
       minPrice: params.minPrice ?? null, maxPrice: params.maxPrice ?? null,
       inStock: params.inStock ?? false,
+      rating: params.rating ?? null,
+      anyProduct: params.productIds === undefined,
+      // An empty list is no valid SQL; no product has this id.
+      productIds: params.productIds?.length ? params.productIds : ['00000000-0000-0000-0000-000000000000'],
     };
   }
 }

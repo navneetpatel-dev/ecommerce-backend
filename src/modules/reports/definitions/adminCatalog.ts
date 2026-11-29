@@ -1,9 +1,9 @@
 import { Op } from 'sequelize';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import { PRODUCT_STATUS } from '@core/constants/statuses';
 import { Product } from '@database/models/product.model';
 import { Category } from '@database/models/category.model';
 import { Vendor } from '@database/models/vendor.model';
+import { categorySubtreeSql } from '@core/catalog/categoryTree';
 import type { ReportDefinition, ReportFilters } from '../engine/types';
 import { createOffsetExportQuery } from '../engine/export/createOffsetExportQuery';
 import {
@@ -21,8 +21,9 @@ function hoursBetween(from: Date, to: Date): number {
   return Math.round(((to.getTime() - from.getTime()) / 3_600_000) * 100) / 100;
 }
 
-// Category performance goes by the category each line was sold under (frozen on the
-// line; older lines: the product's current one).
+// Sales reports go by the category each line was sold under (frozen on the line; lines
+// without one: the product's current category).
+const SOLD_CATEGORY_SQL = 'COALESCE(oi."categoryId", p."categoryId")';
 // Net sales: after discounts, excluding GST. GMV: before discounts (the dashboards' figure).
 const TAXABLE_PAISE_SQL = sqlFrozenPaise('oi', 'taxableAmountPaise');
 const GMV_PAISE_SQL = sqlLineSubtotalPaise('oi');
@@ -60,20 +61,20 @@ async function productPerformance(filters: ReportFilters) {
     INNER JOIN products p
       ON p.id = pv."productId"
     LEFT JOIN categories c
-      ON c.id = p."categoryId"
+      ON c.id = ${SOLD_CATEGORY_SQL}
       AND c."deletedAt" IS NULL
     WHERE oi."deletedAt" IS NULL
       AND o."createdAt" BETWEEN :from AND :to
       AND ${REPORTABLE_ORDER_SQL}
       AND ${STANDING_PART_SQL}
       ${vendorId ? 'AND so."vendorId" = :vendorId' : ''}
-      ${filters.categoryId ? 'AND p."categoryId" = :categoryId' : ''}
-    GROUP BY p.id, p.name
+      ${filters.categoryId ? `AND ${SOLD_CATEGORY_SQL} IN ${categorySubtreeSql(':categoryId')}` : ''}
+    GROUP BY p.id, p.name, ${SOLD_CATEGORY_SQL}
   `;
 
   return pagedSqlQuery({
     selectSql,
-    orderBySql: `"gmvPaise" DESC, "productId" ASC`,
+    orderBySql: `"gmvPaise" DESC, "productId" ASC, "categoryName" ASC`,
     replacements,
     filters,
     mapRow: (row) => ({
@@ -124,7 +125,7 @@ async function categoryPerformance(filters: ReportFilters) {
       AND ${REPORTABLE_ORDER_SQL}
       AND ${STANDING_PART_SQL}
       ${vendorId ? 'AND so."vendorId" = :vendorId' : ''}
-      ${filters.categoryId ? 'AND COALESCE(oi."categoryId", p."categoryId") = :categoryId' : ''}
+      ${filters.categoryId ? `AND ${SOLD_CATEGORY_SQL} IN ${categorySubtreeSql(':categoryId')}` : ''}
     GROUP BY COALESCE(oi."categoryId", p."categoryId")
   `;
 
@@ -148,8 +149,8 @@ async function productApprovalTat(filters: ReportFilters) {
   const vendorId = resolveVendorId(filters);
   const where: Record<string, unknown> = {
     [Op.or]: [
-      { createdAt: dateBetween(filters.from, filters.to) },
-      { updatedAt: dateBetween(filters.from, filters.to) },
+      { submittedAt: dateBetween(filters.from, filters.to) },
+      { reviewedAt: dateBetween(filters.from, filters.to) },
     ],
   };
   if (vendorId) where.vendorId = vendorId;
@@ -161,34 +162,26 @@ async function productApprovalTat(filters: ReportFilters) {
       where,
       include: [
         { model: Category, attributes: ['id', 'name'], required: false },
-        { model: Vendor, attributes: ['id', 'businessName'], required: false },
+        { model: Vendor, as: 'vendor', attributes: ['id', 'businessName'], required: false },
       ],
-      order: [['updatedAt', 'DESC']],
+      order: [['submittedAt', 'DESC NULLS LAST'], ['id', 'ASC']],
     },
     filters,
   );
 
   return {
     rows: rows.map((p) => {
-      const submittedAt = p.createdAt as Date;
-      const approved =
-        p.status === PRODUCT_STATUS.LIVE || p.approvedById != null;
-      const decidedAt =
-        approved || p.status === PRODUCT_STATUS.REJECTED
-          ? (p.updatedAt as Date)
-          : null;
-      const vendorName =
-        (p as Product & { Vendor?: Vendor }).Vendor?.businessName ?? '—';
-      const categoryName =
-        (p as Product & { Category?: Category }).Category?.name ?? '—';
+      const { submittedAt = null, reviewedAt: decidedAt = null } = p;
+      const timed = submittedAt && decidedAt && decidedAt >= submittedAt;
+      const joined = p as Product & { vendor?: Vendor; Category?: Category };
       return {
         productName: p.name,
-        vendorName,
-        categoryName,
+        vendorName: joined.vendor?.businessName ?? '—',
+        categoryName: joined.Category?.name ?? '—',
         status: p.status,
         submittedAt,
         decidedAt,
-        turnaroundHours: decidedAt ? hoursBetween(submittedAt, decidedAt) : null,
+        turnaroundHours: timed ? hoursBetween(submittedAt, decidedAt) : null,
       };
     }),
     total,
@@ -222,7 +215,7 @@ async function reviewRatingSummary(filters: ReportFilters) {
     WHERE r."deletedAt" IS NULL
       AND r."createdAt" BETWEEN :from AND :to
       ${filters.status ? 'AND r.status = :status' : ''}
-      ${filters.categoryId ? 'AND p."categoryId" = :categoryId' : ''}
+      ${filters.categoryId ? `AND p."categoryId" IN ${categorySubtreeSql(':categoryId')}` : ''}
       ${vendorId ? 'AND p."vendorId" = :vendorId' : ''}
     GROUP BY p.id, p.name
   `;

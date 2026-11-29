@@ -125,7 +125,7 @@ export async function seedOrders(accounts: Accounts, catalog: Catalog, coupons: 
           partPaise += Math.round(line.price * 100) * quantity;
           items.push({
             id: id(), subOrderId: partId, variantId: line.variantId, productName: line.productName, quantity,
-            unitPricePaise: Math.round(line.price * 100), categoryId: line.categoryId, createdAt: placedAt, updatedAt: placedAt,
+            unitPricePaise: Math.round(line.price * 100), categoryId: line.categoryId, returnWindowDays: line.returnWindowDays, createdAt: placedAt, updatedAt: placedAt,
           });
         }
         subtotalPaise += partPaise;

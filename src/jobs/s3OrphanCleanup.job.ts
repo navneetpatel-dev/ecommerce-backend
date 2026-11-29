@@ -13,6 +13,7 @@ import { ReturnRequest } from '@database/models/returnRequest.model';
 import { PromoBanner } from '@database/models/promoBanner.model';
 import { TicketAttachment } from '@database/models/ticketAttachment.model';
 import { BugReportAttachment } from '@database/models/bugReportAttachment.model';
+import { orderedProductImageUrls } from '@modules/products/soldImages';
 
 export const S3_ORPHAN_CLEANUP_JOB = 's3-orphan-cleanup';
 
@@ -53,6 +54,8 @@ async function loadReferencedKeys(): Promise<Set<string>> {
     images.map((r) => r.url),
     keys,
   );
+  // Order emails link to the pictures of what was bought, also after the listing changes.
+  collectKeysFromUrls(await orderedProductImageUrls(), keys);
   collectKeysFromUrls(
     vendors.flatMap((v) => [v.logoUrl, v.bannerUrl]),
     keys,

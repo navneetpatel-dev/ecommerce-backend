@@ -4,6 +4,8 @@ import type { ModelRegistry } from './index';
 export class ProductVariant extends Model<InferAttributes<ProductVariant>, InferCreationAttributes<ProductVariant>> {
   declare id: CreationOptional<string>;
   declare productId: string;
+  /** The product's seller, copied here so a SKU is unique within a seller. */
+  declare vendorId: CreationOptional<string | null>;
   declare sku: string;
   declare attributes: CreationOptional<Record<string, string>>;
   declare price: number;
@@ -29,6 +31,7 @@ export const initProductVariantModel = (sequelize: Sequelize) => {
     {
       id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
       productId: { type: DataTypes.UUID, allowNull: false },
+      vendorId: { type: DataTypes.UUID, allowNull: true },
       sku: { type: DataTypes.STRING, unique: true, allowNull: false },
       attributes: { type: DataTypes.JSONB, defaultValue: {} },
       price: { type: DataTypes.DECIMAL(10, 2), allowNull: false },

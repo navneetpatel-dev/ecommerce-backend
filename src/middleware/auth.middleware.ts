@@ -10,12 +10,15 @@ import { AppError } from '@core/errors/AppError';
 import { sendApiError } from '@core/http/sendApiError';
 import { roleNameOf } from '@utils/userRole';
 import type { JwtPayload } from '@modules/auth/auth.types';
+import { suspendedSellerMessage } from '@modules/auth/sellerStanding';
 import { setImpersonatedBy } from '@core/context/requestContext';
 import { redisClient, withRedis } from '@config/redis';
 
 const BLOCKED_USER_CACHE_TTL_MS = 60_000;
 const BLOCKED_USER_INVALIDATE_CHANNEL = 'auth:blocked-user-cache:invalidate';
-const blockedUserCache = new Map<string, { blocked: boolean; expiresAt: number }>();
+/** Why a signed-in user may not use the API right now; null when they may. */
+type Refusal = { code: ErrorCode; message: string } | null;
+const blockedUserCache = new Map<string, { refusal: Refusal; expiresAt: number }>();
 
 const blockedCacheSubscriber = redisClient.duplicate();
 blockedCacheSubscriber.on('error', () => {});
@@ -50,17 +53,20 @@ function unauthorized(res: Response, code: ErrorCode, message: string) {
   sendApiError(res, new AppError(message, 401, code));
 }
 
-async function isUserBlocked(userId: string): Promise<boolean> {
+async function userRefusal(userId: string): Promise<Refusal> {
   const cached = blockedUserCache.get(userId);
-  if (cached && cached.expiresAt > Date.now()) return cached.blocked;
+  if (cached && cached.expiresAt > Date.now()) return cached.refusal;
 
-  const user = await User.findByPk(userId, { attributes: ['status'] });
-  const blocked = !user || user.status === USER_STATUS.BLOCKED;
-  blockedUserCache.set(userId, {
-    blocked,
-    expiresAt: Date.now() + BLOCKED_USER_CACHE_TTL_MS,
-  });
-  return blocked;
+  const user = await User.findByPk(userId, { attributes: ['status', 'vendorId'] });
+  let refusal: Refusal = null;
+  if (!user || user.status === USER_STATUS.BLOCKED) {
+    refusal = { code: ERROR_CODES.UNAUTHORIZED, message: ERROR_MESSAGES.USER_NOT_FOUND_OR_BLOCKED };
+  } else {
+    const suspended = await suspendedSellerMessage(user.vendorId);
+    if (suspended) refusal = { code: ERROR_CODES.SELLER_ACCOUNT_SUSPENDED, message: suspended };
+  }
+  blockedUserCache.set(userId, { refusal, expiresAt: Date.now() + BLOCKED_USER_CACHE_TTL_MS });
+  return refusal;
 }
 
 export async function loadUserFromBearer(authHeader: string) {
@@ -72,14 +78,8 @@ export async function loadUserFromBearer(authHeader: string) {
   try {
     const decoded = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] }) as JwtPayload;
 
-    if (await isUserBlocked(decoded.sub)) {
-      return {
-        error: {
-          code: ERROR_CODES.UNAUTHORIZED,
-          message: ERROR_MESSAGES.USER_NOT_FOUND_OR_BLOCKED,
-        } as const,
-      };
-    }
+    const refusal = await userRefusal(decoded.sub);
+    if (refusal) return { error: refusal };
 
     let roleName = decoded.roleName;
     if (!roleName) {

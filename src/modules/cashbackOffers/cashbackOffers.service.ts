@@ -1,6 +1,7 @@
 import { Op, type Transaction } from 'sequelize';
 import { CashbackOffer } from '@database/models/cashbackOffer.model';
 import { Category } from '@database/models/category.model';
+import { expandCategories } from '@core/catalog/categoryTree';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
@@ -52,26 +53,6 @@ function toView(offer: CashbackOffer, categoryIds: string[] = offer.categoryIds 
     isActive: offer.isActive,
     state: stateOf(offer),
   };
-}
-
-/** Each category id mapped to itself plus every category below it. */
-async function expandCategories(ids: readonly string[], transaction?: Transaction): Promise<Set<string>> {
-  if (ids.length === 0) return new Set();
-  const all = await Category.findAll({ attributes: ['id', 'parentId'], transaction, paranoid: false });
-  const children = new Map<string, string[]>();
-  for (const row of all) {
-    if (!row.parentId) continue;
-    children.set(row.parentId, [...(children.get(row.parentId) ?? []), row.id]);
-  }
-  const out = new Set<string>();
-  const queue = [...ids];
-  while (queue.length) {
-    const id = queue.shift()!;
-    if (out.has(id)) continue;
-    out.add(id);
-    queue.push(...(children.get(id) ?? []));
-  }
-  return out;
 }
 
 async function assertCategoriesExist(ids: readonly string[] | undefined) {

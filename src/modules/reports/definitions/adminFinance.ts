@@ -19,6 +19,7 @@ import { GMV_CATEGORY_KEYSET, GMV_KEYSET, GST_TCS_KEYSET, HSN_SALES_KEYSET } fro
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { AuditLog } from '@database/models/auditLog.model';
 import { User } from '@database/models/user.model';
+import { categorySubtreeSql } from '@core/catalog/categoryTree';
 import type { ReportDefinition, ReportFilters } from '../engine/types';
 import { createSingleShotExportQuery } from '../engine/export/createOffsetExportQuery';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
@@ -263,7 +264,7 @@ function hsnSalesSelectSql(): string {
       SUM("sgstPaise")::bigint AS "sgstPaise",
       SUM("igstPaise")::bigint AS "igstPaise"
     FROM (${scopedGstDocumentLinesSql()}) d
-    WHERE (:categoryId::uuid IS NULL OR d."categoryId" = :categoryId)
+    WHERE (:categoryId::uuid IS NULL OR d."categoryId" IN ${categorySubtreeSql(':categoryId')})
     GROUP BY "supplierName", "supplierGstin", COALESCE(NULLIF("hsnCode", ''), 'UNKNOWN'), COALESCE("gstRate", 0)
   `;
 }
@@ -726,7 +727,7 @@ function commissionRevenueSelectSql(): string {
       AND o."createdAt" BETWEEN :from AND :to
       AND ${GMV_SUB_ORDER_SQL}
       AND (:vendorId::uuid IS NULL OR s."vendorId" = :vendorId)
-      AND (:categoryId::uuid IS NULL OR COALESCE(oi."categoryId", p."categoryId") = :categoryId)
+      AND (:categoryId::uuid IS NULL OR COALESCE(oi."categoryId", p."categoryId") IN ${categorySubtreeSql(':categoryId')})
     GROUP BY s."vendorId", COALESCE(oi."categoryId", p."categoryId"), ${periodExpr}
   `;
 }
@@ -781,7 +782,7 @@ async function gmvSales(filters: ReportFilters) {
       WHERE oi."deletedAt" IS NULL
         AND o."createdAt" BETWEEN :from AND :to
         AND ${GMV_SUB_ORDER_SQL}
-        AND COALESCE(oi."categoryId", p."categoryId") = :categoryId
+        AND COALESCE(oi."categoryId", p."categoryId") IN ${categorySubtreeSql(':categoryId')}
         AND (:vendorId::uuid IS NULL OR s."vendorId" = :vendorId)
       GROUP BY s."vendorId", COALESCE(oi."categoryId", p."categoryId")
     `;
@@ -858,7 +859,7 @@ async function gmvSalesExport(
       WHERE oi."deletedAt" IS NULL
         AND o."createdAt" BETWEEN :from AND :to
         AND ${GMV_SUB_ORDER_SQL}
-        AND COALESCE(oi."categoryId", p."categoryId") = :categoryId
+        AND COALESCE(oi."categoryId", p."categoryId") IN ${categorySubtreeSql(':categoryId')}
         AND (:vendorId::uuid IS NULL OR s."vendorId" = :vendorId)
       GROUP BY s."vendorId", COALESCE(oi."categoryId", p."categoryId")
     `;

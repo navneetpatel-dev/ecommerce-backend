@@ -24,7 +24,7 @@ export type DeliverJob = {
 export type DeliverDeps = { send: (message: MailMessage) => Promise<{ messageId: string }> };
 
 /** A send that started this recently and never finished may still have been delivered. */
-const IN_FLIGHT_WINDOW_MS = 15 * 60 * 1000;
+export const IN_FLIGHT_WINDOW_MS = 15 * 60 * 1000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 

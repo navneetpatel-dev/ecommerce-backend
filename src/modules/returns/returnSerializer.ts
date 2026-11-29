@@ -69,6 +69,7 @@ export function serializeReturn(
     status: plain.status,
     type: plain.type ?? RETURN_TYPE.REFUND,
     rejectionReason: plain.rejectionReason ?? null,
+    replacementReservedAt: plain.replacementReservedAt ?? null,
     replacementDeliveredAt: plain.replacementDeliveredAt ?? null,
     photoUrls: Array.isArray(plain.photoUrls) ? plain.photoUrls : [],
     refundMethod: plain.refundMethod ?? null,

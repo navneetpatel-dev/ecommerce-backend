@@ -35,6 +35,7 @@ import {
   PRODUCT_STATUS,
   ROLES,
 } from '@core/constants/statuses';
+import { categoriesService } from '@modules/categories/categories.service';
 
 describe('Vendor Modules Gap Fixes Verification', () => {
   afterEach(() => {
@@ -355,6 +356,8 @@ describe('Vendor Modules Gap Fixes Verification', () => {
       mock.method(ProductImage, 'count', async () => 3);
       mock.method(ProductCategory, 'findAll', async () => []);
       mock.method(vendorsService, 'assertCategoriesKycSatisfied', async () => {});
+      mock.method(categoriesService, 'browsePath', async () => 'open');
+      mock.method(vendorsService, 'assertNotSuspended', async () => undefined);
 
       let updatedFields: any = null;
       mock.method(productsRepository, 'update', async (_id: string, fields: any) => {

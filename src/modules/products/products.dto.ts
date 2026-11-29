@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { HSN_CODE_PATTERN } from '@core/constants/tax';
 import { PRODUCT_STATUS_VALUES, WARRANTY_TYPE_VALUES } from '@core/constants/statuses';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '@core/constants/http';
 import { ADMIN_NOTE_LIMITS, PRODUCT_FIELD_LIMITS, VARIANT_LIMITS } from '@core/constants/product';
@@ -9,6 +10,11 @@ const emptyToNull = (value: unknown) =>
 
 const optionalNullableText = (max: number) =>
   z.preprocess(emptyToNull, z.string().max(max).nullable().optional());
+
+const optionalHsnCode = z.preprocess(
+  emptyToNull,
+  z.string().trim().regex(HSN_CODE_PATTERN, ERROR_MESSAGES.TAX_HSN_INVALID).nullable().optional(),
+);
 
 const optionalNullableUrl = (max: number) =>
   z.preprocess(emptyToNull, z.string().url().max(max).nullable().optional());
@@ -85,7 +91,7 @@ export const CreateProductSchema = z
     returnNote: optionalNullableText(PRODUCT_FIELD_LIMITS.NOTE_MAX),
     warrantyMonths: z.number().int().min(0).max(PRODUCT_FIELD_LIMITS.WARRANTY_MONTHS_MAX).nullable().optional(),
     warrantyType: z.enum(WARRANTY_TYPE_VALUES).nullable().optional(),
-    hsnCode: optionalNullableText(PRODUCT_FIELD_LIMITS.HSN_MAX),
+    hsnCode: optionalHsnCode,
     seoTitle: optionalNullableText(PRODUCT_FIELD_LIMITS.SEO_TITLE_MAX),
     seoDescription: optionalNullableText(PRODUCT_FIELD_LIMITS.SEO_DESCRIPTION_MAX),
     videoUrl: optionalNullableUrl(2048),
@@ -110,7 +116,7 @@ export const UpdateProductSchema = z
     returnNote: optionalNullableText(PRODUCT_FIELD_LIMITS.NOTE_MAX),
     warrantyMonths: z.number().int().min(0).max(PRODUCT_FIELD_LIMITS.WARRANTY_MONTHS_MAX).nullable().optional(),
     warrantyType: z.enum(WARRANTY_TYPE_VALUES).nullable().optional(),
-    hsnCode: optionalNullableText(PRODUCT_FIELD_LIMITS.HSN_MAX),
+    hsnCode: optionalHsnCode,
     seoTitle: optionalNullableText(PRODUCT_FIELD_LIMITS.SEO_TITLE_MAX),
     seoDescription: optionalNullableText(PRODUCT_FIELD_LIMITS.SEO_DESCRIPTION_MAX),
     videoUrl: optionalNullableUrl(2048),
@@ -123,6 +129,8 @@ export const UpdateProductSchema = z
 
 export const GetProductsQuerySchema = z
   .object({
+    /** `shop`: a storefront page, which shows only what is on sale, whoever is looking. */
+    view: z.enum(['shop']).optional(),
     page: z.coerce.number().int().positive().default(1),
     limit: z.coerce.number().int().positive().max(MAX_PAGE_LIMIT).default(DEFAULT_PAGE_LIMIT),
     categoryId: z.string().uuid().optional(),
@@ -258,6 +266,11 @@ export const CreateProductOnBehalfSchema = z.object({
 /** Approving: a Super Admin may approve their own work by saying why. */
 export const ApproveProductSchema = z.object({
   ownWorkReason: z.string().trim().min(ADMIN_NOTE_LIMITS.MIN).max(ADMIN_NOTE_LIMITS.MAX).optional(),
+});
+
+/** Archiving: why, in words the vendor is sent. */
+export const ArchiveProductSchema = z.object({
+  reason: z.string().trim().min(ADMIN_NOTE_LIMITS.MIN).max(ADMIN_NOTE_LIMITS.MAX),
 });
 
 /** How the vendor agreed to the platform submitting their listing (kept on the product and in the audit trail). */

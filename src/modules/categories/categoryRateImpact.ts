@@ -108,7 +108,7 @@ export async function categoryRateImpact(change: CategoryChange, transaction?: T
   const rows = await Product.findAll({
     where: {
       categoryId: { [Op.in]: sources },
-      status: { [Op.in]: [PRODUCT_STATUS.LIVE, PRODUCT_STATUS.PENDING_APPROVAL] },
+      status: { [Op.in]: [PRODUCT_STATUS.LIVE, PRODUCT_STATUS.PAUSED, PRODUCT_STATUS.PENDING_APPROVAL] },
       vendorId: { [Op.ne]: null },
     },
     attributes: ['id', 'categoryId', 'vendorId'],

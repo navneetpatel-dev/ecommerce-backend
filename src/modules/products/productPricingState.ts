@@ -143,7 +143,7 @@ export async function refreshAllProductDisplayPrices(): Promise<number> {
       const own = variants.filter((variant) => variant.productId === product.id);
       const state = await applyPricingState(product, own, await ruleFor(product.categoryId));
       if (state.changed) changed += 1;
-      const published = product.status === PRODUCT_STATUS.LIVE || product.status === PRODUCT_STATUS.PENDING_APPROVAL;
+      const published = product.status !== PRODUCT_STATUS.DRAFT && product.status !== PRODUCT_STATUS.REJECTED && product.status !== PRODUCT_STATUS.ARCHIVED;
       if (state.newlyAbove.length > 0 && published && product.vendorId) {
         blocked.push({ vendorId: product.vendorId, productName: product.name, variants: state.newlyAbove.length });
       }

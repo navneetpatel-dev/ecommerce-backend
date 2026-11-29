@@ -16,6 +16,7 @@ import { Vendor } from '@database/models/vendor.model';
 import { ProductVariant } from '@database/models/productVariant.model';
 import { Product } from '@database/models/product.model';
 import { NewsletterSubscriber } from '@database/models/newsletterSubscriber.model';
+import { inCategoryTree } from '@core/catalog/categoryTree';
 import type { ReportDefinition, ReportFilters } from '../engine/types';
 import { createOffsetExportQuery, createSingleShotExportQuery } from '../engine/export/createOffsetExportQuery';
 import {
@@ -751,13 +752,13 @@ async function platformInventory(filters: ReportFilters) {
   assertReportRange(filters);
   const productWhere: Record<string, unknown> = {};
   if (filters.vendorId) productWhere.vendorId = filters.vendorId;
-  if (filters.categoryId) productWhere.categoryId = filters.categoryId;
+  if (filters.categoryId) productWhere.categoryId = inCategoryTree(filters.categoryId);
   if (filters.status) productWhere.status = filters.status;
 
   const { rows, total } = await pagedFindAndCount(
     ProductVariant,
     {
-      where: { updatedAt: dateBetween(filters.from, filters.to) },
+      // Stock as it stands now: the dates do not narrow it.
       include: [
         {
           model: Product,
@@ -1334,6 +1335,7 @@ export const adminCatalogGapReports: ReportDefinition[] = [
     permissions: [PERMISSIONS.PRODUCT_MANAGE],
     vendorScoped: false,
     financial: false,
+    currentOnly: true,
     columns: [
       { key: 'sku', labelKey: 'sku' },
       { key: 'productName', labelKey: 'productName' },

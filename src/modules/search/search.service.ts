@@ -5,14 +5,25 @@ import { productDiscountPercent, productShowMrp } from '@modules/pricing/display
 import type { SearchProductsQuery } from './search.dto';
 import { searchableLength } from './search.utils';
 import { SEARCH_AUTOCOMPLETE_MIN_QUERY_LENGTH } from '@core/constants/search';
+import { categoriesRepository } from '@modules/categories/categories.repository';
+import { categoriesService } from '@modules/categories/categories.service';
+import { shopperStock } from '@core/constants/stock';
 
 export class SearchService {
-  async searchProducts(query: SearchProductsQuery) {
+  /** `attributeFilters`: the category filters chosen, read when the search is within a category. */
+  async searchProducts(query: SearchProductsQuery, attributeFilters: Record<string, string[]> = {}) {
     if (searchableLength(query.q) === 0) {
       return { items: [], pagination: buildPaginationMeta(0, query.page, query.limit) };
     }
     const offset = paginationOffset(query.page, query.limit);
+    const chosen = query.categoryId && Object.keys(attributeFilters).length
+      ? await categoriesService.findVisibleProductIdsForFacets(
+          await categoriesRepository.findDescendantIds(query.categoryId), query.categoryId, attributeFilters)
+      : null;
     const filters = {
+      rating: query.rating,
+      sort: query.sort,
+      productIds: chosen ?? undefined,
       term: query.q,
       categoryId: query.categoryId,
       vendorId: query.vendorId,
@@ -51,11 +62,11 @@ export class SearchService {
           avgRating: Number(row.avgRating ?? 0),
           reviewCount: Number(row.reviewCount ?? 0),
           imageUrl: row.imageUrl ?? '',
-          stock: Number(row.stock ?? 0),
+          stock: shopperStock(row.stock),
           // Enables the product card's quick-add action — without at least one variant id, the
           // card has no id to add to cart and quick-add silently disables itself for every result.
           variants: row.defaultVariant
-            ? [{ id: row.defaultVariant.id, stock: Number(row.defaultVariant.stock ?? 0) }]
+            ? [{ id: row.defaultVariant.id, stock: shopperStock(row.defaultVariant.stock) }]
             : [],
           vendor: row.vendor,
           categoryId: row.categoryId,

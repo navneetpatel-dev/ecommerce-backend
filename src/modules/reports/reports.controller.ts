@@ -220,7 +220,7 @@ export const catalog = asyncHandler(async (req: Request, res: Response) => {
     labelKey: d.labelKey,
     audience: d.audience,
     financial: d.financial,
-    vendorScoped: d.vendorScoped,
+    vendorScoped: d.vendorScoped, currentOnly: Boolean(d.currentOnly),
     columns: d.columns,
   }));
   res.json(ok(items));

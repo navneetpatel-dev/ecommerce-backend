@@ -7,6 +7,7 @@ import { Op, type Includeable, type Order } from 'sequelize';
 import { REVIEW_STATUS, type ProductStatus } from '@core/constants/statuses';
 import { TEAM_VENDOR_ATTRIBUTES } from './productPublicFields';
 import { inCategoriesSql } from '@modules/categories/categoryMembership';
+import { escapeLikePattern } from '@modules/search/search.utils';
 
 /** The GST-inclusive price customers see; filter and sort by it so they match the cards. */
 const displayPriceColumn = sequelize.fn('COALESCE', sequelize.col('Product.displayPrice'), sequelize.col('Product.basePrice'));
@@ -64,7 +65,7 @@ const secondaryCategoriesInclude: Includeable = {
   required: false,
 };
 
-function buildListWhere(filters: ProductListFilters) {
+export function buildListWhere(filters: ProductListFilters) {
   const where: Record<string | symbol, unknown> = {};
   /** Adds a condition that must hold besides the others. */
   const also = (condition: unknown) => {
@@ -92,9 +93,10 @@ function buildListWhere(filters: ProductListFilters) {
   }
 
   if (filters.search) {
+    const tag = sequelize.escape(filters.search);
     where[Op.or] = [
-      { name: { [Op.iLike]: `%${filters.search}%` } },
-      { tags: { [Op.contains]: [filters.search] } },
+      { name: { [Op.iLike]: `%${escapeLikePattern(filters.search)}%` } },
+      sequelize.literal(`EXISTS (SELECT 1 FROM unnest("Product".tags) AS tag WHERE lower(tag) = lower(${tag}))`),
     ];
   }
 

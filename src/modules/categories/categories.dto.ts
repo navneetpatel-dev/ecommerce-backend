@@ -166,6 +166,15 @@ export const ReorderAttributesSchema = z.object({
   orderedIds: z.array(z.string().uuid()).min(1),
 });
 
+/** What a category page is narrowed to besides its filters, so option counts agree with the list. */
+export const FacetNarrowingSchema = z.object({
+  minPrice: z.coerce.number().nonnegative().optional(),
+  maxPrice: z.coerce.number().nonnegative().optional(),
+  rating: z.coerce.number().min(0).max(5).optional(),
+  inStock: z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
+  search: z.string().trim().max(100).optional(),
+});
+
 export const GetCategoriesPaginatedQuerySchema = pageLimitQuerySchema.extend({
   search: z.string().trim().optional(),
   status: z.enum(CATEGORY_STATUS_VALUES).optional(),

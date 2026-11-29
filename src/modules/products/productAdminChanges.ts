@@ -4,7 +4,7 @@ import { ProductVariant } from '@database/models/productVariant.model';
 import { productsService } from './products.service';
 import { productsRepository } from './products.repository';
 import { changedPricingFields, variantPriceChanged } from './productPricingRules';
-import { assertPricingChangeAllowed, isOnBehalf, type ProductActor } from './productChangePolicy';
+import { actsInOwnStore, assertPricingChangeAllowed, isOnBehalf, type ProductActor } from './productChangePolicy';
 import {
   auditOnBehalf,
   beforeAfter,
@@ -21,6 +21,12 @@ import type { AddImageRequest, AddVariantRequest, UpdateProductRequest, UpdateVa
  * does to a vendor's product is audited "on behalf" and told to the vendor.
  */
 const today = () => new Date().toISOString().slice(0, 10);
+
+/** Who is changing a variant; a vendor changing their own listing's pricing is reviewed. */
+const editor = (actor: ProductActor, product: { vendorId: string | null; status: string }) => ({
+  actorId: actor.id,
+  ownStore: actsInOwnStore(actor, product),
+});
 
 async function loadProduct(productId: string) {
   const product = await productsRepository.findById(productId);
@@ -80,7 +86,7 @@ export async function addVariantAs(actor: ProductActor, productId: string, dto: 
   const { changeReason, ...variantFields } = dto;
   const product = await loadProduct(productId);
   const reason = assertPricingChangeAllowed(actor, product, changeReason);
-  const variant = await productsService.addVariant(productId, variantFields);
+  const variant = await productsService.addVariant(productId, variantFields, editor(actor, product));
   await record(actor, product, {
     action: 'PRODUCT_VARIANT_ADDED_ON_BEHALF',
     changedFields: ['variant'],
@@ -100,7 +106,10 @@ export async function updateVariantAs(actor: ProductActor, variantId: string, dt
   const snapshot = row.get({ plain: true }) as Record<string, unknown>;
   const changedFields = changedFieldNames(snapshot, changes as Record<string, unknown>);
 
-  const variant = await productsService.updateVariant(variantId, changes);
+  const variant = await productsService.updateVariant(variantId, changes, editor(actor, product));
+  if (changedFields.includes('attributes')) {
+    await recordVendorLiveEdit(actor, product.get({ plain: true }) as typeof product, ['variant options']);
+  }
   if (changedFields.length) {
     await record(actor, product, {
       action: 'PRODUCT_VARIANT_UPDATED_ON_BEHALF',
@@ -153,6 +162,7 @@ export async function deleteVariantAs(actor: ProductActor, variantId: string) {
   if (!variant) throw new NotFoundError('ProductVariant');
   const product = await loadProduct(variant.productId);
   await productsService.deleteVariant(variantId);
+  await recordVendorLiveEdit(actor, product.get({ plain: true }) as typeof product, ['variant removed']);
   await record(actor, product, {
     action: 'PRODUCT_VARIANT_DELETED_ON_BEHALF',
     changedFields: ['variant removed'],

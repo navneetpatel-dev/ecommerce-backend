@@ -94,7 +94,7 @@ describe('finding products by category', { skip: SKIP_ON_DEV_DB }, () => {
 
   it('the default tax rule cannot be moved to a category (M14)', async () => {
     const [fallback] = await rows<{ id: string }>('SELECT id FROM tax_rules WHERE "categoryId" IS NULL AND "deletedAt" IS NULL');
-    const reply = await world.call('PATCH', `/tax/rules/${fallback!.id}`, world.admin, { categoryId: (await world.category()).id });
+    const reply = await world.call('PATCH', `/tax/rules/${fallback!.id}`, world.admin, { categoryId: (await world.category()).id, reason: 'Moved for this test' });
     assert.equal(reply.status, 422, reply.text);
   });
 
@@ -102,6 +102,7 @@ describe('finding products by category', { skip: SKIP_ON_DEV_DB }, () => {
     const name = `Gone ${unique()}`;
     const product = await world.liveProduct(world.a, { name });
     await world.call('POST', `/products/${product.id}/variants`, world.a.owner, { sku: `KEEP-${unique()}`, price: 120, stock: 3 });
+    await world.approve(product.id);
     await world.call('POST', '/cart/items', world.customer, { variantId: product.variantId, quantity: 1 });
     world.expectStatus(await world.call('DELETE', `/products/variants/${product.variantId}`, world.a.owner), 204, 'remove');
 

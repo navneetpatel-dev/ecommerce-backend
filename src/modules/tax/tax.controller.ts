@@ -5,12 +5,14 @@ import { taxService } from './tax.service';
 import {
   CreateTaxRuleSchema,
   DeleteTaxRuleQuerySchema,
+  DeleteTaxRuleSchema,
   EffectiveRuleQuerySchema,
   TaxRuleImpactSchema,
   TaxRuleListQuerySchema,
   UpdateTaxRuleSchema,
 } from './tax.dto';
 import { taxRuleMrpImpact } from './mrpImpact';
+import { withRateChangeNotice } from './rateChangeNotice';
 
 /**
  * A tax rule change can move the GST on every product below its category, so the
@@ -29,22 +31,23 @@ export const listRules = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const createRule = asyncHandler(async (req: Request, res: Response) => {
-  const dto = CreateTaxRuleSchema.parse(req.body);
-  const rule = await taxService.createTaxRule(dto, req.user!.id);
+  const { reason, ...dto } = CreateTaxRuleSchema.parse(req.body);
+  const rule = await withRateChangeNotice(reason, () => taxService.createTaxRule(dto, req.user!.id, reason));
   refreshDisplayPricesAfterRuleChange();
   res.status(201).json(ok(rule));
 });
 
 export const updateRule = asyncHandler(async (req: Request, res: Response) => {
-  const dto = UpdateTaxRuleSchema.parse(req.body);
-  const rule = await taxService.updateTaxRule(req.params.id!, dto, req.user!.id);
+  const { reason, ...dto } = UpdateTaxRuleSchema.parse(req.body);
+  const rule = await withRateChangeNotice(reason, () => taxService.updateTaxRule(req.params.id!, dto, req.user!.id, reason));
   refreshDisplayPricesAfterRuleChange();
   res.json(ok(rule));
 });
 
 export const deleteRule = asyncHandler(async (req: Request, res: Response) => {
   const { force } = DeleteTaxRuleQuerySchema.parse(req.query);
-  await taxService.deleteTaxRule(req.params.id!, req.user!.id, force === 'true');
+  const { reason } = DeleteTaxRuleSchema.parse(req.body ?? {});
+  await withRateChangeNotice(reason, () => taxService.deleteTaxRule(req.params.id!, req.user!.id, force === 'true', reason));
   refreshDisplayPricesAfterRuleChange();
   res.status(204).send();
 });

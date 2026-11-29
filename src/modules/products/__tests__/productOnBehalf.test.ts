@@ -14,6 +14,7 @@ import { vendorsService } from '@modules/vendors/vendors.service';
 import { productsRepository } from '../products.repository';
 import { productsService } from '../products.service';
 import { createProductOnBehalf, submitProductOnBehalf } from '../productOnBehalf.service';
+import { categoriesService } from '@modules/categories/categories.service';
 
 const VENDOR_ID = '11111111-1111-4111-8111-111111111111';
 const status = (e: unknown) => (e as { statusCode?: number }).statusCode;
@@ -95,6 +96,8 @@ describe('submitProductOnBehalf', () => {
     mock.method(ProductImage, 'count', async () => 1 as never);
     mock.method(ProductCategory, 'findAll', async () => [] as never);
     mock.method(vendorsService, 'assertCategoriesKycSatisfied', async () => undefined);
+    mock.method(categoriesService, 'browsePath', async () => 'open');
+    mock.method(vendorsService, 'assertNotSuspended', async () => undefined);
     mock.method(productsRepository, 'update', async (_id: string, fields: Record<string, unknown>) => {
       updates.push(fields);
       return undefined as never;

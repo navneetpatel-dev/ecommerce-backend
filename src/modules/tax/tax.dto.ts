@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ERROR_MESSAGES } from '@core/constants/errors';
-import { PRODUCT_FIELD_LIMITS } from '@core/constants/product';
+import { ADMIN_NOTE_LIMITS, PRODUCT_FIELD_LIMITS } from '@core/constants/product';
 import { HSN_CODE_PATTERN } from '@core/constants/tax';
 import { pageLimitQuerySchema } from '@core/http/pagination';
 
@@ -40,25 +40,29 @@ function assertPriceBand(
   }
 }
 
-export const CreateTaxRuleSchema = z
-  .object({
-    /** Empty: the platform default rule. */
-    categoryId: z.string().uuid().nullable().optional(),
-    hsnCode,
-    gstPercentage: gstPercent,
-    ...priceBandFields,
-  })
-  .superRefine(assertPriceBand);
+/** Why the rules change: recorded, and sent to the vendors whose listings are re-rated. */
+const reason = z.string().trim().min(ADMIN_NOTE_LIMITS.MIN).max(ADMIN_NOTE_LIMITS.MAX);
 
-export const UpdateTaxRuleSchema = z
-  .object({
-    /** `null`: make this the platform default rule. */
-    categoryId: z.string().uuid().nullable().optional(),
-    hsnCode,
-    gstPercentage: gstPercent.optional(),
-    ...priceBandFields,
-  })
-  .superRefine(assertPriceBand);
+const newRule = z.object({
+  /** Empty: the platform default rule. */
+  categoryId: z.string().uuid().nullable().optional(),
+  hsnCode,
+  gstPercentage: gstPercent,
+  ...priceBandFields,
+});
+
+/** A change may name one band field: clearing it clears the pair (the service checks the result). */
+const ruleChanges = z.object({
+  /** `null`: make this the platform default rule. */
+  categoryId: z.string().uuid().nullable().optional(),
+  hsnCode,
+  gstPercentage: gstPercent.optional(),
+  ...priceBandFields,
+});
+
+export const CreateTaxRuleSchema = newRule.extend({ reason }).superRefine(assertPriceBand);
+export const UpdateTaxRuleSchema = ruleChanges.extend({ reason });
+export const DeleteTaxRuleSchema = z.object({ reason });
 
 /** The rules list: server-side filters so totals and pages are right. */
 export const TaxRuleListQuerySchema = pageLimitQuerySchema.extend({
@@ -78,8 +82,8 @@ export const DeleteTaxRuleQuerySchema = z.object({
 
 /** A rule change being considered, to show what it would take off sale before it is saved. */
 export const TaxRuleImpactSchema = z.discriminatedUnion('action', [
-  z.object({ action: z.literal('create'), rule: CreateTaxRuleSchema }),
-  z.object({ action: z.literal('update'), ruleId: z.string().uuid(), rule: UpdateTaxRuleSchema }),
+  z.object({ action: z.literal('create'), rule: newRule.superRefine(assertPriceBand) }),
+  z.object({ action: z.literal('update'), ruleId: z.string().uuid(), rule: ruleChanges }),
   z.object({ action: z.literal('delete'), ruleId: z.string().uuid() }),
 ]);
 export type TaxRuleImpactRequest = z.infer<typeof TaxRuleImpactSchema>;

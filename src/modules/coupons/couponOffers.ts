@@ -5,6 +5,7 @@ import { sequelize } from '@database/models';
 import { COUPON_STATUS } from '@core/constants/statuses';
 import { validateCoupon, type CartLineForCoupon } from './couponEngine';
 import { couponsReplacedBy, customerCouponName } from './coupon.utils';
+import { withCategoryLineage } from './couponCategories';
 
 /** Rows worth checking one by one, once the query has dropped what can't apply. */
 const OFFER_CANDIDATE_LIMIT = 200;
@@ -73,7 +74,7 @@ function scopeMatchesLines(lines: CartLineForCoupon[]) {
   const unique = (values: Array<string | null | undefined>) =>
     [...new Set(values.filter((value): value is string => Boolean(value)))];
   const products = textArray(unique(lines.map((line) => line.productId)));
-  const categories = textArray(unique(lines.map((line) => line.categoryId)));
+  const categories = textArray(unique(lines.flatMap((line) => line.categoryLineage ?? [line.categoryId])));
   const vendors = textArray(unique(lines.map((line) => line.vendorId)));
   const ids = `"applicableScope"->'ids'`;
   const type = `lower(COALESCE("applicableScope"->>'type', 'all'))`;
@@ -102,7 +103,8 @@ export async function listCouponOffers(input: {
 }): Promise<CouponOffer[]> {
   const now = new Date();
   const vendorIds = [...new Set(input.lines.map((line) => line.vendorId).filter(Boolean))] as string[];
-  const conditions = [scopeMatchesLines(input.lines)];
+  const lines = await withCategoryLineage(input.lines);
+  const conditions = [scopeMatchesLines(lines)];
   if (!input.userId) {
     conditions.push(literal(`lower(COALESCE("userRestriction"->>'type', 'all')) NOT IN ('specific', 'segment')`));
   }
@@ -139,7 +141,7 @@ export async function listCouponOffers(input: {
     const result = await validateCoupon({
       coupon,
       userId: input.userId,
-      lines: input.lines,
+      lines,
       shippingTotal: input.shippingTotal,
       shippingByVendor: input.shippingByVendor,
       shippingUnknown: input.shippingUnknown,

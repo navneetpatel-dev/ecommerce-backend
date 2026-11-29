@@ -82,3 +82,14 @@ export async function assertAncestorsActive(parentId: string | null, transaction
     cursor = node.parentId;
   }
 }
+
+/** A reorder renumbers one set of siblings: every one of them, each once. */
+export async function assertWholeSiblingSet(orderedIds: string[], transaction: Transaction): Promise<void> {
+  const named = await Category.findAll({ where: { id: orderedIds }, attributes: ['id', 'parentId'], transaction });
+  const parents = new Set(named.map((row) => row.parentId ?? null));
+  if (parents.size > 1) throw new ValidationError(ERROR_MESSAGES.CATEGORY_REORDER_MIXED_PARENTS);
+  const siblings = await Category.count({ where: { parentId: [...parents][0] ?? null }, transaction });
+  if (new Set(orderedIds).size !== orderedIds.length || named.length !== orderedIds.length || siblings !== orderedIds.length) {
+    throw new ValidationError(ERROR_MESSAGES.CATEGORY_REORDER_INCOMPLETE);
+  }
+}

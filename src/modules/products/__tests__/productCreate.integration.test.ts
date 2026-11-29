@@ -49,7 +49,7 @@ describe('creating and changing products over HTTP', { skip: SKIP_ON_DEV_DB }, (
 
   it('archive, unarchive and category rename answer with the new values (L1)', async () => {
     const product = await world.liveProduct(world.a);
-    assert.equal((await world.call('POST', `/products/${product.id}/archive`, world.admin)).data.status, 'ARCHIVED');
+    assert.equal((await world.call('POST', `/products/${product.id}/archive`, world.admin, { reason: 'Archived by the test' })).data.status, 'ARCHIVED');
     assert.equal((await world.call('POST', `/products/${product.id}/unarchive`, world.admin)).data.status, 'DRAFT');
     const category = await world.category();
     const name = `Renamed ${unique()}`;

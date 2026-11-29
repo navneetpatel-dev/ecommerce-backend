@@ -26,6 +26,7 @@ import {
 } from './coupon.utils';
 import { isVendorSellable } from '@core/catalog/customerVisibility';
 import { splitCouponsOntoLines, type LineDiscountShares } from './couponLineShares';
+import { withCategoryLineage } from './couponCategories';
 import { minOrderShortfallMessage, minQuantityShortfallMessage } from './couponErrors';
 
 export const LOYAL_CUSTOMER_MIN_PAID_ORDERS = 3;
@@ -265,7 +266,7 @@ export async function validateCoupon(input: ValidateCouponInput): Promise<Valida
     }
   }
 
-  const eligibleLines = filterEligibleLines(coupon, input.lines);
+  const eligibleLines = filterEligibleLines(coupon, await withCategoryLineage(input.lines, { coupon, transaction: input.transaction }));
   if (eligibleLines.length === 0) {
     return fail(ERROR_MESSAGES.COUPON_SCOPE, ERROR_CODES.COUPON_SCOPE);
   }

@@ -47,7 +47,7 @@ export async function notifyAboveMrp(blocked: BlockedListing[]): Promise<void> {
 const MAX_REVIEWERS = 100;
 
 /** The active platform users who approve products (Super Admins and roles holding `product.approve`). */
-async function productReviewerIds(): Promise<string[]> {
+export async function productReviewerIds(): Promise<string[]> {
   const rows = await sequelize.query<{ id: string }>(
     `SELECT u.id FROM users u INNER JOIN roles r ON r.id = u."roleId" AND r."deletedAt" IS NULL
      WHERE u."deletedAt" IS NULL AND u.status = 'ACTIVE' AND u."vendorId" IS NULL

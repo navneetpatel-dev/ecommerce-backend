@@ -166,7 +166,7 @@ async function cascadeOrderDeliveredAndNotify(subOrderId: string, transaction: T
  * 5. If prepaid, credits refund to customer's wallet
  * 6. Notifies customer of RTO completion and refund
  */
-async function cascadeRtoDeliveredAndSettle(subOrderId: string, transaction: Transaction): Promise<void> {
+async function cascadeRtoDeliveredAndSettle(subOrderId: string, actorId: string | null, transaction: Transaction): Promise<void> {
   const subOrder = (await SubOrder.findByPk(subOrderId, {
     include: [
       { model: OrderItem, as: 'items' },
@@ -182,7 +182,7 @@ async function cascadeRtoDeliveredAndSettle(subOrderId: string, transaction: Tra
   for (const item of subOrder.items ?? []) {
     const variantId = item.variantId;
     if (variantId) {
-      await restoreStock(variantId, item.quantity, transaction);
+      await restoreStock(variantId, item.quantity, { reason: 'RETURNED_TO_ORIGIN', actorId, referenceType: 'Order', referenceId: subOrder.orderId }, transaction);
     }
   }
 
@@ -766,7 +766,7 @@ export const shippingService = {
         await settleCodPaymentIfComplete(shipment.subOrderId, transaction);
       }
       if (status === 'RTO_DELIVERED') {
-        await cascadeRtoDeliveredAndSettle(shipment.subOrderId, transaction);
+        await cascadeRtoDeliveredAndSettle(shipment.subOrderId, extra.updatedBy ?? null, transaction);
       }
       if (isFailedAttempt) {
         await notifyCustomerOfFailedAttempt(shipment, resolvedStatus, transaction);

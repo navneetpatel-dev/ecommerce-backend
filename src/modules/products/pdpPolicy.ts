@@ -1,3 +1,5 @@
+import { asHsnCode } from '@core/constants/tax';
+import type { Transaction } from 'sequelize';
 import { settingsService } from '@modules/settings/settings.service';
 import { categoriesService } from '@modules/categories/categories.service';
 import { taxService } from '@modules/tax/tax.service';
@@ -29,9 +31,10 @@ function asWarrantyType(value: unknown): WarrantyType | null {
 
 export async function resolveReturnWindowForCategory(
   categoryId: string | null | undefined,
+  options: { transaction?: Transaction; defaultDays?: number } = {},
 ): Promise<{ returnWindowDays: number | null; returnsAllowed: boolean }> {
-  const settings = await settingsService.getPlatformSettings();
-  const chain = categoryId ? await categoriesService.walkCategoryAncestors(categoryId) : [];
+  const defaultDays = options.defaultDays ?? (await settingsService.getPlatformSettings()).defaultReturnWindow;
+  const chain = categoryId ? await categoriesService.walkCategoryAncestors(categoryId, options.transaction) : [];
 
   let returnWindowDays: number | null = null;
   for (const node of chain) {
@@ -41,7 +44,7 @@ export async function resolveReturnWindowForCategory(
     }
   }
   if (returnWindowDays == null) {
-    returnWindowDays = Number(settings.defaultReturnWindow ?? 7);
+    returnWindowDays = Number(defaultDays ?? 7);
   }
   const returnsAllowed = returnWindowDays > 0;
   return {
@@ -81,7 +84,7 @@ export async function resolvePdpPolicy(product: Product): Promise<PdpPolicy> {
 
   const effectiveTaxRule = await taxService.resolveEffectiveTaxRule(product.categoryId ?? undefined);
   const gstPercentage = effectiveTaxRule.gstPercentage;
-  const hsnCode = product.hsnCode?.trim() || effectiveTaxRule.hsnCode;
+  const hsnCode = asHsnCode(product.hsnCode) ?? effectiveTaxRule.hsnCode;
 
   const vendor = (product as Product & {
     vendor?: { returnShippingFee?: number | null; performanceScore?: number | null; codEnabled?: boolean };

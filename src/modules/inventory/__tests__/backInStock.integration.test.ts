@@ -83,7 +83,7 @@ describe('back-in-stock alerts', { skip: SKIP_ON_DEV_DB }, () => {
     const product = await soldOut();
     const guest = email();
     await world.call('POST', '/inventory/stock-alerts', null, { variantId: product.variantId, guestEmail: guest });
-    await world.call('POST', `/products/${product.id}/archive`, world.admin);
+    await world.call('POST', `/products/${product.id}/archive`, world.admin, { reason: 'Archived by the test' });
     sent = [];
     await setStock(product.variantId, 4, 0);
     assert.equal(alerts('STOCK_ALERT_REQUESTED').length, 0);

@@ -10,6 +10,7 @@ import { OrderItem } from '@database/models/orderItem.model';
 import { ProductVariant } from '@database/models/productVariant.model';
 import { Product } from '@database/models/product.model';
 import { ReturnRequest } from '@database/models/returnRequest.model';
+import { categorySubtreeSql, inCategoryTree } from '@core/catalog/categoryTree';
 import type { ReportDefinition, ReportFilters } from '../engine/types';
 import { createOffsetExportQuery } from '../engine/export/createOffsetExportQuery';
 import {
@@ -246,7 +247,7 @@ function vendorGstSalesSelectSql(): string {
     FROM (${scopedGstDocumentLinesSql()}) d
     LEFT JOIN order_items oi ON oi.id = d."orderItemId"
     WHERE d.source = 'GOODS'
-      AND (:categoryId::uuid IS NULL OR d."categoryId" = :categoryId)
+      AND (:categoryId::uuid IS NULL OR d."categoryId" IN ${categorySubtreeSql(':categoryId')})
   `;
 }
 
@@ -808,13 +809,13 @@ async function vendorInventory(filters: ReportFilters) {
   assertReportRange(filters);
 
   const productWhere: Record<string, unknown> = { ...vendorScopeWhere(filters) };
-  if (filters.categoryId) productWhere.categoryId = filters.categoryId;
+  if (filters.categoryId) productWhere.categoryId = inCategoryTree(filters.categoryId);
   if (filters.status) productWhere.status = filters.status;
 
   const { rows, total } = await pagedFindAndCount(
     ProductVariant,
     {
-      where: { updatedAt: dateBetween(filters.from, filters.to) },
+      // Stock as it stands now: the dates do not narrow it.
       include: [
         {
           model: Product,
@@ -1028,6 +1029,7 @@ export const vendorOwnerReports: ReportDefinition[] = [
     permissions: [PERMISSIONS.PAYOUT_VIEW],
     vendorScoped: true,
     financial: false,
+    currentOnly: true,
     columns: [
       { key: 'sku', labelKey: 'sku' },
       { key: 'productName', labelKey: 'productName' },

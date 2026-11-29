@@ -65,7 +65,7 @@ describe("a vendor's edit of a live listing", { skip: SKIP_ON_DEV_DB }, () => {
     const draft = await world.draftProduct(world.a);
     await world.call('PATCH', `/products/${draft.id}`, world.a.owner, { name: `Draft ${unique()}` });
     const live = await world.liveProduct(world.a);
-    assert.equal((await world.call('PATCH', `/products/${live.id}`, world.a.owner, { basePrice: 120, name: live.name })).status, 200);
+    assert.equal((await world.call('PATCH', `/products/${live.id}`, world.a.owner, { brand: 'Acme', name: live.name })).status, 200);
     assert.equal((await world.call('PATCH', `/products/${live.id}`, world.admin, { description: 'tidied by the platform' })).status, 200);
 
     assert.equal((await audits(draft.id)).length, 0);

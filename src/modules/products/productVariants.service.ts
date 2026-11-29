@@ -9,18 +9,26 @@ import { lockedStockEdit } from '@modules/inventory/applyStockEdit';
 import { productsRepository } from './products.repository';
 import { assertMrpCoversGstPrices, syncProductBasePrice } from './productPricingState';
 import { assertNotLastOfListing } from './listingRules';
-import { canonicalAttributeKeys } from '@modules/categories/attributeKeys';
+import { variantPriceChanged } from './productPricingRules';
+import { sendBackForReview } from './productReview';
+import { auditStockEdit, recordStockMovement } from '@modules/inventory/stockLedger';
+import { canonicalVariantOptions } from '@modules/categories/attributeKeys';
 import type { AddVariantRequest, UpdateVariantRequest } from './products.dto';
 
 /** Adding, changing and removing a product's variants (`productsService` exposes these). */
 
-export async function addVariant(productId: string, data: AddVariantRequest) {
-  return sequelize.transaction(async (t) => {
+export type VariantEditor = { actorId: string; ownStore: boolean };
+
+/** `by` says who is changing it: the vendor's own change sends an approved listing back for review. */
+export async function addVariant(productId: string, data: AddVariantRequest, by?: VariantEditor) {
+  const edit = by?.ownStore ? { actorId: by.actorId } : undefined;
+  const { variant, afterCommit } = await sequelize.transaction(async (t) => {
     const product = await productsRepository.findById(productId, { transaction: t });
     if (!product) throw new NotFoundError('Product');
 
+    // A SKU is the seller's own code: only theirs can clash.
     const existing = await ProductVariant.findOne({
-      where: { sku: data.sku },
+      where: { sku: data.sku, vendorId: product.vendorId },
       include: [{ model: Product, as: 'product', attributes: ['id', 'deletedAt'], paranoid: false }],
     });
     if (existing) {
@@ -39,18 +47,29 @@ export async function addVariant(productId: string, data: AddVariantRequest) {
 
     const variant = await ProductVariant.create({
       productId,
+      vendorId: product.vendorId,
       ...data,
-      attributes: await canonicalAttributeKeys(product.categoryId, data.attributes ?? {}, t),
+      attributes: await canonicalVariantOptions(product.categoryId, data.attributes ?? {}, t),
     }, { transaction: t });
     await syncProductBasePrice(productId, t);
+    await recordStockMovement(variant, 0, Number(variant.stock), { reason: 'NEW_OPTION', actorId: by?.actorId ?? null }, t);
 
-    return variant;
+    const afterCommit = edit
+      ? await sendBackForReview(product, [{ field: 'new variant', sku: variant.sku, before: null, after: data.price }], edit, t)
+      : null;
+    return { variant, afterCommit };
   });
+  afterCommit?.();
+  // To savers, a new option in stock is the product coming back (nothing goes out while it is off sale).
+  if (Number(variant.stock) > 0) void inventoryService.notifyBackInStock(productId, variant.id);
+  return variant;
 }
 
-export async function updateVariant(variantId: string, data: UpdateVariantRequest) {
+export async function updateVariant(variantId: string, data: UpdateVariantRequest, by?: VariantEditor) {
+  const vendor = by?.ownStore ? { actorId: by.actorId } : undefined;
   let shouldNotifyRestock = false;
   let notifyProductId = '';
+  let afterCommit: (() => void) | null = null;
   const variant = await sequelize.transaction(async (t) => {
     const { expectedStock, ...fields } = data;
     // A stock change is applied to the stock as it is now, under a row lock (taken before the read).
@@ -78,10 +97,21 @@ export async function updateVariant(variantId: string, data: UpdateVariantReques
 
     if (fields.attributes) {
       const owner = await Product.findByPk(row.productId, { attributes: ['categoryId'], transaction: t });
-      if (owner) fields.attributes = await canonicalAttributeKeys(owner.categoryId, fields.attributes, t);
+      if (owner) fields.attributes = await canonicalVariantOptions(owner.categoryId, fields.attributes, t, row.attributes as Record<string, string>);
     }
+    const priceBefore = Number(row.price);
     await row.update(fields, { transaction: t });
+    if (fields.stock !== undefined) {
+      const actorId = by?.actorId ?? null;
+      await recordStockMovement(row, previousStock, fields.stock, { reason: 'MANUAL_EDIT', actorId }, t);
+      if (actorId) await auditStockEdit(actorId, row, previousStock, fields.stock, t);
+    }
     if (data.price !== undefined) await syncProductBasePrice(row.productId, t);
+    if (vendor && variantPriceChanged(priceBefore, data.price)) {
+      const product = await Product.findByPk(row.productId, { transaction: t });
+      const change = { field: 'variant price', sku: row.sku, before: priceBefore, after: data.price };
+      if (product) afterCommit = await sendBackForReview(product, [change], vendor, t);
+    }
 
     if (fields.stock !== undefined && previousStock <= 0 && fields.stock > 0) {
       shouldNotifyRestock = true;
@@ -90,6 +120,7 @@ export async function updateVariant(variantId: string, data: UpdateVariantReques
 
     return row;
   });
+  (afterCommit as (() => void) | null)?.();
 
   if (shouldNotifyRestock && notifyProductId) {
     void inventoryService.notifyBackInStock(notifyProductId, variantId);

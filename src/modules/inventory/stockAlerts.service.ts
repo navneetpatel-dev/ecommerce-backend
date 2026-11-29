@@ -1,6 +1,10 @@
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { ValidationError } from '@core/errors/ValidationError';
+import { ERROR_MESSAGES } from '@core/constants/errors';
+import { isProductCustomerVisible } from '@core/catalog/customerVisibility';
+import { PURCHASABLE_PRODUCT_INCLUDE } from '@core/catalog/purchasableInclude';
+import type { ProductWithRelations } from '@core/catalog/productRelations';
 import { Product } from '@database/models/product.model';
 import { ProductVariant } from '@database/models/productVariant.model';
 import { StockAlert } from '@database/models/stockAlert.model';
@@ -32,6 +36,9 @@ export async function createStockAlert(variantId: string, userId: string | null,
   }
   const variant = await ProductVariant.findByPk(variantId);
   if (!variant) throw new NotFoundError('ProductVariant');
+  const product = await Product.findByPk(variant.productId, { include: PURCHASABLE_PRODUCT_INCLUDE });
+  if (!product || !isProductCustomerVisible(product, (product as ProductWithRelations).vendor)) throw new NotFoundError('Product');
+  if (Number(variant.stock) > 0) throw new ValidationError(ERROR_MESSAGES.STOCK_ALERT_IN_STOCK);
 
   const where = userId ? { variantId, userId } : { variantId, guestEmail: email };
   const [alert, created] = await StockAlert.findOrCreate({

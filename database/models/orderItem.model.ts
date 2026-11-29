@@ -8,6 +8,8 @@ export class OrderItem extends Model<InferAttributes<OrderItem>, InferCreationAt
   declare variantId: string;
   /** The product's category when sold; null on rows written before it was kept. */
   declare categoryId: CreationOptional<string | null>;
+  /** The return window it was sold with, in days (0: no returns); never changes afterwards. */
+  declare returnWindowDays: CreationOptional<number | null>;
   declare productName: string;
   declare quantity: number;
   declare unitPrice: CreationOptional<number>;
@@ -53,6 +55,7 @@ export const initOrderItemModel = (sequelize: Sequelize) => {
       subOrderId: { type: DataTypes.UUID, allowNull: false },
       variantId: { type: DataTypes.UUID, allowNull: false },
       categoryId: { type: DataTypes.UUID, allowNull: true },
+      returnWindowDays: { type: DataTypes.INTEGER, allowNull: true },
       productName: { type: DataTypes.STRING, allowNull: false },
       quantity: { type: DataTypes.INTEGER, allowNull: false },
       unitPrice: paiseBackedRupees('unitPricePaise'),

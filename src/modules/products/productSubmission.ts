@@ -13,6 +13,7 @@ import { vendorsService } from '@modules/vendors/vendors.service';
 import { settingsService } from '@modules/settings/settings.service';
 import { logAudit } from '@modules/audit/audit.service';
 import { productsRepository } from './products.repository';
+import { assertCategoryOpen } from './productListingState';
 
 /**
  * A vendor submits a draft, or resubmits a listing the moderator rejected: it must be complete
@@ -34,6 +35,7 @@ export async function submitProductForApproval(
   // goes straight live instead of waiting in the moderation queue.
   const autoApproveOn = !onBehalf && (await settingsService.getPlatformSettings()).autoApproveProducts === true;
   let autoApprove = false;
+  const submittedAt = new Date();
   let ownerVendorId = vendorId;
   await sequelize.transaction(async (t) => {
     const product = await productsRepository.findById(id, { transaction: t });
@@ -71,15 +73,21 @@ export async function submitProductForApproval(
       product.categoryId,
       ...secondary.map((row) => row.categoryId),
     ].filter(Boolean);
-    if (ownerVendorId) await vendorsService.assertCategoriesKycSatisfied(ownerVendorId, categoryIds);
+    if (ownerVendorId) {
+      await vendorsService.assertNotSuspended(ownerVendorId);
+      await vendorsService.assertCategoriesKycSatisfied(ownerVendorId, categoryIds);
+    }
+    await assertCategoryOpen(product.categoryId, t);
 
     await productsRepository.update(
       id,
       autoApprove
-        ? { status: PRODUCT_STATUS.LIVE, approvedById: null, rejectionNote: null }
+        ? { status: PRODUCT_STATUS.LIVE, approvedById: null, rejectionNote: null, submittedAt, reviewedAt: submittedAt }
         : {
             status: PRODUCT_STATUS.PENDING_APPROVAL,
             rejectionNote: null,
+            submittedAt,
+            reviewedAt: null,
             ...(onBehalf && { vendorConsentNote: onBehalf.consentNote, ...(actorId && { updatedBy: actorId }) }),
           },
       { transaction: t },
@@ -100,7 +108,7 @@ export async function submitProductForApproval(
     if (ownerVendorId) void User.findAll({ where: { vendorId: ownerVendorId }, attributes: ['id'] })
       .then((vendorUsers) => {
         for (const vendorUser of vendorUsers) {
-          void notificationsService.sendProductApproved(vendorUser.id, submitted.id, {
+          void notificationsService.sendProductApproved(vendorUser.id, { ...submitted, reviewedAt: submittedAt }, {
             productName: submitted.name,
           });
         }

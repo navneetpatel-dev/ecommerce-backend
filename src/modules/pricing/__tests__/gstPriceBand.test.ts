@@ -80,12 +80,12 @@ describe('GST price band', () => {
   });
 
   it('takes both band fields or neither', () => {
-    assert.equal(CreateTaxRuleSchema.safeParse({ gstPercentage: 5, priceBandThreshold: 2500 }).success, false);
+    assert.equal(CreateTaxRuleSchema.safeParse({ reason: 'GST council notification', gstPercentage: 5, priceBandThreshold: 2500 }).success, false);
     assert.equal(
-      CreateTaxRuleSchema.safeParse({ gstPercentage: 5, priceBandThreshold: 2500, gstPercentageAbove: 18 }).success,
+      CreateTaxRuleSchema.safeParse({ reason: 'GST council notification', gstPercentage: 5, priceBandThreshold: 2500, gstPercentageAbove: 18 }).success,
       true,
     );
-    assert.equal(CreateTaxRuleSchema.safeParse({ gstPercentage: 18 }).success, true);
+    assert.equal(CreateTaxRuleSchema.safeParse({ reason: 'GST council notification', gstPercentage: 18 }).success, true);
   });
 });
 

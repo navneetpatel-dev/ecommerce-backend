@@ -13,12 +13,16 @@ function sources(dir: string): string[] {
   });
 }
 
+const offenders = (pattern: RegExp, allowed: string[]) =>
+  sources(ROOT)
+    .filter((file) => !allowed.some((name) => file.endsWith(name)))
+    .filter((file) => pattern.test(readFileSync(file, 'utf8')))
+    .map((file) => path.relative(ROOT, file));
+
 describe('stock given back', () => {
   it('goes through restoreStock only, so waiting shoppers are always told', () => {
-    const direct = sources(ROOT)
-      .filter((file) => !file.endsWith('inventory/restoreStock.ts'))
-      .filter((file) => /increment\(\s*'stock'/.test(readFileSync(file, 'utf8')))
-      .map((file) => path.relative(ROOT, file));
-    assert.deepEqual(direct, []);
+    // The ledger is what moves stock; only restoreStock may ask it to add.
+    assert.deepEqual(offenders(/increment\(\s*'stock'/, ['inventory/stockLedger.ts']), []);
+    assert.deepEqual(offenders(/\bchangeStock\([^,()]+,\s*(?!-)[\w.]/, ['inventory/stockLedger.ts', 'inventory/restoreStock.ts']), []);
   });
 });

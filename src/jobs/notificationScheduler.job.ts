@@ -3,11 +3,8 @@ import { env } from '@config/env';
 import { logger } from '@core/logger';
 import { Cart } from '@database/models/cart.model';
 import { CartItem } from '@database/models/cartItem.model';
-import { Product } from '@database/models/product.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { Order } from '@database/models/order.model';
-import { Wishlist } from '@database/models/wishlist.model';
-import { WishlistItem } from '@database/models/wishlistItem.model';
 import { ORDER_STATUS } from '@core/constants/statuses';
 import { notificationsService } from '@modules/notifications/notifications.service';
 import { broadcastService } from '@modules/notifications/broadcast.service';
@@ -15,7 +12,7 @@ import { processLowStock } from './lowStockDigest';
 import { runPeriodicEmails } from './periodicEmails';
 import { orderReference } from '@modules/orders/orderReference';
 import { buildCartEmailData, buildOrderEmailData } from '@modules/notifications/orderEmailData';
-import { inr } from '@modules/notifications/templates/blocks';
+import { processWishlistPriceDrops } from '@modules/wishlist/wishlistPriceDrops';
 
 const SCHEDULER_INTERVAL_MS = 60 * 60 * 1000;
 const BROADCAST_POLL_MS = 60 * 1000;
@@ -84,38 +81,6 @@ async function processReviewRequests(): Promise<number> {
     } catch (error) {
       logger.warn('Review request email failed', { orderId: order.id, error: error instanceof Error ? error.message : error });
     }
-  }
-  return sent;
-}
-
-/** Wishlist marketing: price drops vs priceAtAdd snapshot. */
-async function processWishlistPriceDrops(): Promise<number> {
-  const items = await WishlistItem.findAll({
-    include: [
-      { model: Wishlist, required: true },
-      { model: Product, as: 'product', required: true },
-    ],
-    limit: 200,
-  });
-
-  let sent = 0;
-  for (const item of items) {
-    const wishlist = (item as WishlistItem & { Wishlist?: Wishlist }).Wishlist;
-    const product = (item as WishlistItem & { product?: Product }).product;
-    if (!wishlist?.userId || !product) continue;
-
-    const currentPrice = Number(product.basePrice ?? 0);
-    const priceAtAdd = Number(item.priceAtAdd ?? 0);
-    if (!(priceAtAdd > 0 && currentPrice > 0 && currentPrice < priceAtAdd)) continue;
-
-    const log = await notificationsService.sendPriceDropAlert(wishlist.userId, product.id, {
-      productName: product.name,
-      // The GST-inclusive price the product page shows.
-      price: Number(product.displayPrice ?? currentPrice),
-      productUrl: `${env.CLIENT_URL.replace(/\/$/, '')}/products/${product.slug}`,
-      details: [{ label: 'You saved it at', value: inr(priceAtAdd) }, { label: 'Now', value: inr(Number(product.displayPrice ?? currentPrice)), strong: true }],
-    });
-    if (log) sent += 1;
   }
   return sent;
 }

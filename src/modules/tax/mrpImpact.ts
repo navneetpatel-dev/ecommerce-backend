@@ -34,6 +34,12 @@ async function loadCatalog() {
   return { rules: rules as unknown as Rules, categories };
 }
 
+/** The GST every category has under the rules as they are now. */
+export async function categoryRateRules(): Promise<Map<string, GstRateRule>> {
+  const { rules, categories } = await loadCatalog();
+  return ruleMap(rules, categories);
+}
+
 /**
  * The options of live and pending listings that a change would put above their MRP: `after`
  * gives the rules and tree as they would be.
@@ -54,7 +60,7 @@ export async function newlyAboveMrp(change: {
     where: {
       categoryId: { [Op.in]: changed },
       compareAtPrice: { [Op.ne]: null },
-      status: { [Op.in]: [PRODUCT_STATUS.LIVE, PRODUCT_STATUS.PENDING_APPROVAL] },
+      status: { [Op.in]: [PRODUCT_STATUS.LIVE, PRODUCT_STATUS.PAUSED, PRODUCT_STATUS.PENDING_APPROVAL] },
     },
     attributes: ['id', 'vendorId', 'categoryId', 'compareAtPrice'],
     include: [{ model: ProductVariant, as: 'variants', attributes: ['price'] }],

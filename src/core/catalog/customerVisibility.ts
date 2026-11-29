@@ -8,7 +8,7 @@ import {
 
 type CategoryLike = { status?: string } | null | undefined;
 type ProductLike =
-  | { status?: string; name?: string | null; aboveMrp?: boolean | null; Category?: CategoryLike; category?: CategoryLike }
+  | { status?: string; aboveMrp?: boolean | null; Category?: CategoryLike; category?: CategoryLike }
   | null
   | undefined;
 type VendorLike = { status?: string; kycVerified?: boolean | null } | null | undefined;
@@ -23,16 +23,12 @@ export function isVendorSellable(vendor: VendorLike): boolean {
 }
 
 /**
- * Whether the listing is published: LIVE, in an ACTIVE category and not a seed placeholder.
+ * Whether the listing is published: LIVE and in an ACTIVE category.
  * Load products with `PURCHASABLE_PRODUCT_INCLUDE`: without its category a product reads as off sale.
  */
 function isPublished(product: ProductLike): boolean {
   const category = product?.Category ?? product?.category;
-  return (
-    product?.status === PRODUCT_STATUS.LIVE &&
-    category?.status === CATEGORY_STATUS.ACTIVE &&
-    !/^seed /i.test(product.name ?? '')
-  );
+  return product?.status === PRODUCT_STATUS.LIVE && category?.status === CATEGORY_STATUS.ACTIVE;
 }
 
 /**

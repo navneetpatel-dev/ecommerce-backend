@@ -1,12 +1,26 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { GST_SLABS } from '@core/constants/tax';
-import { CreateTaxRuleSchema, TaxRuleListQuerySchema, UpdateTaxRuleSchema } from '../tax.dto';
+import { CreateTaxRuleSchema as Create, DeleteTaxRuleSchema, TaxRuleListQuerySchema, UpdateTaxRuleSchema as Update } from '../tax.dto';
 
 const ok = (schema: { safeParse: (v: unknown) => { success: boolean } }, v: unknown) => assert.equal(schema.safeParse(v).success, true, JSON.stringify(v));
 const bad = (schema: { safeParse: (v: unknown) => { success: boolean } }, v: unknown) => assert.equal(schema.safeParse(v).success, false, JSON.stringify(v));
 
+/** A change as the screen sends it: every one says why. */
+const withReason = (schema: { safeParse: (v: unknown) => { success: boolean } }) => ({
+  safeParse: (v: unknown) => schema.safeParse({ reason: 'GST council notification', ...(v as object) }),
+});
+const CreateTaxRuleSchema = withReason(Create);
+const UpdateTaxRuleSchema = withReason(Update);
+
 describe('tax rule input', () => {
+  it('every change, deleting included, says why in 10 to 500 characters', () => {
+    for (const schema of [Create, Update, DeleteTaxRuleSchema]) {
+      ok(schema, { gstPercentage: 5, reason: 'x'.repeat(10) });
+      for (const reason of [undefined, '', '   short   ', 'x'.repeat(501)]) bad(schema, { gstPercentage: 5, reason });
+    }
+  });
+
   it('the standard slabs are the documented ones', () => {
     assert.deepEqual([...GST_SLABS], [0, 0.25, 3, 5, 12, 18, 28]);
   });

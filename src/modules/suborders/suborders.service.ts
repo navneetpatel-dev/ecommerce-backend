@@ -181,7 +181,8 @@ export class SubordersService {
         for (const item of subOrderWithItems?.items ?? []) {
           const variantId = item.variantId;
           if (variantId) {
-            await restoreStock(variantId, item.quantity, transaction);
+            const cancelled = { reason: 'ORDER_CANCELLED', actorId: updatedBy, referenceType: 'Order', referenceId: row.orderId } as const;
+            await restoreStock(variantId, item.quantity, cancelled, transaction);
           }
         }
 

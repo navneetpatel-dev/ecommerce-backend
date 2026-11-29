@@ -32,6 +32,7 @@ export type PlatformSettingsPayload = {
   autoApproveReviews: boolean;
   autoApproveQuestions: boolean;
   defaultReturnWindow: number;
+  criticalStockUnits: number;
   payoutCycle: string;
   freeShippingThreshold: number;
   /** Deducted from customer refund when reason does not refund original shipping. */
@@ -92,6 +93,7 @@ const DEFAULTS: PlatformSettingsPayload = {
   autoApproveReviews: true,
   autoApproveQuestions: true,
   defaultReturnWindow: 7,
+  criticalStockUnits: 5,
   payoutCycle: 'WEEKLY',
   freeShippingThreshold: 500,
   returnShippingFee: 0,
@@ -166,7 +168,10 @@ export const settingsService = {
    * row share a transaction so a failed audit never leaves a silent, unaudited change,
    * and the response is the same (wallet-aligned) view every reader gets afterwards.
    */
-  async updatePlatformSettings(value: PlatformSettingsPayload, actorId: string): Promise<PlatformSettingsPayload> {
+  async updatePlatformSettings(
+    value: Omit<PlatformSettingsPayload, 'criticalStockUnits'> & { criticalStockUnits?: number },
+    actorId: string,
+  ): Promise<PlatformSettingsPayload> {
     const schedulable = new Set(reportEngine.schedulableCatalog().map((report) => report.type));
     const unknownReports = value.scheduledReportsTypes.filter((type) => !schedulable.has(type));
     if (unknownReports.length > 0) {
@@ -176,6 +181,7 @@ export const settingsService = {
     const next: PlatformSettingsPayload = alignWalletRecharge({
       ...DEFAULTS,
       ...value,
+      criticalStockUnits: value.criticalStockUnits ?? (await this.getPlatformSettings()).criticalStockUnits,
       walletRechargePresetsInr: normalizePresets(value.walletRechargePresetsInr ?? DEFAULTS.walletRechargePresetsInr),
       scheduledReportsRecipients: normalizeRecipients(value.scheduledReportsRecipients ?? []),
       scheduledReportsTypes: [...new Set(value.scheduledReportsTypes ?? [])],

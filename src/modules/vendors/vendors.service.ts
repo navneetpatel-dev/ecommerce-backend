@@ -1,3 +1,4 @@
+import { forgetCachedStanding } from './vendorStanding';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { vendorDashboardOrderCounts } from './vendorDashboardCounts';
 import { validateBankDetailsChange } from './vendorBankDetails';
@@ -450,6 +451,8 @@ export class VendorsService {
     await sequelize.transaction(async (t) => {
       const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
       if (!vendor) throw new NotFoundError('Vendor');
+      // Otherwise suspending and unsuspending would approve a vendor nobody had reviewed.
+      if (vendor.status !== VENDOR_STATUS.APPROVED) throw new ValidationError(ERROR_MESSAGES.VENDOR_SUSPEND_NEEDS_APPROVED);
 
       await vendorsRepository.update(
         vendorId,
@@ -460,6 +463,8 @@ export class VendorsService {
         { transaction: t },
       );
     });
+    // Signed-in sessions are refused from the next request.
+    await forgetCachedStanding(vendorId);
 
     if (data.cancelActiveOrders) {
       const activeSubOrders = await SubOrder.findAll({
@@ -518,6 +523,7 @@ export class VendorsService {
         { transaction: t },
       );
     });
+    await forgetCachedStanding(vendorId);
 
     const updated = await this.getVendorById(vendorId);
     await logAudit({
@@ -760,6 +766,12 @@ export class VendorsService {
   }
 
   /** Used by products module to gate LIVE for category-specific KYC. */
+  /** Nothing is submitted or approved for a suspended vendor. */
+  async assertNotSuspended(vendorId: string) {
+    const vendor = await vendorsRepository.findById(vendorId);
+    if (vendor?.status === VENDOR_STATUS.SUSPENDED) throw new ValidationError(ERROR_MESSAGES.VENDOR_SUSPENDED_NO_PUBLISH);
+  }
+
   async assertCategoriesKycSatisfied(vendorId: string, categoryIds: string[]) {
     const vendor = await vendorsRepository.findById(vendorId);
     if (!vendor) throw new NotFoundError('Vendor');

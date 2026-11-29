@@ -101,6 +101,7 @@ export async function createTaxRule(
     gstPercentageAbove?: number | null;
   },
   actorId?: string,
+  reason?: string,
 ) {
   return sequelize.transaction(async (t) => {
     const categoryId = data.categoryId ?? null;
@@ -123,7 +124,7 @@ export async function createTaxRule(
         action: 'TAX_RULE_CREATED',
         entityType: 'TaxRule',
         entityId: rule.id,
-        metadata: { after: ruleSnapshot(rule), categoryName: await categoryName(categoryId, t) },
+        metadata: { after: ruleSnapshot(rule), categoryName: await categoryName(categoryId, t), reason },
         transaction: t,
       });
     }
@@ -142,6 +143,7 @@ export async function updateTaxRule(
     gstPercentageAbove?: number | null;
   },
   actorId?: string,
+  reason?: string,
 ) {
   return sequelize.transaction(async (t) => {
     const rule = await TaxRule.findByPk(id, { transaction: t });
@@ -155,6 +157,13 @@ export async function updateTaxRule(
       await assertRuleUnique(data.categoryId ?? null, id, t);
     }
     const patch = Object.fromEntries(Object.entries(data).filter(([, value]) => value !== undefined));
+    // A band is a threshold and a rate together: removing one removes both.
+    if (data.priceBandThreshold === null) patch.gstPercentageAbove ??= null;
+    if (data.gstPercentageAbove === null) patch.priceBandThreshold ??= null;
+    const band = (field: 'priceBandThreshold' | 'gstPercentageAbove') => (field in patch ? patch[field] : rule[field]) != null;
+    if (band('priceBandThreshold') !== band('gstPercentageAbove')) {
+      throw new ValidationError({ priceBandThreshold: [ERROR_MESSAGES.TAX_BAND_INCOMPLETE] });
+    }
     await rule.update({ ...patch, ...(actorId ? { updatedBy: actorId } : {}) }, { transaction: t });
 
     if (actorId) {
@@ -163,7 +172,7 @@ export async function updateTaxRule(
         action: 'TAX_RULE_UPDATED',
         entityType: 'TaxRule',
         entityId: id,
-        metadata: { before, after: ruleSnapshot(rule), categoryName: await categoryName(rule.categoryId, t) },
+        metadata: { before, after: ruleSnapshot(rule), categoryName: await categoryName(rule.categoryId, t), reason },
         transaction: t,
       });
     }
@@ -173,7 +182,7 @@ export async function updateTaxRule(
 }
 
 /** `force` is needed for the default rule: deleting it changes every category without its own rule. */
-export async function deleteTaxRule(id: string, actorId?: string, force = false) {
+export async function deleteTaxRule(id: string, actorId?: string, force = false, reason?: string) {
   return sequelize.transaction(async (t) => {
     const rule = await TaxRule.findByPk(id, { transaction: t });
     if (!rule) throw new NotFoundError('TaxRule');
@@ -189,7 +198,7 @@ export async function deleteTaxRule(id: string, actorId?: string, force = false)
         action: 'TAX_RULE_DELETED',
         entityType: 'TaxRule',
         entityId: id,
-        metadata: { before, categoryName: name },
+        metadata: { before, categoryName: name, reason },
         transaction: t,
       });
     }

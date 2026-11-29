@@ -35,6 +35,8 @@ export type CartLineForCoupon = {
   productId: string;
   variantId?: string;
   categoryId: string | null;
+  /** `categoryId` and its parents (see `withCategoryLineage`); coupon category rules match any. */
+  categoryLineage?: string[];
   vendorId: string | null;
   unitPrice: number;
   quantity: number;
@@ -84,13 +86,19 @@ export function linesSubtotal(lines: CartLineForCoupon[]): number {
   return fromPaise(lines.reduce((sum, line) => sum + toPaise(lineAmount(line)), 0));
 }
 
+/** Whether the line sits in one of these categories, or in a subcategory of one. */
+function inCategories(line: CartLineForCoupon, categoryIds: string[]): boolean {
+  const own = line.categoryLineage ?? (line.categoryId ? [line.categoryId] : []);
+  return own.some((id) => categoryIds.includes(id));
+}
+
 export function isLineExcluded(
   line: CartLineForCoupon,
   excluded: { productIds?: string[]; categoryIds?: string[] } | null | undefined,
 ): boolean {
   if (!excluded) return false;
   if (excluded.productIds?.includes(line.productId)) return true;
-  if (line.categoryId && excluded.categoryIds?.includes(line.categoryId)) return true;
+  if (excluded.categoryIds && inCategories(line, excluded.categoryIds)) return true;
   return false;
 }
 
@@ -119,7 +127,7 @@ export function filterEligibleLines(coupon: Coupon, lines: CartLineForCoupon[]):
       case 'product':
         return ids.includes(line.productId);
       case 'category':
-        return !!line.categoryId && ids.includes(line.categoryId);
+        return inCategories(line, ids);
       default:
         return true;
     }

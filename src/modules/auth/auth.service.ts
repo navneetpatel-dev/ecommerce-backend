@@ -21,6 +21,7 @@ import { recordLoginDevice } from './loginDevices';
 import { notificationsService } from '@modules/notifications/notifications.service';
 import { otpService } from './otp.service';
 import { assertResetTokenCurrent, readPasswordResetToken, signPasswordResetToken } from './passwordResetToken';
+import { assertSellerMaySignIn } from './sellerStanding';
 import { emailVerifyActionUrl } from './emailVerifyLink';
 import { logAudit } from '@modules/audit/audit.service';
 
@@ -320,6 +321,7 @@ export class AuthService {
   }
 
   private async issueSession(user: User, meta: SessionDeviceMeta): Promise<LoginSuccess> {
+    await assertSellerMaySignIn(user.vendorId);
     const tokens = await generateTokens(user, meta);
     void recordLoginDevice(user, meta);
     const roleName = roleNameOf(user);
@@ -368,6 +370,7 @@ export class AuthService {
     if (!user || user.status === USER_STATUS.BLOCKED) {
       throw new AppError(ERROR_MESSAGES.USER_NOT_FOUND_OR_BLOCKED, 401, ERROR_CODES.UNAUTHORIZED);
     }
+    await assertSellerMaySignIn(user.vendorId, 401);
 
     return generateTokens(user, {
       family: token.family,
@@ -545,6 +548,7 @@ export class AuthService {
     if (roleName === ROLES.SUPER_ADMIN) {
       throw new ForbiddenError('Super admin accounts cannot be impersonated');
     }
+    await assertSellerMaySignIn(target.vendorId);
 
     let actingAdminRoleName: string | undefined =
       typeof actingAdmin !== 'string' ? actingAdmin.role?.name : undefined;

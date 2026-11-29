@@ -58,6 +58,7 @@ import { notificationsService } from '@modules/notifications/notifications.servi
 import { Product } from '@database/models/product.model';
 import { ProductVariant } from '@database/models/productVariant.model';
 import { restoreStock } from '@modules/inventory/restoreStock';
+import { canCallOffExchange, moveExchangeStock } from './exchangeStock';
 import { settingsService } from '@modules/settings/settings.service';
 import { Address } from '@database/models/address.model';
 import { isIntraStateSupply } from '@modules/pricing/gstPlaceOfSupply';
@@ -399,25 +400,11 @@ async function findReturnForUpdate(id: string, t: Transaction): Promise<ReturnRe
   });
 }
 
-function assertTransition(from: ReturnStatus, to: ReturnStatus) {
-  const allowed = ALLOWED_TRANSITIONS[from] ?? [];
-  if (!allowed.includes(to)) {
+function assertTransition(row: ReturnRequest, to: ReturnStatus) {
+  const allowed = ALLOWED_TRANSITIONS[row.status] ?? [];
+  if (!allowed.includes(to) && !canCallOffExchange(row, row.status, to)) {
     throw new ValidationError(ERROR_MESSAGES.RETURN_INVALID_TRANSITION);
   }
-}
-
-/** Takes an exchange's replacement out of stock (locked), or refuses when there is none. */
-async function handOverExchangeReplacement(row: ReturnRequest, actorId: string, t: Transaction): Promise<void> {
-  const variantId = (row as ReturnRequest & { orderItem?: OrderItem }).orderItem?.variantId;
-  if (!variantId) {
-    throw new ValidationError({ orderItemId: ['Return has no replacement variant'] });
-  }
-  const variant = await ProductVariant.findByPk(variantId, { transaction: t, lock: t.LOCK.UPDATE });
-  const quantity = Number(row.returnQuantity ?? 1);
-  if (!variant || Number(variant.stock) < quantity) {
-    throw new ValidationError(ERROR_MESSAGES.INSUFFICIENT_STOCK);
-  }
-  await variant.update({ stock: Number(variant.stock) - quantity, updatedBy: actorId }, { transaction: t });
 }
 
 async function refundSlaDays(): Promise<number> {
@@ -566,7 +553,8 @@ export class ReturnsService {
         throw new ValidationError({ status: ['This return has already been restocked'] });
       }
       const quantity = Number(row.returnQuantity ?? orderItem.quantity);
-      await restoreStock(orderItem.variantId, quantity, t);
+      const restocked = { reason: 'RETURN_RESTOCKED', actorId: actor.id, referenceType: 'ReturnRequest', referenceId: returnId } as const;
+      await restoreStock(orderItem.variantId, quantity, restocked, t);
       await row.update({ restockedAt: new Date(), restockedBy: actor.id, updatedBy: actor.id }, { transaction: t });
       await logAudit({
         actorId: actor.id,
@@ -760,8 +748,9 @@ export class ReturnsService {
       // later, unrelated write to the row (a payout run, an admin edit, another return) bumps —
       // silently resetting/extending the return window if used.
       const returnWindow = await returnWindowFor(
-        item.variant?.product?.categoryId,
+        orderItem,
         item.subOrder.shipment?.deliveredAt ?? item.subOrder.updatedAt,
+        item.variant?.product?.categoryId,
       );
       if (!returnWindow.allowed) {
         throw new ValidationError(ERROR_MESSAGES.RETURN_NOT_ALLOWED);
@@ -1514,7 +1503,7 @@ export class ReturnsService {
       const row = await findReturnForUpdate(id, t);
       if (!row) throw new NotFoundError('ReturnRequest');
 
-      assertTransition(row.status, status);
+      assertTransition(row, status);
 
       if (status === RETURN_STATUS.CLOSED && !row.receivedAt && row.status !== RETURN_STATUS.RECEIVED) {
         throw new ValidationError(ERROR_MESSAGES.RETURN_NOT_RECEIVED);
@@ -1532,15 +1521,8 @@ export class ReturnsService {
         ...(status === RETURN_STATUS.REJECTED ? { rejectionReason } : {}),
       };
 
-      if (status === RETURN_STATUS.RECEIVED) {
-        patch.receivedAt = new Date();
-        // An exchange hands the replacement over when the item is picked up: it leaves
-        // stock now, once.
-        if (row.type === RETURN_TYPE.EXCHANGE && !row.replacementDeliveredAt) {
-          await handOverExchangeReplacement(row, actorId, t);
-          patch.replacementDeliveredAt = new Date();
-        }
-      }
+      if (status === RETURN_STATUS.RECEIVED) patch.receivedAt = new Date();
+      Object.assign(patch, await moveExchangeStock(row, status, actorId, t));
 
       // The refund goes out on pickup (RECEIVED), or when an admin refunds without one
       // (REFUNDED) — never at approval, so a return whose pickup fails paid nothing.

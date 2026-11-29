@@ -9,14 +9,12 @@ import { OrderItem } from '@database/models/orderItem.model';
 import { ReturnRequest } from '@database/models/returnRequest.model';
 import { NotificationLog } from '@database/models/notificationLog.model';
 import { Payout } from '@database/models/payout.model';
-import { User } from '@database/models/user.model';
-import { Wishlist } from '@database/models/wishlist.model';
-import { WishlistItem } from '@database/models/wishlistItem.model';
 import { env } from '@config/env';
 import { NOTIFICATION_STATUS, ORDER_STATUS, PRODUCT_STATUS, RETURN_STATUS, VENDOR_STATUS } from '@core/constants/statuses';
 import { notificationsService } from '../notifications.service';
 import { findSuperAdminUserIds, findVendorOwnerUserId } from '../orderNotifications';
 import { inr } from '../templates/blocks';
+import { wishlistPriceDrops, type PriceDrop } from '@modules/wishlist/wishlistPriceDrops';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const dayKey = (date: Date) => date.toISOString().slice(0, 10);
@@ -133,22 +131,9 @@ export async function processAdminDailyDigest(now: Date = new Date()): Promise<n
  * than when they were saved. Only worth a digest when there are at least two.
  */
 export async function processWishlistDigests(now: Date = new Date()): Promise<number> {
-  const rows = await WishlistItem.findAll({
-    include: [
-      { model: Wishlist, required: true, include: [{ model: User, as: 'user', required: true, attributes: ['id'], where: { emailMarketingConsent: true, emailSuppressed: false } }] },
-      { model: Product, as: 'product', required: true, where: { status: PRODUCT_STATUS.LIVE } },
-    ],
-    limit: 2000,
-  });
-  const byUser = new Map<string, Array<{ name: string; slug: string; was: number; now: number }>>();
-  for (const row of rows) {
-    const wishlist = (row as WishlistItem & { Wishlist?: Wishlist }).Wishlist;
-    const product = (row as WishlistItem & { product?: Product }).product;
-    if (!wishlist?.userId || !product) continue;
-    const current = Number(product.displayPrice ?? product.basePrice ?? 0);
-    const was = Number(row.priceAtAdd ?? 0);
-    if (!(was > 0 && current > 0 && current < was)) continue;
-    byUser.set(wishlist.userId, [...(byUser.get(wishlist.userId) ?? []), { name: product.name, slug: product.slug, was, now: current }]);
+  const byUser = new Map<string, PriceDrop[]>();
+  for await (const drop of wishlistPriceDrops()) {
+    byUser.set(drop.userId, [...(byUser.get(drop.userId) ?? []), drop]);
   }
   const week = Math.floor(now.getTime() / (7 * DAY_MS));
   const base = env.CLIENT_URL.replace(/\/$/, '');

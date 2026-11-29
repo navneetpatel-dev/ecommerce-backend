@@ -1,3 +1,4 @@
+import { asHsnCode } from '@core/constants/tax';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { taxRepository } from './tax.repository';
 import { TaxRule } from '@database/models/taxRule.model';
@@ -99,7 +100,7 @@ export class TaxService {
     hsnCode?: string | null;
     categoryId?: string | null;
   }): Promise<string | null> {
-    const own = product.hsnCode?.trim();
+    const own = asHsnCode(product.hsnCode);
     if (own) return own;
     const { hsnCode } = await this.resolveEffectiveTaxRule(product.categoryId ?? undefined);
     return hsnCode?.trim() || null;

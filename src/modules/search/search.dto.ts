@@ -5,12 +5,15 @@ import {
   SEARCH_SUGGESTION_TYPE_VALUES,
   type SearchSuggestionType,
 } from '@core/constants/search';
+import { SEARCH_SORT_VALUES } from './searchSql';
 
 export const SearchProductsQuerySchema = pageLimitQuerySchema.extend({
   // C-17: punctuation-only queries are answered with no results instead of 422 (search.service).
   q: z.string().trim().min(1).max(SEARCH_AUTOCOMPLETE_MAX_QUERY_LENGTH),
   categoryId: z.string().uuid().optional(),
   vendorId: z.string().uuid().optional(),
+  sort: z.enum(SEARCH_SORT_VALUES).optional(),
+  rating: z.coerce.number().min(0).max(5).optional(),
   minPrice: z.coerce.number().min(0).optional(),
   maxPrice: z.coerce.number().min(0).optional(),
   /** Only products with a variant in stock (B-23). */

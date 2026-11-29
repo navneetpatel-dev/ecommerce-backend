@@ -7,7 +7,7 @@
  * Prices are even whole rupees, so GST (5/12/18%) and its CGST/SGST halves are exact paise:
  * the bills the pricing engine produces then add up to the paisa on every page.
  */
-import { between, chance, pgArray, daysAgo, exec, id, insert, int, json, pick, sample, select, slugify, weighted, HISTORY_DAYS, photo } from './lib';
+import { addHours, between, chance, pgArray, daysAgo, exec, id, insert, int, json, pick, sample, select, slugify, weighted, HISTORY_DAYS, photo } from './lib';
 import { DEPARTMENTS, type Department, type Leaf } from './taxonomy';
 import type { Accounts, VendorRow } from './accounts';
 
@@ -34,6 +34,7 @@ export type SellableVariant = {
   productName: string;
   vendorId: string;
   categoryId: string;
+  returnWindowDays: number | null;
   price: number;
 };
 export type Catalog = {
@@ -102,7 +103,6 @@ async function seedAttributesAndTax(leaves: LeafRow[], now: Date) {
     const [name, options] = row.leaf.option;
     attributes.push(
       { id: id(), categoryId: row.id, name, type: 'ENUM', options: json(options), displayOrder: 1, createdAt: now, updatedAt: now },
-      { id: id(), categoryId: row.id, name: 'Assured', type: 'BOOLEAN', options: json([]), displayOrder: 2, createdAt: now, updatedAt: now },
     );
     // Clothing is the GST price-band case: 5% up to ₹1,000 a piece, 12% above.
     const band = PRICE_BANDED.has(row.slug);
@@ -152,6 +152,9 @@ function buildProduct(batch: Batch, vendor: VendorRow, row: LeafRow, serial: num
     description: `${name} from ${brand}. A ${noun.toLowerCase()} made for everyday use, quality-checked by ${vendor.businessName} before dispatch and backed by easy returns.`,
     basePrice, compareAtPrice: chance(0.6) ? basePrice + evenPrice(50, Math.max(100, Math.round(basePrice * 0.6))) : null, status,
     approvedById: published ? superAdminId : null,
+    // Sent for approval when created; decided within two days.
+    submittedAt: status === 'DRAFT' ? null : createdAt,
+    reviewedAt: published || status === 'REJECTED' ? addHours(createdAt, 1 + (serial % 47)) : null,
     rejectionNote: status === 'REJECTED' ? 'Images do not show the product clearly; please upload a plain-background shot.' : null,
     tags: pgArray([department.slug, slugify(entry.name), pick(['new', 'bestseller', 'trending', 'gift'])]),
     avgRating: 0, brand,
@@ -171,7 +174,7 @@ function buildProduct(batch: Batch, vendor: VendorRow, row: LeafRow, serial: num
     // the "only a few left" and "sold out" badges.
     const stock = index === 0 ? int(25, 400) : weighted([[int(20, 400), 82], [int(1, 5), 12], [0, 6]] as const);
     batch.variants.push({
-      id: id(), productId, sku: `V${String(vendor.number).padStart(3, '0')}-${model}-${index + 1}`,
+      id: id(), productId, vendorId: vendor.id, sku: `V${String(vendor.number).padStart(3, '0')}-${model}-${index + 1}`,
       attributes: json({ [option]: value }), price: basePrice + 2 * index * int(10, 60), stock, lowStockAt: 5,
       weightGrams: int(...entry.weight), createdAt, updatedAt: createdAt,
     });
@@ -221,8 +224,8 @@ export async function seedCatalog(accounts: Accounts): Promise<Catalog> {
 
   // Orders, carts and wishlists use only in-stock, even-priced variants of live products.
   const rows = await select<SellableVariant & { price: string }>(
-    `SELECT v.id AS "variantId", p.id AS "productId", p.name AS "productName", p."vendorId", p."categoryId", v.price::text AS price
-     FROM product_variants v JOIN products p ON p.id = v."productId"
+    `SELECT v.id AS "variantId", p.id AS "productId", p.name AS "productName", p."vendorId", p."categoryId", c."returnWindowDays", v.price::text AS price
+     FROM product_variants v JOIN products p ON p.id = v."productId" JOIN categories c ON c.id = p."categoryId"
      WHERE p.status = 'LIVE' AND p."deletedAt" IS NULL AND v."deletedAt" IS NULL AND v.stock > 0
      ORDER BY p.slug, v.sku`,
   );

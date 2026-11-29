@@ -7,8 +7,11 @@ import { getCategoryImpact, listCategoriesForAdmin } from './categoryAdmin';
 import { moveCategory } from './categoryMove';
 import { assertMaySetCommission, guardCategoryEdit, guardRateChange } from './categoryChange.controller';
 import { listCategoriesForPicker } from './categoryPicker';
+import { isReservedFilterName } from './attributeFilterKey';
+import { variantOptionChoices } from './attributeKeys';
 import {
   AdminCategoriesQuerySchema,
+  FacetNarrowingSchema,
   CategoryPickerQuerySchema,
   MoveCategorySchema,
   CreateCategoryAttributeSchema,
@@ -23,6 +26,16 @@ import {
 /** Every category change is recorded under the admin who made it. */
 function auditCategory(req: Request, action: string, entityId: string, metadata: Record<string, unknown>) {
   return logAudit({ actorId: req.user!.id, action, entityType: 'Category', entityId, metadata });
+}
+
+/** The values an edit replaced and the ones it set, for the audit trail. */
+function categoryChanges(previous: object, next: object, fields: string[]) {
+  const value = (row: object, field: string) => (row as Record<string, unknown>)[field] ?? null;
+  const changed = fields.filter((field) => field in previous && JSON.stringify(value(previous, field)) !== JSON.stringify(value(next, field)));
+  return {
+    before: Object.fromEntries(changed.map((field) => [field, value(previous, field)])),
+    after: Object.fromEntries(changed.map((field) => [field, value(next, field)])),
+  };
 }
 
 export const createCategory = asyncHandler(async (req: Request, res: Response) => {
@@ -99,17 +112,22 @@ export const getCategoryProductCount = asyncHandler(async (req: Request, res: Re
   res.json(ok(result));
 });
 
+export const getVariantOptions = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await variantOptionChoices(req.params.id!)));
+});
+
 export const getCategoryFacets = asyncHandler(async (req: Request, res: Response) => {
   const selected: Record<string, string[]> = {};
+  const narrowing = FacetNarrowingSchema.parse(req.query);
   for (const [key, value] of Object.entries(req.query)) {
-    if (key === 'path' || key === 'page' || key === 'limit' || key === 'sort') continue;
+    if (isReservedFilterName(key)) continue;
     if (typeof value === 'string' && value.length) {
       selected[key] = value.split(',').map((part) => part.trim()).filter(Boolean);
     } else if (Array.isArray(value)) {
       selected[key] = value.flatMap((part) => String(part).split(',')).map((p) => p.trim()).filter(Boolean);
     }
   }
-  const result = await categoriesService.getFacets(req.params.idOrSlug!, selected);
+  const result = await categoriesService.getFacets(req.params.idOrSlug!, selected, narrowing);
   res.json(ok(result));
 });
 
@@ -123,13 +141,18 @@ function refreshDisplayPricesAfterCategoryChange(trigger: string): void {
 export const updateCategory = asyncHandler(async (req: Request, res: Response) => {
   const { changeReason, ...dto } = UpdateCategorySchema.parse(req.body);
   const gate = await guardCategoryEdit(req, req.params.id!, dto, changeReason);
+  const previous = await categoriesService.getCategoryById(req.params.id!);
   const category = await categoriesService.updateCategory(req.params.id!, dto);
   await gate?.record();
   // A moved category can fall under another ancestor's tax rule.
   if (dto.parentId !== undefined) refreshDisplayPricesAfterCategoryChange('category moved');
   const { status, cascade, regenerateSlug: _regenerate, ...rest } = dto;
   const action = status === 'ARCHIVED' ? 'CATEGORY_ARCHIVED' : status === 'ACTIVE' && !Object.keys(rest).length ? 'CATEGORY_REACTIVATED' : 'CATEGORY_UPDATED';
-  await auditCategory(req, action, req.params.id!, { changedFields: Object.keys(dto), cascade: Boolean(cascade) });
+  await auditCategory(req, action, req.params.id!, {
+    changedFields: Object.keys(dto),
+    cascade: Boolean(cascade),
+    ...categoryChanges(previous, category, Object.keys(dto)),
+  });
   res.json(ok(category));
 });
 
@@ -155,6 +178,7 @@ export const listAttributes = asyncHandler(async (req: Request, res: Response) =
 export const createAttribute = asyncHandler(async (req: Request, res: Response) => {
   const dto = CreateCategoryAttributeSchema.parse(req.body);
   const row = await categoriesService.createAttribute(req.params.categoryId!, dto);
+  await auditCategory(req, 'CATEGORY_ATTRIBUTE_CREATED', req.params.categoryId!, { attributeId: row.id, ...dto });
   res.status(201).json(ok(row));
 });
 
@@ -165,16 +189,19 @@ export const updateAttribute = asyncHandler(async (req: Request, res: Response) 
     req.params.attributeId!,
     dto,
   );
+  await auditCategory(req, 'CATEGORY_ATTRIBUTE_UPDATED', req.params.categoryId!, { attributeId: row.id, name: row.name, changes: dto });
   res.json(ok(row));
 });
 
 export const reorderAttributes = asyncHandler(async (req: Request, res: Response) => {
   const dto = ReorderAttributesSchema.parse(req.body);
   const result = await categoriesService.reorderAttributes(req.params.categoryId!, dto.orderedIds);
+  await auditCategory(req, 'CATEGORY_ATTRIBUTES_REORDERED', req.params.categoryId!, { orderedIds: dto.orderedIds });
   res.json(ok(result));
 });
 
 export const deleteAttribute = asyncHandler(async (req: Request, res: Response) => {
-  await categoriesService.deleteAttribute(req.params.categoryId!, req.params.attributeId!);
+  const name = await categoriesService.deleteAttribute(req.params.categoryId!, req.params.attributeId!);
+  await auditCategory(req, 'CATEGORY_ATTRIBUTE_DELETED', req.params.categoryId!, { attributeId: req.params.attributeId, name });
   res.status(204).send();
 });

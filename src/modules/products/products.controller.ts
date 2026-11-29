@@ -21,6 +21,7 @@ import {
   updateVariantAs,
 } from './productAdminChanges';
 import { canSeeUnpublished, listsUnpublished } from './productVisibility';
+import { reviewChanges } from './reviewChanges';
 import { productsRepository } from './products.repository';
 import { parseProductsCsv } from './products.csv';
 import {
@@ -37,6 +38,7 @@ import {
   CreateProductOnBehalfSchema,
   SubmitOnBehalfSchema,
   ApproveProductSchema,
+  ArchiveProductSchema,
 } from './products.dto';
 
 /** The GST rate and GST-inclusive price customers see for a pre-GST price (vendor form). */
@@ -50,6 +52,11 @@ export const getGstPreview = asyncHandler(async (req: Request, res: Response) =>
         : await productsService.gstPreview(query.categoryId, query.price),
     ),
   );
+});
+
+/** What a listing's vendor changed about its pricing since it was last approved. */
+export const getReviewChanges = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await reviewChanges(req.params.id!)));
 });
 
 const isSuperAdmin = (req: Request) => req.user?.role.name === ROLES.SUPER_ADMIN;
@@ -92,7 +99,7 @@ export const bulkImportProducts = asyncHandler(async (req: Request, res: Respons
     throw new ValidationError(ERROR_MESSAGES.PRODUCT_BULK_IMPORT_TOO_MANY_ROWS);
   }
 
-  const results = await productsService.bulkImportProducts(req.user!.vendorId, rows);
+  const results = await productsService.bulkImportProducts(req.user!.vendorId, req.user!.id, rows);
   res.status(200).json(ok(results));
 });
 
@@ -110,6 +117,7 @@ const PRODUCT_LIST_QUERY_KEYS = new Set([
   'sort',
   'includeDescendants',
   'excludeProductId',
+  'view',
 ]);
 
 function extractAttributeFilters(query: Request['query']): Record<string, string[]> {
@@ -131,7 +139,7 @@ function extractAttributeFilters(query: Request['query']): Record<string, string
 export const getProducts = asyncHandler(async (req: Request, res: Response) => {
   const query = GetProductsQuerySchema.parse(req.query);
   const result = await productsService.getProducts(query, {
-    customerFacing: !(await listsUnpublished(req.user, query.vendorId ?? undefined)),
+    customerFacing: query.view === 'shop' || !(await listsUnpublished(req.user, query.vendorId ?? undefined)),
     includeDescendants: Boolean(query.includeDescendants),
     attributeFilters: extractAttributeFilters(req.query),
   });
@@ -206,8 +214,17 @@ export const rejectProduct = asyncHandler(async (req: Request, res: Response) =>
   res.json(ok(product));
 });
 
+export const pauseProduct = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await productsService.pauseProduct(req.params.id!, req.user!.vendorId ?? null, req.user!.id)));
+});
+
+export const resumeProduct = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await productsService.resumeProduct(req.params.id!, req.user!.vendorId ?? null, req.user!.id)));
+});
+
 export const archiveProduct = asyncHandler(async (req: Request, res: Response) => {
-  const product = await productsService.archiveProduct(req.params.id!, req.user!.id);
+  const { reason } = ArchiveProductSchema.parse(req.body ?? {});
+  const product = await productsService.archiveProduct(req.params.id!, req.user!.id, reason);
   res.json(ok(product));
 });
 
