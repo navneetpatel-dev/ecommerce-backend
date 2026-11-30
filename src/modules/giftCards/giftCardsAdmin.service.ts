@@ -128,4 +128,5 @@ export const giftCardsAdminService = {
   resend: giftCardsAdminActionsService.resend,
   extendExpiry: giftCardsAdminActionsService.extendExpiry,
   timeline: giftCardsAdminActionsService.timeline,
+  issue: giftCardsAdminActionsService.issue,
 };

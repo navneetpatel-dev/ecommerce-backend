@@ -8,6 +8,8 @@ import { ValidationError } from '@core/errors/ValidationError';
 import { istDateString } from '@modules/pricing/istCalendar';
 import { AdminIssueGiftCardSchema, ExtendGiftCardExpirySchema, PurchaseGiftCardSchema } from '@modules/giftCards/giftCards.dto';
 import { GIFT_CARD_STATUS } from '@core/constants/statuses';
+import { settingsService } from '@modules/settings/settings.service';
+import { notificationsService } from '@modules/notifications/notifications.service';
 import { giftCardsAdminService } from '@modules/giftCards/giftCardsAdmin.service';
 import { giftCardAccountsService } from '@modules/giftCards/giftCardAccounts.service';
 import { effectiveGiftCardStatus } from '@modules/giftCards/giftCardViews';
@@ -121,12 +123,12 @@ describe('admin gift card list filters by the status it shows', () => {
 describe('admin expiry choices', () => {
   afterEach(() => mock.restoreAll());
 
-  it('accepts blank expiry only for admin issuance and parses a date as end of day in India', () => {
-    const fields = { amount: 500, recipientEmail: 'gift@example.com' };
-    assert.equal(AdminIssueGiftCardSchema.parse({ ...fields, expiresAt: null }).expiresAt, null);
-    assert.equal(AdminIssueGiftCardSchema.parse(fields).expiresAt, undefined);
+  it('requires expiry date for admin issuance and parses a date as end of day in India', () => {
+    const fields = { amount: 500, recipientEmail: 'gift@example.com', reason: 'Support compensation' };
+    assert.equal(AdminIssueGiftCardSchema.safeParse(fields).success, false);
+    assert.equal(AdminIssueGiftCardSchema.safeParse({ ...fields, expiresAt: '' }).success, false);
     const parsed = AdminIssueGiftCardSchema.parse({ ...fields, expiresAt: '2028-04-24' });
-    assert.equal(parsed.expiresAt?.toISOString(), '2028-04-24T18:29:59.999Z');
+    assert.equal(parsed.expiresAt.toISOString(), '2028-04-24T18:29:59.999Z');
     assert.equal(AdminIssueGiftCardSchema.safeParse({ ...fields, expiresAt: '2028-04-31' }).success, false);
     assert.equal('expiresAt' in PurchaseGiftCardSchema.parse({ ...fields, expiresAt: null }), false);
     assert.equal(ExtendGiftCardExpirySchema.safeParse({ expiresAt: null, reason: 'Support' }).success, false);
@@ -178,5 +180,64 @@ describe('resending a gift card', () => {
     const { row } = card({ status: GIFT_CARD_STATUS.REDEEMED });
     mock.method(GiftCard, 'findByPk', async () => row as never);
     await assert.rejects(giftCardAccountsService.resend('buyer', 'gc1'), { statusCode: 409 });
+  });
+});
+
+describe('complimentary admin gift card issuance', () => {
+  afterEach(() => mock.restoreAll());
+
+  it('creates an ACTIVE unpaid ADMIN_ISSUED card and writes an audit log', async () => {
+    stubTransaction();
+    mock.method(settingsService, 'getPlatformSettings', async () => ({
+      giftCardMinAmountInr: 100,
+      giftCardMaxAmountInr: 10000,
+      giftCardValidityDays: 365,
+    }) as never);
+    mock.method(GiftCard, 'findOne', async () => null);
+    let createdPayload: Record<string, unknown> | undefined;
+    mock.method(GiftCard, 'create', async (values: Record<string, unknown>) => {
+      createdPayload = values;
+      return { id: 'gc-admin-1', createdAt: new Date(), ...values } as never;
+    });
+    const audits: Array<Record<string, unknown>> = [];
+    mock.method(AuditLog, 'create', async (values: Record<string, unknown>) => {
+      audits.push(values);
+      return values as never;
+    });
+    mock.method(notificationsService, 'enqueue', async () => ({ id: 'notif-1' }) as never);
+
+    const view = await giftCardsAdminService.issue('admin1', {
+      amount: 500,
+      recipientEmail: 'vip@example.com',
+      reason: 'VIP reward',
+      expiresAt: new Date(Date.now() + 30 * DAY),
+    });
+
+    assert.equal(view.status, 'ACTIVE');
+    assert.equal(view.issuanceSource, 'ADMIN_ISSUED');
+    assert.equal(view.paid, false);
+    assert.equal(createdPayload?.paidAt, null);
+    assert.equal(createdPayload?.issueReason, 'VIP reward');
+    assert.equal(audits[0]?.action, 'GIFT_CARD_ISSUED_BY_ADMIN');
+  });
+
+  it('allows extendExpiry on ADMIN_ISSUED cards but blocks cancel with refund', async () => {
+    stubTransaction();
+    const { row } = card({
+      paidAt: null,
+      issuanceSource: 'ADMIN_ISSUED',
+      razorpayPaymentId: null,
+    });
+    mock.method(GiftCard, 'findByPk', async () => row as never);
+    mock.method(AuditLog, 'create', async () => ({}) as never);
+
+    await assert.rejects(
+      giftCardsAdminService.cancel('admin1', 'gc1', 'Test', true),
+      (err: unknown) => err instanceof ValidationError,
+    );
+
+    const nextExpiry = new Date(Date.now() + 30 * DAY);
+    const extended = await giftCardsAdminService.extendExpiry('admin1', 'gc1', nextExpiry, 'Support goodwill');
+    assert.equal(extended.expiresAt, nextExpiry);
   });
 });

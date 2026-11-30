@@ -7,24 +7,18 @@ import { giftCardsAdminService } from './giftCardsAdmin.service';
 import { pageLimitQuerySchema } from '@core/http/pagination';
 import {
   PurchaseGiftCardSchema,
-  AdminIssueGiftCardSchema,
   VerifyGiftCardPurchaseSchema,
   RedeemGiftCardSchema,
   AdminGiftCardListQuerySchema,
   CancelGiftCardSchema,
   AdminResendGiftCardSchema,
   ExtendGiftCardExpirySchema,
+  AdminIssueGiftCardSchema,
 } from './giftCards.dto';
 
 export const purchaseGiftCard = asyncHandler(async (req: Request, res: Response) => {
   const dto = PurchaseGiftCardSchema.parse(req.body);
   const result = await giftCardsService.purchase(req.user!.id, dto);
-  res.status(201).json(ok(result));
-});
-
-export const adminIssueGiftCard = asyncHandler(async (req: Request, res: Response) => {
-  const { expiresAt, ...dto } = AdminIssueGiftCardSchema.parse(req.body);
-  const result = await giftCardsService.purchase(req.user!.id, dto, { expiresAt: expiresAt ?? null });
   res.status(201).json(ok(result));
 });
 
@@ -95,4 +89,9 @@ export const adminExtendGiftCardExpiry = asyncHandler(async (req: Request, res: 
 
 export const adminGiftCardTimeline = asyncHandler(async (req: Request, res: Response) => {
   res.json(ok(await giftCardsAdminService.timeline(req.params.id!)));
+});
+
+export const adminIssueGiftCard = asyncHandler(async (req: Request, res: Response) => {
+  const dto = AdminIssueGiftCardSchema.parse(req.body);
+  res.status(201).json(ok(await giftCardsAdminService.issue(req.user!.id, dto)));
 });

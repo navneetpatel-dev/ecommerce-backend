@@ -17,7 +17,10 @@ const redeemUrl = (code: string) => `${env.CLIENT_URL.replace(/\/$/, '')}/gift-c
  */
 export async function sendGiftCardPurchasedEmail(giftCard: GiftCard, options: { resend?: boolean } = {}): Promise<boolean> {
   try {
-    const purchaser = await User.findByPk(giftCard.purchaserId, { attributes: ['name', 'email'] });
+    const isAdminIssued = giftCard.issuanceSource === 'ADMIN_ISSUED';
+    const purchaser = isAdminIssued
+      ? null
+      : await User.findByPk(giftCard.purchaserId, { attributes: ['name', 'email'] });
     const suffix = options.resend ? `-${Date.now()}` : '';
     const amount = Number(giftCard.amount);
     const expiryDay = giftCard.expiresAt ? istDateString(giftCard.expiresAt) : null;
@@ -29,14 +32,14 @@ export async function sendGiftCardPurchasedEmail(giftCard: GiftCard, options: { 
       templateData: {
         customerName: giftCard.recipientName,
         name: giftCard.recipientName,
-        purchaserName: purchaser?.name || purchaser?.email || 'Someone',
+        purchaserName: isAdminIssued ? 'Store Support' : (purchaser?.name || purchaser?.email || 'Someone'),
         amount,
         message: giftCard.message ?? '',
         codeBox: { code: giftCard.code, caption: `Worth ${inr(amount).replace('.00', '')} · ${expiryDay ? `valid until ${expiryDay}` : 'no expiry'}` },
         actionUrl: redeemUrl(giftCard.code),
       },
     });
-    if (!options.resend) {
+    if (!options.resend && !isAdminIssued) {
       await notificationsService.enqueue({
         userId: giftCard.purchaserId,
         type: 'GIFT_CARD_PURCHASED',
@@ -64,7 +67,7 @@ export async function sendGiftCardPurchasedEmail(giftCard: GiftCard, options: { 
 export async function notifyGiftCardRedeemed(giftCardId: string): Promise<void> {
   try {
     const card = await GiftCard.findByPk(giftCardId);
-    if (!card) return;
+    if (!card || card.issuanceSource === 'ADMIN_ISSUED') return;
     const redeemer = card.redeemedByUserId ? await User.findByPk(card.redeemedByUserId, { attributes: ['name'] }) : null;
     await notificationsService.enqueue({
       userId: card.purchaserId,

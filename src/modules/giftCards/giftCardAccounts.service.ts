@@ -20,7 +20,11 @@ export const giftCardAccountsService = {
   ): Promise<{ purchased: GiftCardView[]; redeemed: GiftCardView[]; purchasedPagination: PaginationMeta; redeemedPagination: PaginationMeta }> {
     const [purchased, redeemed] = await Promise.all([
       GiftCard.findAndCountAll({
-        where: { purchaserId: userId, status: { [Op.notIn]: [GIFT_CARD_STATUS.PENDING, GIFT_CARD_STATUS.FAILED] } },
+        where: {
+          purchaserId: userId,
+          issuanceSource: 'PURCHASED',
+          status: { [Op.notIn]: [GIFT_CARD_STATUS.PENDING, GIFT_CARD_STATUS.FAILED] },
+        },
         include: [{ model: User, as: 'redeemer', attributes: GIFT_CARD_PERSON_ATTRIBUTES, required: false }],
         order: [['createdAt', 'DESC'], ['id', 'ASC']],
         limit: query.limit,
@@ -45,7 +49,7 @@ export const giftCardAccountsService = {
   /** Emails the card to its recipient again — the buyer's own, still-usable cards only. */
   async resend(userId: string, giftCardId: string): Promise<{ sent: true }> {
     const card = await GiftCard.findByPk(giftCardId);
-    if (!card || card.purchaserId !== userId) throw new NotFoundError('Gift card');
+    if (!card || card.purchaserId !== userId || card.issuanceSource === 'ADMIN_ISSUED') throw new NotFoundError('Gift card');
     if (effectiveGiftCardStatus(card) !== GIFT_CARD_STATUS.ACTIVE) {
       throw new AppError(ERROR_MESSAGES.GIFT_CARD_NOT_RESENDABLE, 409, ERROR_CODES.GIFT_CARD_NOT_RESENDABLE);
     }

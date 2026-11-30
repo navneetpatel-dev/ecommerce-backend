@@ -32,10 +32,6 @@ const GiftCardExpirySchema = z.union([
   z.iso.datetime({ offset: true }).transform((value) => new Date(value)),
 ], { error: 'Select a valid expiry date' });
 
-export const AdminIssueGiftCardSchema = PurchaseGiftCardSchema.extend({
-  expiresAt: GiftCardExpirySchema.nullable().optional(),
-});
-
 export const VerifyGiftCardPurchaseSchema = z
   .object({
     razorpay_order_id: z.string().min(1).optional(),
@@ -84,10 +80,29 @@ export const CancelGiftCardSchema = z.object({
 export type CancelGiftCardRequest = z.infer<typeof CancelGiftCardSchema>;
 
 export const AdminResendGiftCardSchema = z.object({
-  recipientEmail: z.string().trim().email('Enter a valid recipient email').optional(),
   reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500).optional(),
 });
 export type AdminResendGiftCardRequest = z.infer<typeof AdminResendGiftCardSchema>;
+
+export const AdminIssueGiftCardSchema = z.object({
+  amount: z.preprocess(
+    (val) => (val === '' || val === null ? undefined : val),
+    z.coerce
+      .number({
+        error: (issue) =>
+          issue.input === undefined ? 'Amount is required' : 'Amount must be a number',
+      })
+      .finite('Amount must be a valid number')
+      .positive('Amount must be greater than zero')
+      .max(500000, 'Maximum gift card amount is ₹500000'),
+  ),
+  recipientEmail: z.string().trim().email('Enter a valid recipient email'),
+  recipientName: z.string().trim().max(120, 'Recipient name must be 120 characters or fewer').optional(),
+  message: z.string().trim().max(500, 'Message must be 500 characters or fewer').optional(),
+  reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500),
+  expiresAt: GiftCardExpirySchema,
+});
+export type AdminIssueGiftCardRequest = z.infer<typeof AdminIssueGiftCardSchema>;
 
 export const ExtendGiftCardExpirySchema = z.object({
   expiresAt: GiftCardExpirySchema,

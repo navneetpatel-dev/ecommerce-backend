@@ -21,6 +21,8 @@ export type GiftCardView = {
   razorpayRefundId?: string | null;
   cancelledAt?: Date | null;
   cancelReason?: string | null;
+  issuanceSource?: string;
+  issueReason?: string | null;
   purchaser?: Person;
   redeemer?: Person;
 };
@@ -53,6 +55,8 @@ export function toGiftCardView(card: GiftCard): GiftCardView {
     razorpayRefundId: card.razorpayRefundId ?? null,
     cancelledAt: card.cancelledAt ?? null,
     cancelReason: card.cancelReason ?? null,
+    issuanceSource: card.issuanceSource ?? 'PURCHASED',
+    issueReason: card.issueReason ?? null,
     ...(withPeople.purchaser !== undefined ? { purchaser: person(withPeople.purchaser) } : {}),
     ...(withPeople.redeemer !== undefined ? { redeemer: person(withPeople.redeemer) } : {}),
   };
