@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { GIFT_CARD_MIN_AMOUNT_INR, GIFT_CARD_MAX_AMOUNT_INR } from './giftCards.constants';
 
 export const PurchaseGiftCardSchema = z.object({
   amount: z.preprocess(
@@ -10,8 +9,8 @@ export const PurchaseGiftCardSchema = z.object({
           issue.input === undefined ? 'Amount is required' : 'Amount must be a number',
       })
       .finite('Amount must be a valid number')
-      .min(GIFT_CARD_MIN_AMOUNT_INR, `Minimum gift card amount is ₹${GIFT_CARD_MIN_AMOUNT_INR}`)
-      .max(GIFT_CARD_MAX_AMOUNT_INR, `Maximum gift card amount is ₹${GIFT_CARD_MAX_AMOUNT_INR}`),
+      .positive('Amount must be greater than zero')
+      .max(500000, 'Maximum gift card amount is ₹500000'),
   ),
   recipientEmail: z.string().trim().email('Enter a valid recipient email'),
   recipientName: z
@@ -60,10 +59,30 @@ export const AdminGiftCardListQuerySchema = z.object({
   status: z.enum(['PENDING', 'ACTIVE', 'REDEEMED', 'EXPIRED', 'CANCELLED', 'FAILED']).optional(),
   /** Code, recipient email or buyer email. */
   search: z.string().trim().max(120).optional(),
+  purchasedFrom: z.coerce.date().optional(),
+  purchasedTo: z.coerce.date().optional(),
+  minAmount: z.coerce.number().min(0).optional(),
+  maxAmount: z.coerce.number().min(0).optional(),
+  expiringWithinDays: z.coerce.number().int().min(1).max(365).optional(),
 });
 export type AdminGiftCardListQuery = z.infer<typeof AdminGiftCardListQuerySchema>;
 
 export const CancelGiftCardSchema = z.object({
   reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500),
+  refund: z.boolean().optional().default(false),
 });
 export type CancelGiftCardRequest = z.infer<typeof CancelGiftCardSchema>;
+
+export const AdminResendGiftCardSchema = z.object({
+  recipientEmail: z.string().trim().email('Enter a valid recipient email').optional(),
+  reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500).optional(),
+});
+export type AdminResendGiftCardRequest = z.infer<typeof AdminResendGiftCardSchema>;
+
+export const ExtendGiftCardExpirySchema = z.object({
+  expiresAt: z.coerce.date({
+    error: () => 'Select a valid expiry date',
+  }),
+  reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500),
+});
+export type ExtendGiftCardExpiryRequest = z.infer<typeof ExtendGiftCardExpirySchema>;

@@ -22,7 +22,7 @@ const router = Router();
 // public category browsing (static paths before /:id)
 router.get('/', categoriesController.getCategories);
 router.get('/resolve', categoriesController.resolveCategoryPath);
-// Product form's category picker (before `/:id`): one page at a time, with each category's GST.
+// Hierarchical category picker (before `/:id`): one page at a time, with each category's GST.
 router.get(
   '/picker',
   authenticate,
@@ -32,6 +32,7 @@ router.get(
     PERMISSIONS.PRODUCT_MANAGE,
     PERMISSIONS.CATEGORY_MANAGE,
     PERMISSIONS.TAX_MANAGE,
+    PERMISSIONS.CASHBACK_MANAGE,
   ),
   validate(CategoryPickerQuerySchema, 'query'),
   categoriesController.getCategoryPicker,

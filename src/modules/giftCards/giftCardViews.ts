@@ -16,6 +16,11 @@ export type GiftCardView = {
   purchasedAt: Date;
   expiresAt: Date;
   redeemedAt: Date | null;
+  paid?: boolean;
+  refundStatus?: string;
+  razorpayRefundId?: string | null;
+  cancelledAt?: Date | null;
+  cancelReason?: string | null;
   purchaser?: Person;
   redeemer?: Person;
 };
@@ -43,6 +48,11 @@ export function toGiftCardView(card: GiftCard): GiftCardView {
     purchasedAt: card.paidAt ?? card.createdAt,
     expiresAt: card.expiresAt,
     redeemedAt: card.redeemedAt,
+    paid: Boolean(card.paidAt),
+    refundStatus: card.refundStatus ?? 'NONE',
+    razorpayRefundId: card.razorpayRefundId ?? null,
+    cancelledAt: card.cancelledAt ?? null,
+    cancelReason: card.cancelReason ?? null,
     ...(withPeople.purchaser !== undefined ? { purchaser: person(withPeople.purchaser) } : {}),
     ...(withPeople.redeemer !== undefined ? { redeemer: person(withPeople.redeemer) } : {}),
   };

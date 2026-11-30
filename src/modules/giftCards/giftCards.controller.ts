@@ -11,6 +11,8 @@ import {
   RedeemGiftCardSchema,
   AdminGiftCardListQuerySchema,
   CancelGiftCardSchema,
+  AdminResendGiftCardSchema,
+  ExtendGiftCardExpirySchema,
 } from './giftCards.dto';
 
 export const purchaseGiftCard = asyncHandler(async (req: Request, res: Response) => {
@@ -66,6 +68,24 @@ export const adminGiftCardLiability = asyncHandler(async (_req: Request, res: Re
 });
 
 export const adminCancelGiftCard = asyncHandler(async (req: Request, res: Response) => {
-  const { reason } = CancelGiftCardSchema.parse(req.body);
-  res.json(ok(await giftCardsAdminService.cancel(req.user!.id, req.params.id!, reason)));
+  const { reason, refund } = CancelGiftCardSchema.parse(req.body);
+  res.json(ok(await giftCardsAdminService.cancel(req.user!.id, req.params.id!, reason, refund)));
+});
+
+export const adminRetryGiftCardRefund = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await giftCardsAdminService.retryRefund(req.user!.id, req.params.id!)));
+});
+
+export const adminResendGiftCard = asyncHandler(async (req: Request, res: Response) => {
+  const dto = AdminResendGiftCardSchema.parse(req.body);
+  res.json(ok(await giftCardsAdminService.resend(req.user!.id, req.params.id!, dto)));
+});
+
+export const adminExtendGiftCardExpiry = asyncHandler(async (req: Request, res: Response) => {
+  const { expiresAt, reason } = ExtendGiftCardExpirySchema.parse(req.body);
+  res.json(ok(await giftCardsAdminService.extendExpiry(req.user!.id, req.params.id!, expiresAt, reason)));
+});
+
+export const adminGiftCardTimeline = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await giftCardsAdminService.timeline(req.params.id!)));
 });

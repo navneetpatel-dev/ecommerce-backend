@@ -8,6 +8,7 @@ import {
 } from 'sequelize';
 
 export type GiftCardStatusValue = 'PENDING' | 'ACTIVE' | 'REDEEMED' | 'EXPIRED' | 'CANCELLED' | 'FAILED';
+export type GiftCardRefundStatusValue = 'NONE' | 'INITIATED' | 'SUCCEEDED' | 'FAILED';
 
 export class GiftCard extends Model<InferAttributes<GiftCard>, InferCreationAttributes<GiftCard>> {
   declare id: CreationOptional<string>;
@@ -25,6 +26,10 @@ export class GiftCard extends Model<InferAttributes<GiftCard>, InferCreationAttr
   declare status: GiftCardStatusValue;
   declare razorpayOrderId: string | null;
   declare razorpayPaymentId: string | null;
+  declare refundStatus: CreationOptional<GiftCardRefundStatusValue>;
+  declare razorpayRefundId: CreationOptional<string | null>;
+  declare cancelledAt: CreationOptional<Date | null>;
+  declare cancelReason: CreationOptional<string | null>;
   declare createdBy: string | null;
   declare updatedBy: string | null;
   declare deletedBy: string | null;
@@ -59,6 +64,14 @@ export const initGiftCardModel = (sequelize: Sequelize) => {
       },
       razorpayOrderId: { type: DataTypes.STRING(64), allowNull: true },
       razorpayPaymentId: { type: DataTypes.STRING(64), allowNull: true },
+      refundStatus: {
+        type: DataTypes.ENUM('NONE', 'INITIATED', 'SUCCEEDED', 'FAILED'),
+        allowNull: false,
+        defaultValue: 'NONE',
+      },
+      razorpayRefundId: { type: DataTypes.STRING(64), allowNull: true },
+      cancelledAt: { type: DataTypes.DATE, allowNull: true },
+      cancelReason: { type: DataTypes.STRING(500), allowNull: true },
       createdBy: { type: DataTypes.UUID, allowNull: true },
       updatedBy: { type: DataTypes.UUID, allowNull: true },
       deletedBy: { type: DataTypes.UUID, allowNull: true },

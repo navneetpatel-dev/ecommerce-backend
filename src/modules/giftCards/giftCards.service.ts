@@ -17,7 +17,7 @@ import { razorpayOrderPayments } from '@modules/payments/razorpayOrderPayments';
 import { walletService } from '@modules/wallet/wallet.service';
 import { settingsService } from '@modules/settings/settings.service';
 import { WALLET_DESCRIPTIONS } from '@modules/wallet/wallet.constants';
-import { GIFT_CARD_MIN_AMOUNT_INR, GIFT_CARD_MAX_AMOUNT_INR, GIFT_CARD_VALIDITY_DAYS } from './giftCards.constants';
+import { assertGiftCardPurchaseAllowed } from './giftCardPurchaseRules';
 import { generateGiftCardCode } from './giftCardCode';
 import { notifyGiftCardRedeemed, sendGiftCardPurchasedEmail } from './giftCardEmail';
 import type { PurchaseGiftCardRequest } from './giftCards.dto';
@@ -50,10 +50,7 @@ export class GiftCardsService {
       throw new AppError(ERROR_MESSAGES.RAZORPAY_NOT_CONFIGURED, 503, ERROR_CODES.RAZORPAY_NOT_CONFIGURED);
     }
 
-    const amount = roundMoney(data.amount);
-    if (amount < GIFT_CARD_MIN_AMOUNT_INR || amount > GIFT_CARD_MAX_AMOUNT_INR) {
-      throw new ValidationError({ fieldErrors: { amount: [ERROR_MESSAGES.GIFT_CARD_AMOUNT_RANGE] }, formErrors: [] });
-    }
+    const { amount, validityDays } = await assertGiftCardPurchaseAllowed(userId, data.amount);
     const amountInPaise = toPaise(amount);
     if (amountInPaise < RAZORPAY_MIN_AMOUNT_PAISE) {
       throw new ValidationError(ERROR_MESSAGES.ORDER_AMOUNT_BELOW_RAZORPAY_MIN);
@@ -61,7 +58,7 @@ export class GiftCardsService {
 
     const code = await this.generateUniqueCode();
     const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + GIFT_CARD_VALIDITY_DAYS);
+    expiresAt.setDate(expiresAt.getDate() + validityDays);
 
     const giftCard = await GiftCard.create({
       code,

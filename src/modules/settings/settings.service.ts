@@ -74,6 +74,11 @@ export type PlatformSettingsPayload = {
   welcomeOfferMaxDiscount: number;
   welcomeOfferMinOrder: number;
   welcomeOfferValidDays: number;
+  giftCardsEnabled: boolean;
+  giftCardMinAmountInr: number;
+  giftCardMaxAmountInr: number;
+  giftCardValidityDays: number;
+  giftCardMaxDailyPurchasesPerUser: number;
 };
 
 const SETTINGS_KEY = 'platform';
@@ -124,6 +129,11 @@ const DEFAULTS: PlatformSettingsPayload = {
   welcomeOfferMaxDiscount: 200,
   welcomeOfferMinOrder: 0,
   welcomeOfferValidDays: 30,
+  giftCardsEnabled: true,
+  giftCardMinAmountInr: 100,
+  giftCardMaxAmountInr: 10000,
+  giftCardValidityDays: 365,
+  giftCardMaxDailyPurchasesPerUser: 10,
 };
 
 /** Presets outside the stored cap are a broken config; raise the cap so they can be paid. */

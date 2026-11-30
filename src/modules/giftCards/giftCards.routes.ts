@@ -11,6 +11,8 @@ import {
   RedeemGiftCardSchema,
   AdminGiftCardListQuerySchema,
   CancelGiftCardSchema,
+  AdminResendGiftCardSchema,
+  ExtendGiftCardExpirySchema,
 } from './giftCards.dto';
 import * as giftCardsController from './giftCards.controller';
 
@@ -55,6 +57,33 @@ router.post(
   authorize(PERMISSIONS.GIFT_CARD_MANAGE),
   validate(CancelGiftCardSchema),
   giftCardsController.adminCancelGiftCard,
+);
+router.post(
+  '/admin/:id/retry-refund',
+  authenticate,
+  authorize(PERMISSIONS.GIFT_CARD_MANAGE),
+  giftCardsController.adminRetryGiftCardRefund,
+);
+router.post(
+  '/admin/:id/resend',
+  authenticate,
+  authorize(PERMISSIONS.GIFT_CARD_MANAGE),
+  authRateLimiter,
+  validate(AdminResendGiftCardSchema),
+  giftCardsController.adminResendGiftCard,
+);
+router.post(
+  '/admin/:id/extend-expiry',
+  authenticate,
+  authorize(PERMISSIONS.GIFT_CARD_MANAGE),
+  validate(ExtendGiftCardExpirySchema),
+  giftCardsController.adminExtendGiftCardExpiry,
+);
+router.get(
+  '/admin/:id/timeline',
+  authenticate,
+  authorize(PERMISSIONS.GIFT_CARD_MANAGE),
+  giftCardsController.adminGiftCardTimeline,
 );
 
 router.get('/:code', authRateLimiter, giftCardsController.getGiftCardByCode);

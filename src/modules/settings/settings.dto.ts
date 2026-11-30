@@ -59,6 +59,11 @@ const BaseUpdateSettingsSchema = z.object({
   welcomeOfferMaxDiscount: z.number().min(0).default(200),
   welcomeOfferMinOrder: z.number().min(0).default(0),
   welcomeOfferValidDays: z.number().int().min(1).max(365).default(30),
+  giftCardsEnabled: z.boolean().default(true),
+  giftCardMinAmountInr: z.number().min(1).max(100000).default(100),
+  giftCardMaxAmountInr: z.number().min(10).max(500000).default(10000),
+  giftCardValidityDays: z.number().int().min(1).max(3650).default(365),
+  giftCardMaxDailyPurchasesPerUser: z.number().int().min(1).max(100).default(10),
 });
 
 /** Cross-field rules a single field cannot express. */
@@ -75,6 +80,13 @@ export const UpdateSettingsSchema = BaseUpdateSettingsSchema.superRefine((value,
       code: 'custom',
       path: ['walletMinRechargeInr'],
       message: 'Minimum recharge cannot exceed the maximum recharge',
+    });
+  }
+  if (value.giftCardMinAmountInr > value.giftCardMaxAmountInr) {
+    ctx.addIssue({
+      code: 'custom',
+      path: ['giftCardMinAmountInr'],
+      message: 'Minimum gift card amount cannot exceed the maximum amount',
     });
   }
   if (value.scheduledReportsEnabled && value.scheduledReportsTypes.length === 0) {
