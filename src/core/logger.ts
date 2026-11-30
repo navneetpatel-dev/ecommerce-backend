@@ -67,6 +67,23 @@ const consoleTransport = new winston.transports.Console({
   format: env.NODE_ENV === 'production' ? prodFormat : devFormat,
 });
 
+const crashLog = (name: string) =>
+  new DailyRotateFile({
+    filename: path.join(logsDir, `${name}-%DATE%.log`),
+    datePattern: 'YYYY-MM-DD',
+    maxSize: '20m',
+    maxFiles: '30d',
+    zippedArchive: true,
+  });
+
+/**
+ * A running process logs uncaught errors and rejections and carries on. Under Node's test runner
+ * they must fail the run instead: caught here, a test file that could not load "passed" with no tests.
+ */
+const crashHandlers = process.env.NODE_TEST_CONTEXT
+  ? {}
+  : { exceptionHandlers: [crashLog('exceptions')], rejectionHandlers: [crashLog('rejections')] };
+
 // main logger instance
 export const logger = winston.createLogger({
   level: env.LOG_LEVEL || 'info',
@@ -81,25 +98,7 @@ export const logger = winston.createLogger({
     combinedFileTransport,
     appFileTransport,
   ],
-  // Handle uncaught exceptions and unhandled rejections
-  exceptionHandlers: [
-    new DailyRotateFile({
-      filename: path.join(logsDir, 'exceptions-%DATE%.log'),
-      datePattern: 'YYYY-MM-DD',
-      maxSize: '20m',
-      maxFiles: '30d',
-      zippedArchive: true,
-    }),
-  ],
-  rejectionHandlers: [
-    new DailyRotateFile({
-      filename: path.join(logsDir, 'rejections-%DATE%.log'),
-      datePattern: 'YYYY-MM-DD',
-      maxSize: '20m',
-      maxFiles: '30d',
-      zippedArchive: true,
-    }),
-  ],
+  ...crashHandlers,
   exitOnError: false,
 });
 

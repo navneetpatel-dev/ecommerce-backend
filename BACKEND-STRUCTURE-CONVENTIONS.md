@@ -82,6 +82,7 @@ New migrations in this plan must be dated after the most recent existing migrati
 | Service method | camelCase | `deleteOwnAccount`, `applyShipmentStatus`, `moveToCart` |
 | Enum constant object | SCREAMING_SNAKE keys, `as const` | `WALLET_POINT_SOURCE`, `RETURN_STATUS`, `PRODUCT_QUESTION_STATUS` |
 | Test file | `<thing>.test.ts`, colocated `__tests__/` | `modules/suborders/__tests__/suborders.service.test.ts` |
+| Test file that must run alone | `<thing>.serial-test.ts`, same folder; `npm test` runs these one at a time after the rest. Only for a test another file can disturb (a catalog-wide job sending the email it waits for) | `modules/tax/__tests__/aboveMrp.integration.serial-test.ts` |
 | Migration file | `<timestamp>-<kebab-case>.js` | `20260917000001-product-answer-status.js` |
 
 ## 7. Permissions

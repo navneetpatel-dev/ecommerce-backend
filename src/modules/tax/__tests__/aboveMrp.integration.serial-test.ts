@@ -6,6 +6,9 @@ import { SKIP_ON_DEV_DB, rows, startCatalogWorld, unique, type CatalogWorld } fr
 
 let world: CatalogWorld;
 
+// Runs alone (`*.serial-test.ts`): another file's catalog-wide price refresh would otherwise send
+// the email this one waits for, from its own process.
+
 describe('nothing sells above its MRP (bug 10)', { skip: SKIP_ON_DEV_DB }, () => {
   before(async () => {
     world = await startCatalogWorld();
