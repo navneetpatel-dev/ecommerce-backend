@@ -6,6 +6,7 @@ import { Product } from '@database/models/product.model';
 import { ProductCategory } from '@database/models/productCategory.model';
 import { TaxRule } from '@database/models/taxRule.model';
 import { loadCategoryRules, type ResolvedCategoryRule } from '@modules/tax/taxRuleResolution';
+import { categoryArchiveReach, type CategoryArchiveReach } from './categoryArchiveReach';
 
 type AdminRow = {
   id: string;
@@ -157,6 +158,8 @@ export type CategoryImpact = {
   /** Products that list it as a secondary category, and would lose that tag if it were deleted. */
   secondaryCount: number;
   ownTaxRule: { id: string; gstPercentage: number } | null;
+  /** What archiving it, with everything under it, would reach. */
+  archive: CategoryArchiveReach;
   /** The GST this category would get if its own rule went away (null when it has none of its own). */
   gstAfterRuleRemoved: number | null;
 };
@@ -181,6 +184,7 @@ export async function getCategoryImpact(categoryId: string): Promise<CategoryImp
       include: [{ model: Product, as: 'product', required: true, attributes: [] }],
     }),
     ownTaxRule: taxRule ? { id: taxRule.id, gstPercentage: Number(taxRule.gstPercentage) } : null,
+    archive: await categoryArchiveReach(categoryId),
     gstAfterRuleRemoved: gst && gst.source === 'own' ? null : (gst?.gstPercentage ?? null),
   };
 }

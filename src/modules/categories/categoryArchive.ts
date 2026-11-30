@@ -4,7 +4,7 @@ import { ERROR_MESSAGES } from '@core/constants/errors';
 import { CATEGORY_STATUS } from '@core/constants/statuses';
 import { Category } from '@database/models/category.model';
 import { notifyVendorsOfArchivedCategory } from '@modules/notifications/events/listingEvents';
-import { categoriesRepository } from './categories.repository';
+import { activeSubcategoryIds } from './categoryArchiveReach';
 
 /**
  * Archiving takes subcategories out of the shop too, so it must be said out loud (`cascade`).
@@ -16,13 +16,10 @@ export async function archiveCategoryTree(
   cascade: boolean | undefined,
   transaction: Transaction,
 ): Promise<() => void> {
-  const below = (await categoriesRepository.findDescendantIds(category.id)).filter((id) => id !== category.id);
-  const active = below.length
-    ? (await Category.findAll({ where: { id: { [Op.in]: below }, status: CATEGORY_STATUS.ACTIVE }, attributes: ['id'], transaction })).map((row) => row.id)
-    : [];
+  const active = await activeSubcategoryIds(category.id, transaction);
   if (active.length > 0 && !cascade) throw new ValidationError(ERROR_MESSAGES.CATEGORY_ARCHIVE_NEEDS_CASCADE);
   if (active.length > 0) {
-    await Category.update({ status: CATEGORY_STATUS.ARCHIVED }, { where: { id: { [Op.in]: below } }, transaction });
+    await Category.update({ status: CATEGORY_STATUS.ARCHIVED }, { where: { id: { [Op.in]: active } }, transaction });
   }
   const { id, name } = category;
   return () => void notifyVendorsOfArchivedCategory({ id, name }, [id, ...active]);

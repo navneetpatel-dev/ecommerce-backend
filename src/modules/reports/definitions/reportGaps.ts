@@ -1342,7 +1342,7 @@ export const adminCatalogGapReports: ReportDefinition[] = [
       { key: 'vendorName', labelKey: 'vendorName' },
       { key: 'stock', labelKey: 'stock', format: 'number' },
       { key: 'lowStockAt', labelKey: 'lowStockAt', format: 'number' },
-      { key: 'isLowStock', labelKey: 'isLowStock' },
+      { key: 'isLowStock', labelKey: 'isLowStock', format: 'boolean' },
       { key: 'price', labelKey: 'price', format: 'currency' },
       { key: 'valuation', labelKey: 'valuation', format: 'currency' },
     ],

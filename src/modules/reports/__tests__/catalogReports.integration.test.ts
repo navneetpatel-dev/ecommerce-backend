@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import { ALL_REPORT_DEFINITIONS } from '../definitions';
 import { SKIP_ON_DEV_DB, rows, startCatalogWorld, unique, type CatalogWorld, type Json } from '../../../testHelpers/catalogFixtures';
 
 let world: CatalogWorld;
@@ -63,6 +64,31 @@ describe('catalog and inventory reports', { skip: SKIP_ON_DEV_DB }, () => {
     await rows('UPDATE categories SET "parentId" = :parent WHERE id = :id RETURNING id', { parent: parent.id, id: state!.categoryId });
     const lines = await report('platform-inventory', `categoryId=${parent.id}`);
     assert.deepEqual(lines.map((row) => row.productName), [sold.name]);
+  });
+
+  it('names every report it offers', async () => {
+    const offered = (await world.call('GET', '/reports/catalog', world.admin)).data as Json[];
+    assert.deepEqual(offered.filter((item) => !item.label).map((item) => item.type), []);
+    assert.equal(offered.find((item) => item.type === 'vendor-summary')?.label, 'Vendor summary');
+  });
+
+  it('marks every yes/no column, so screens and exports can word it', async () => {
+    const filters = {
+      from: new Date(yesterday), to: new Date(`${today}T23:59:59.999Z`), page: 1, limit: 5,
+      scopedVendorId: world.a.id, vendorId: world.a.id, userId: world.customer.id,
+    };
+    const unmarked: string[] = [];
+    let marked = 0;
+    for (const definition of ALL_REPORT_DEFINITIONS) {
+      const { rows: lines } = await definition.query(filters);
+      for (const column of definition.columns) {
+        if (!lines.some((line) => typeof line[column.key] === 'boolean')) continue;
+        if (column.format === 'boolean') marked += 1;
+        else unmarked.push(`${definition.type}.${column.key}`);
+      }
+    }
+    assert.deepEqual(unmarked, []);
+    assert.ok(marked >= 2, 'both inventory reports were read');
   });
 
   it('says which reports show the present, so no screen offers them a date range', async () => {

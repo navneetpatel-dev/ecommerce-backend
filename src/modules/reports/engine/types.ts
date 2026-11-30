@@ -7,7 +7,7 @@ export type ReportAudience =
   | 'vendor_owner'
   | 'customer';
 
-export type ReportColumnFormat = 'string' | 'number' | 'currency' | 'points' | 'date' | 'percent';
+export type ReportColumnFormat = 'string' | 'number' | 'currency' | 'points' | 'date' | 'percent' | 'boolean';
 
 export type ReportColumn = {
   key: string;

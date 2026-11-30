@@ -17,6 +17,7 @@ import {
 } from './reportEngine.helpers';
 import type { ReportActor } from './reportEngine.types';
 import { resolveReportColumnLabel } from '../reports.constants';
+import { resolveReportName } from '../reportNames';
 
 export type { ReportActor } from './reportEngine.types';
 export type { DirectExportResult };
@@ -29,9 +30,9 @@ export class ReportEngine {
   }
 
   catalog(actor: ReportActor) {
-    return listReportDefinitionsForPermissions(actor.permissions, actor.roleName).filter((d) =>
-      actorCanSeeAudience(actor, d.audience),
-    );
+    return listReportDefinitionsForPermissions(actor.permissions, actor.roleName)
+      .filter((d) => actorCanSeeAudience(actor, d.audience))
+      .map((d) => ({ ...d, label: resolveReportName(d.labelKey) }));
   }
 
   async runJson(actor: ReportActor, reportType: string, rawFilters: ReportFilters) {

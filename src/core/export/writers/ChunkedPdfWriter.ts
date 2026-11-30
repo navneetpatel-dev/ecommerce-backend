@@ -12,11 +12,19 @@ import {
   measureTableRowHeight,
 } from '@core/pdf/pdfTable';
 import type { ExportColumn, ExportArtifact, ExportWriter } from '../exportTypes';
+import { yesNo } from '../yesNo';
 import { contentTypeForExportFormat } from '../exportTypes';
+
+type PdfColumn = Pick<ExportColumn, 'key' | 'label' | 'format'>;
 
 function isNumericColumn(values: string[]): boolean {
   if (values.length === 0) return false;
   return values.every((v) => /^-?\d[\d,]*(\.\d+)?$/.test(v) || v === '--');
+}
+
+/** One table cell's text. */
+export function pdfCellText(value: unknown, format?: string): string {
+  return formatPdfCellValue(format === 'boolean' && value != null ? yesNo(value) : value);
 }
 
 /** Incremental PDF table writer — pipes PDFKit to the caller-supplied sink as pages are drawn. */
@@ -57,6 +65,7 @@ export class ChunkedPdfWriter implements ExportWriter {
     const pdfColumns = this.columns.map((col) => ({
       key: col.key,
       label: col.label,
+      format: col.format,
     }));
 
     if (!this.cols) {
@@ -65,7 +74,7 @@ export class ChunkedPdfWriter implements ExportWriter {
         if (this.sampleBuffer.length >= this.sampleTarget) break;
         const out: Record<string, string> = {};
         for (const col of pdfColumns) {
-          out[col.key] = formatPdfCellValue(row[col.key]);
+          out[col.key] = pdfCellText(row[col.key], col.format);
         }
         this.sampleBuffer.push(out);
       }
@@ -86,7 +95,7 @@ export class ChunkedPdfWriter implements ExportWriter {
     }
   }
 
-  private ensureColumns(pdfColumns: Array<{ key: string; label: string }>) {
+  private ensureColumns(pdfColumns: PdfColumn[]) {
     if (this.cols) return;
     const sample = this.sampleBuffer.slice(0, this.sampleTarget);
     const specs: PdfColumnSpec[] = pdfColumns.map((col) => {
@@ -112,12 +121,12 @@ export class ChunkedPdfWriter implements ExportWriter {
   }
 
   private drawRow(
-    pdfColumns: Array<{ key: string; label: string }>,
+    pdfColumns: PdfColumn[],
     row: Record<string, unknown>,
   ) {
     const values: Record<string, string> = {};
     for (const col of pdfColumns) {
-      values[col.key] = formatPdfCellValue(row[col.key]);
+      values[col.key] = pdfCellText(row[col.key], col.format);
     }
     const rowGap = 0;
     const continuationPrefix = 'Table';

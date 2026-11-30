@@ -1,7 +1,6 @@
 import { PlatformSetting } from '@database/models/platformSetting.model';
 import { sequelize } from '@database/models';
 import { ValidationError } from '@core/errors/ValidationError';
-import { reportEngine } from '@modules/reports/engine/reportEngine';
 import { logAudit } from '@modules/audit/audit.service';
 import { notifySettingsChanged } from '@modules/notifications/events/adminEvents';
 
@@ -172,6 +171,8 @@ export const settingsService = {
     value: Omit<PlatformSettingsPayload, 'criticalStockUnits'> & { criticalStockUnits?: number },
     actorId: string,
   ): Promise<PlatformSettingsPayload> {
+    // Loaded when needed: the report definitions read the settings, so a top-level import is a cycle.
+    const { reportEngine } = await import('@modules/reports/engine/reportEngine');
     const schedulable = new Set(reportEngine.schedulableCatalog().map((report) => report.type));
     const unknownReports = value.scheduledReportsTypes.filter((type) => !schedulable.has(type));
     if (unknownReports.length > 0) {

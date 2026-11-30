@@ -2,9 +2,11 @@ import ExcelJS from 'exceljs';
 import type { ExportColumn, ExportArtifact, ExportWriter } from '../exportTypes';
 import { contentTypeForExportFormat } from '../exportTypes';
 import { escapeCsvField, neutralizeCsvFormula } from '../csvCell';
+import { yesNo } from '../yesNo';
 
 function formatCsvCell(value: unknown, format?: string): string {
   if (value == null) return '';
+  if (format === 'boolean') return yesNo(value);
   if (format === 'date') {
     const d = value instanceof Date ? value : new Date(String(value));
     return Number.isNaN(d.getTime()) ? String(value) : d.toISOString();
@@ -65,6 +67,7 @@ class StreamingCsvWriter implements ExportWriter {
 
 function formatExcelCell(value: unknown, format?: string): string | number | Date {
   if (value == null) return '';
+  if (format === 'boolean') return yesNo(value);
   if (format === 'date') {
     const d = value instanceof Date ? value : new Date(String(value));
     return Number.isNaN(d.getTime()) ? String(value) : d;

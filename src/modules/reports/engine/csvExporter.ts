@@ -1,9 +1,11 @@
 import { escapeCsvField, neutralizeCsvFormula } from '@core/export/csvCell';
 import { resolveReportColumnLabel } from '../reports.constants';
 import type { ReportColumn } from './types';
+import { yesNo } from '@core/export/yesNo';
 
 function formatCell(value: unknown, format?: string): string {
   if (value == null) return '';
+  if (format === 'boolean') return yesNo(value);
   if (format === 'date') {
     const d = value instanceof Date ? value : new Date(String(value));
     return Number.isNaN(d.getTime()) ? String(value) : d.toISOString();

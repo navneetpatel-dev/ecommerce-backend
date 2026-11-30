@@ -217,7 +217,7 @@ export const catalog = asyncHandler(async (req: Request, res: Response) => {
   const actor = await actorFromReq(req);
   const items = reportEngine.catalog(actor).map((d) => ({
     type: d.type,
-    labelKey: d.labelKey,
+    labelKey: d.labelKey, label: d.label,
     audience: d.audience,
     financial: d.financial,
     vendorScoped: d.vendorScoped, currentOnly: Boolean(d.currentOnly),

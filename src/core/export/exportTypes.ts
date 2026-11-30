@@ -1,4 +1,4 @@
-export type ExportColumnFormat = 'string' | 'number' | 'currency' | 'points' | 'date' | 'percent';
+export type ExportColumnFormat = 'string' | 'number' | 'currency' | 'points' | 'date' | 'percent' | 'boolean';
 
 /** Already-resolved column — no i18n/label-key lookup left to do inside the engine. */
 export type ExportColumn = {

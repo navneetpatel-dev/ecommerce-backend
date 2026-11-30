@@ -1,9 +1,7 @@
-import { Op } from 'sequelize';
 import { logger } from '@core/logger';
-import { PRODUCT_STATUS } from '@core/constants/statuses';
-import { Product } from '@database/models/product.model';
 import { User } from '@database/models/user.model';
 import { Vendor } from '@database/models/vendor.model';
+import { listingsReachedByArchive } from '@modules/categories/categoryArchiveReach';
 import { notificationsService } from '../notifications.service';
 import { productReviewerIds } from './catalogEvents';
 
@@ -71,15 +69,7 @@ export async function notifyVendorOfArchive(archive: {
  */
 export async function notifyVendorsOfArchivedCategory(category: { id: string; name: string }, archivedIds: string[]): Promise<void> {
   try {
-    const listings = await Product.findAll({
-      where: {
-        categoryId: { [Op.in]: archivedIds },
-        status: { [Op.in]: [PRODUCT_STATUS.LIVE, PRODUCT_STATUS.PAUSED, PRODUCT_STATUS.PENDING_APPROVAL] },
-        vendorId: { [Op.ne]: null },
-      },
-      attributes: ['vendorId', 'name'],
-      order: [['name', 'ASC']],
-    });
+    const listings = await listingsReachedByArchive(archivedIds);
     const byVendor = new Map<string, string[]>();
     for (const listing of listings) byVendor.set(listing.vendorId!, [...(byVendor.get(listing.vendorId!) ?? []), listing.name]);
     const archivedAt = Date.now();

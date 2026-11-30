@@ -51,6 +51,38 @@ describe('listings and an archived category', { skip: SKIP_ON_DEV_DB }, () => {
     assert.equal(sent.filter((mail) => mail.type === 'PRODUCT_CATEGORY_ARCHIVED').length, 0, 'only when it changes');
   });
 
+  it('says beforehand what archiving a whole tree takes off sale, matching who is then emailed', async () => {
+    const department = await world.category();
+    const shelf = await world.category({ parentId: department.id });
+    const corner = await world.category({ parentId: shelf.id });
+    const closed = await world.category({ parentId: department.id });
+    // Already off sale with its own category: archiving the department takes nothing more.
+    await world.liveProduct(world.a, { categoryId: closed.id });
+    await archive(closed.id);
+    await world.liveProduct(world.a, { categoryId: shelf.id });
+    const paused = await world.liveProduct(world.a, { categoryId: corner.id });
+    world.expectStatus(await world.call('POST', `/products/${paused.id}/pause`, world.a.owner, {}), 200, 'pause');
+    await world.liveProduct(world.b, { categoryId: corner.id });
+    const waiting = await world.draftProduct(world.b, { categoryId: department.id });
+    world.expectStatus(await world.call('POST', `/products/${waiting.id}/submit`, world.b.owner), 200, 'submit');
+    await world.draftProduct(world.b, { categoryId: department.id });
+    assert.deepEqual([await status(paused.id), await status(waiting.id)], ['PAUSED', 'PENDING_APPROVAL']);
+
+    const impact = (await world.call('GET', `/categories/admin/${department.id}/impact`, world.admin)).data as Json;
+    assert.deepEqual(impact.archive, { liveListings: 2, waitingListings: 2, sellers: 2, subcategories: 2 });
+
+    await settle();
+    sent = [];
+    await archive(department.id, { cascade: true });
+    await settle();
+    const told = sent.filter((mail) => mail.type === 'PRODUCT_CATEGORY_ARCHIVED');
+    assert.equal(new Set(told.map((mail) => mail.userId)).size, impact.archive.sellers);
+    assert.equal(
+      told.reduce((sum, mail) => sum + Number(mail.templateData?.count), 0),
+      impact.archive.liveListings + impact.archive.waitingListings,
+    );
+  });
+
   it('shows the vendor why an approved listing is off sale, and shoppers nothing', async () => {
     const product = await world.liveProduct(world.a);
     const view = async () => (await world.call('GET', `/products/${product.id}`, world.a.owner)).data as Json;
