@@ -391,7 +391,7 @@ async function giftCardLiability(filters: ReportFilters) {
      WHERE g."deletedAt" IS NULL AND ${paid}
        AND ${paidAtSql} <= :to
        AND (g."redeemedAt" IS NULL OR g."redeemedAt" > :to)
-       AND g."expiresAt" > :to
+       AND (g."expiresAt" IS NULL OR g."expiresAt" > :to)
     `,
     { replacements: sqlReplacements(filters) },
   );

@@ -8,6 +8,13 @@ const money = (label: string) =>
     .min(0, `${label} cannot be negative`)
     .max(10_000_000);
 
+const offerDate = (message: string) =>
+  z.union([
+    z.date(),
+    z.iso.datetime({ offset: true }).transform((value) => new Date(value)),
+    z.iso.date().transform((value) => new Date(value)),
+  ], { error: message });
+
 const CashbackOfferFields = z.object({
   name: z.string().trim().min(3, 'Name the offer (at least 3 characters)').max(120),
   percent: z.coerce
@@ -18,16 +25,12 @@ const CashbackOfferFields = z.object({
   minOrderValue: money('Minimum order value').default(0),
   categoryIds: z.array(z.string().uuid()).max(50).default([]),
   paymentMethods: z.array(z.enum(PAYMENT_METHOD_VALUES)).max(PAYMENT_METHOD_VALUES.length).default([]),
-  startsAt: z.coerce.date().optional(),
-  endsAt: z.coerce.date().nullable().optional(),
+  startsAt: offerDate('Choose a valid start date and time').optional(),
+  endsAt: offerDate('Choose a valid end date and time').nullable().optional(),
   isActive: z.boolean().default(true),
 });
 
-const endsAfterStart = (body: { startsAt?: Date; endsAt?: Date | null }) =>
-  !body.endsAt || !body.startsAt || body.endsAt > body.startsAt;
-const endsAfterStartMessage = { message: 'The end must be after the start', path: ['endsAt'] };
-
-export const CreateCashbackOfferSchema = CashbackOfferFields.refine(endsAfterStart, endsAfterStartMessage);
+export const CreateCashbackOfferSchema = CashbackOfferFields;
 export type CreateCashbackOfferRequest = z.infer<typeof CreateCashbackOfferSchema>;
 
 /** Every field optional; omitted fields keep their stored value (the merged offer is re-checked). */
@@ -37,8 +40,7 @@ export const UpdateCashbackOfferSchema = CashbackOfferFields.partial()
     categoryIds: z.array(z.string().uuid()).max(50).optional(),
     paymentMethods: z.array(z.enum(PAYMENT_METHOD_VALUES)).optional(),
     isActive: z.boolean().optional(),
-  })
-  .refine(endsAfterStart, endsAfterStartMessage);
+  });
 export type UpdateCashbackOfferRequest = z.infer<typeof UpdateCashbackOfferSchema>;
 
 export const CashbackOfferListQuerySchema = z.object({

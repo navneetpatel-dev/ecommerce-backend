@@ -88,7 +88,7 @@ describe('gift card and wallet recharge reports', () => {
         ...extra,
       });
     giftCardIds.push(
-      (await card(GIFT_CARD_STATUS.ACTIVE, 1000)).id,
+      (await card(GIFT_CARD_STATUS.ACTIVE, 1000, { expiresAt: null })).id,
       (await card(GIFT_CARD_STATUS.REDEEMED, 500, { redeemedAt: now, redeemedByUserId: userId })).id,
       (await card(GIFT_CARD_STATUS.PENDING, 700)).id,
     );

@@ -14,7 +14,7 @@ export type GiftCardView = {
   recipientName: string | null;
   message: string | null;
   purchasedAt: Date;
-  expiresAt: Date;
+  expiresAt: Date | null;
   redeemedAt: Date | null;
   paid?: boolean;
   refundStatus?: string;
@@ -26,7 +26,7 @@ export type GiftCardView = {
 };
 
 export function effectiveGiftCardStatus(card: Pick<GiftCard, 'status' | 'expiresAt'>, now = Date.now()): string {
-  return card.status === GIFT_CARD_STATUS.ACTIVE && card.expiresAt.getTime() < now ? GIFT_CARD_STATUS.EXPIRED : card.status;
+  return card.status === GIFT_CARD_STATUS.ACTIVE && card.expiresAt && card.expiresAt.getTime() < now ? GIFT_CARD_STATUS.EXPIRED : card.status;
 }
 
 function person(value: unknown): Person {

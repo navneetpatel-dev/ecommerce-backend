@@ -10,7 +10,7 @@ import { giftCardsService } from '@modules/giftCards/giftCards.service';
 describe('gift card redemption and the wallet limit', () => {
   afterEach(() => mock.restoreAll());
 
-  function stub(balance: number) {
+  function stub(balance: number, expiresAt: Date | null = new Date(Date.now() + 86_400_000)) {
     mock.method(sequelize, 'transaction', async (callback: (t: unknown) => Promise<unknown>) =>
       callback({ LOCK: { UPDATE: 'UPDATE' }, afterCommit: () => undefined }),
     );
@@ -20,7 +20,7 @@ describe('gift card redemption and the wallet limit', () => {
       code: 'GIFT-ABCD',
       amount: 2000,
       status: GIFT_CARD_STATUS.ACTIVE,
-      expiresAt: new Date(Date.now() + 86_400_000),
+      expiresAt,
       update: async (values: Record<string, unknown>) => {
         updates.push(values);
         return card;
@@ -39,6 +39,13 @@ describe('gift card redemption and the wallet limit', () => {
     await assert.rejects(giftCardsService.redeem('u1', 'gift-abcd'));
     assert.equal(credit.mock.callCount(), 0);
     assert.deepEqual(updates, [], 'the card stays ACTIVE');
+  });
+
+  it('redeems a gift card without an expiry', async () => {
+    const { updates, credit } = stub(48_000, null);
+    await giftCardsService.redeem('u1', 'gift-abcd');
+    assert.equal(credit.mock.callCount(), 1);
+    assert.equal(updates[0]?.status, GIFT_CARD_STATUS.REDEEMED);
   });
 
   it('redeems a card that fits under the limit', async () => {

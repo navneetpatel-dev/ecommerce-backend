@@ -7,6 +7,7 @@ import { authorize } from '@middleware/rbac.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import {
   PurchaseGiftCardSchema,
+  AdminIssueGiftCardSchema,
   VerifyGiftCardPurchaseSchema,
   RedeemGiftCardSchema,
   AdminGiftCardListQuerySchema,
@@ -49,6 +50,14 @@ router.get(
   authorize(PERMISSIONS.GIFT_CARD_MANAGE),
   validate(AdminGiftCardListQuerySchema, 'query'),
   giftCardsController.adminListGiftCards,
+);
+router.post(
+  '/admin/issue',
+  authenticate,
+  authorize(PERMISSIONS.GIFT_CARD_MANAGE),
+  blockNewPurchasesDuringMaintenance,
+  validate(AdminIssueGiftCardSchema),
+  giftCardsController.adminIssueGiftCard,
 );
 router.get('/admin/liability', authenticate, authorize(PERMISSIONS.GIFT_CARD_MANAGE), giftCardsController.adminGiftCardLiability);
 router.post(

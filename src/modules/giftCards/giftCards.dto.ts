@@ -26,6 +26,16 @@ export const PurchaseGiftCardSchema = z.object({
 });
 export type PurchaseGiftCardRequest = z.infer<typeof PurchaseGiftCardSchema>;
 
+const GiftCardExpirySchema = z.union([
+  z.date(),
+  z.iso.date().transform((date) => new Date(`${date}T23:59:59.999+05:30`)),
+  z.iso.datetime({ offset: true }).transform((value) => new Date(value)),
+], { error: 'Select a valid expiry date' });
+
+export const AdminIssueGiftCardSchema = PurchaseGiftCardSchema.extend({
+  expiresAt: GiftCardExpirySchema.nullable().optional(),
+});
+
 export const VerifyGiftCardPurchaseSchema = z
   .object({
     razorpay_order_id: z.string().min(1).optional(),
@@ -80,9 +90,7 @@ export const AdminResendGiftCardSchema = z.object({
 export type AdminResendGiftCardRequest = z.infer<typeof AdminResendGiftCardSchema>;
 
 export const ExtendGiftCardExpirySchema = z.object({
-  expiresAt: z.coerce.date({
-    error: () => 'Select a valid expiry date',
-  }),
+  expiresAt: GiftCardExpirySchema,
   reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500),
 });
 export type ExtendGiftCardExpiryRequest = z.infer<typeof ExtendGiftCardExpirySchema>;

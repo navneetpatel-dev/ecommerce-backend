@@ -4,6 +4,9 @@ import { Op } from 'sequelize';
 import { sequelize } from '@database/models';
 import { AuditLog } from '@database/models/auditLog.model';
 import { GiftCard } from '@database/models/giftCard.model';
+import { ValidationError } from '@core/errors/ValidationError';
+import { istDateString } from '@modules/pricing/istCalendar';
+import { AdminIssueGiftCardSchema, ExtendGiftCardExpirySchema, PurchaseGiftCardSchema } from '@modules/giftCards/giftCards.dto';
 import { GIFT_CARD_STATUS } from '@core/constants/statuses';
 import { giftCardsAdminService } from '@modules/giftCards/giftCardsAdmin.service';
 import { giftCardAccountsService } from '@modules/giftCards/giftCardAccounts.service';
@@ -99,10 +102,12 @@ describe('admin gift card list filters by the status it shows', () => {
     return calls[0]!.where[Op.and]![0] as Record<string | symbol, unknown>;
   }
 
-  it('ACTIVE excludes cards past their expiry', async () => {
+  it('ACTIVE includes cards without an expiry and excludes past expiry dates', async () => {
     const where = await whereFor('ACTIVE');
     assert.equal(where.status, 'ACTIVE');
-    assert.ok((where.expiresAt as Record<symbol, Date>)[Op.gte] instanceof Date);
+    const either = where[Op.or] as Array<{ expiresAt: null | Record<symbol, Date> }>;
+    assert.equal(either[0]?.expiresAt, null);
+    assert.ok(either[1]?.expiresAt?.[Op.gte] instanceof Date);
   });
 
   it('EXPIRED includes ACTIVE cards past their expiry', async () => {
@@ -110,6 +115,53 @@ describe('admin gift card list filters by the status it shows', () => {
     const either = where[Op.or] as Array<Record<string, unknown>>;
     assert.deepEqual(either[0], { status: 'EXPIRED' });
     assert.equal(either[1]?.status, 'ACTIVE');
+  });
+});
+
+describe('admin expiry choices', () => {
+  afterEach(() => mock.restoreAll());
+
+  it('accepts blank expiry only for admin issuance and parses a date as end of day in India', () => {
+    const fields = { amount: 500, recipientEmail: 'gift@example.com' };
+    assert.equal(AdminIssueGiftCardSchema.parse({ ...fields, expiresAt: null }).expiresAt, null);
+    assert.equal(AdminIssueGiftCardSchema.parse(fields).expiresAt, undefined);
+    const parsed = AdminIssueGiftCardSchema.parse({ ...fields, expiresAt: '2028-04-24' });
+    assert.equal(parsed.expiresAt?.toISOString(), '2028-04-24T18:29:59.999Z');
+    assert.equal(AdminIssueGiftCardSchema.safeParse({ ...fields, expiresAt: '2028-04-31' }).success, false);
+    assert.equal('expiresAt' in PurchaseGiftCardSchema.parse({ ...fields, expiresAt: null }), false);
+    assert.equal(ExtendGiftCardExpirySchema.safeParse({ expiresAt: null, reason: 'Support' }).success, false);
+  });
+
+  it('rejects an earlier date and the current expiry day before updating the locked card', async () => {
+    stubTransaction();
+    const dayFromNow = (days: number) => istDateString(new Date(Date.now() + days * DAY));
+    const expiryDay = dayFromNow(2);
+    const { row, updates } = card({ expiresAt: new Date(`${expiryDay}T09:00:00+05:30`) });
+    mock.method(GiftCard, 'findByPk', async () => row as never);
+    mock.method(AuditLog, 'create', async () => ({}) as never);
+
+    for (const day of [dayFromNow(1), expiryDay]) {
+      await assert.rejects(
+        giftCardsAdminService.extendExpiry('admin1', 'gc1', new Date(`${day}T23:59:59.999+05:30`), 'Support'),
+        (error: unknown) => error instanceof ValidationError &&
+          error.validationDetails.fieldErrors.expiresAt?.[0] === 'New expiry date must be after the current expiry date',
+      );
+    }
+    assert.deepEqual(updates, []);
+
+    const newExpiry = new Date(`${dayFromNow(3)}T23:59:59.999+05:30`);
+    const saved = await giftCardsAdminService.extendExpiry('admin1', 'gc1', newExpiry, 'Support');
+    assert.equal(saved.expiresAt, newExpiry);
+  });
+
+  it('keeps a perpetual card active and refuses to give it an expiry through an extension', async () => {
+    stubTransaction();
+    const { row, updates } = card({ expiresAt: null });
+    mock.method(GiftCard, 'findByPk', async () => row as never);
+    assert.equal(effectiveGiftCardStatus(row as never), 'ACTIVE');
+    await assert.rejects(giftCardsAdminService.extendExpiry('admin1', 'gc1', new Date(Date.now() + DAY), 'Support'),
+      /has no expiry date to extend/);
+    assert.deepEqual(updates, []);
   });
 });
 

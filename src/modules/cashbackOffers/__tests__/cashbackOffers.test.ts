@@ -4,6 +4,9 @@ import { CashbackOffer } from '@database/models/cashbackOffer.model';
 import { User } from '@database/models/user.model';
 import { ORDER_STATUS } from '@core/constants/statuses';
 import { env } from '@config/env';
+import { ValidationError } from '@core/errors/ValidationError';
+import { istStartOfDay } from '@modules/pricing/istCalendar';
+import { CreateCashbackOfferSchema } from '@modules/cashbackOffers/cashbackOffers.dto';
 import { cashbackOffersService } from '@modules/cashbackOffers/cashbackOffers.service';
 import { checkoutCashbackOffer } from '@modules/cashbackOffers/checkoutCashbackOffer';
 import { cashbackEntryFor } from '@modules/wallet/cashbackHistory.service';
@@ -101,7 +104,33 @@ describe('cashback history entries', () => {
   });
 });
 
-describe('cashback offer admin (database)', () => {
+describe('cashback offer date input', () => {
+  it('rejects invalid dates as field errors', () => {
+    const result = CreateCashbackOfferSchema.safeParse({
+      name: 'Test 5% back',
+      percent: 5,
+      startsAt: null,
+      endsAt: '2026-11-31T10:00:00Z',
+    });
+    assert.deepEqual(result.error?.flatten().fieldErrors, {
+      startsAt: ['Choose a valid start date and time'],
+      endsAt: ['Choose a valid end date and time'],
+    });
+  });
+
+  it('checks dates against the actual start even when it defaults to now', async () => {
+    const past = new Date(istStartOfDay(new Date()).getTime() - 1);
+    const values = CreateCashbackOfferSchema.parse({ name: 'Test 5% back', percent: 5 });
+    await assert.rejects(cashbackOffersService.create('unused', { ...values, endsAt: past }),
+      (error: unknown) => error instanceof ValidationError &&
+        error.validationDetails.fieldErrors.endsAt?.[0] === 'The end must be after the start');
+    await assert.rejects(cashbackOffersService.create('unused', { ...values, startsAt: past }),
+      (error: unknown) => error instanceof ValidationError &&
+        error.validationDetails.fieldErrors.startsAt?.[0] === 'The start date must be today or later (India time)');
+  });
+});
+
+describe('cashback offer admin (database)' , () => {
   const created: string[] = [];
   after(async () => {
     await CashbackOffer.destroy({ where: { id: created }, force: true });
@@ -117,7 +146,7 @@ describe('cashback offer admin (database)', () => {
       minOrderValue: 999,
       categoryIds: [],
       paymentMethods: ['RAZORPAY'],
-      startsAt: new Date(Date.now() - 60_000),
+      startsAt: istStartOfDay(new Date()),
       isActive: true,
     });
     created.push(offer.id);
@@ -126,12 +155,24 @@ describe('cashback offer admin (database)', () => {
 
     await assert.rejects(
       cashbackOffersService.update(actor, offer.id, {
-        endsAt: new Date(Date.now() - 120_000),
+        endsAt: offer.startsAt,
       }),
-      /end must be after the start/,
+      (error: unknown) => error instanceof ValidationError &&
+        error.validationDetails.fieldErrors.endsAt?.[0] === 'The end must be after the start',
     );
 
-    const off = await cashbackOffersService.update(actor, offer.id, { isActive: false });
+    const futureEnd = new Date(Date.now() + 3_600_000);
+    await cashbackOffersService.update(actor, offer.id, { endsAt: futureEnd });
+    await assert.rejects(cashbackOffersService.update(actor, offer.id, { startsAt: futureEnd }),
+      (error: unknown) => error instanceof ValidationError && Boolean(error.validationDetails.fieldErrors.endsAt));
+
+    const oldStart = new Date(offer.startsAt.getTime() - 86_400_000);
+    await assert.rejects(cashbackOffersService.update(actor, offer.id, { startsAt: oldStart }),
+      (error: unknown) => error instanceof ValidationError && Boolean(error.validationDetails.fieldErrors.startsAt));
+
+    await CashbackOffer.update({ startsAt: oldStart }, { where: { id: offer.id } });
+    const off = await cashbackOffersService.update(actor, offer.id, { isActive: false, startsAt: oldStart });
+    assert.equal(off.startsAt.getTime(), oldStart.getTime());
     assert.equal(off.state, 'OFF');
     assert.ok(!(await cashbackOffersService.live()).some((row) => row.id === offer.id));
 

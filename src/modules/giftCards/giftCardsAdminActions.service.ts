@@ -14,7 +14,7 @@ import { toPaise } from '@modules/pricing/money';
 import { sendGiftCardPurchasedEmail } from './giftCardEmail';
 import { effectiveGiftCardStatus, toGiftCardView } from './giftCardViews';
 
-const MAX_EXTENSION_YEARS = 10;
+import { assertGiftCardExpiryExtension } from './giftCardExpiry';
 
 export type GiftCardTimelineEvent = {
   id: string;
@@ -140,19 +140,6 @@ export const giftCardsAdminActionsService = {
   },
 
   async extendExpiry(actorId: string, giftCardId: string, expiresAt: Date, reason: string) {
-    const now = new Date();
-    const maxDate = new Date(now);
-    maxDate.setFullYear(maxDate.getFullYear() + MAX_EXTENSION_YEARS);
-    if (expiresAt.getTime() <= now.getTime()) {
-      throw new ValidationError({ fieldErrors: { expiresAt: ['New expiry date must be in the future'] }, formErrors: [] });
-    }
-    if (expiresAt.getTime() > maxDate.getTime()) {
-      throw new ValidationError({
-        fieldErrors: { expiresAt: [`Expiry date cannot be more than ${MAX_EXTENSION_YEARS} years from now`] },
-        formErrors: [],
-      });
-    }
-
     const card = await sequelize.transaction(async (transaction) => {
       const row = await GiftCard.findByPk(giftCardId, { transaction, lock: transaction.LOCK.UPDATE });
       if (!row) throw new NotFoundError('Gift card');
@@ -166,6 +153,10 @@ export const giftCardsAdminActionsService = {
       }
 
       const previousExpiresAt = row.expiresAt;
+      if (!previousExpiresAt) {
+        throw new ValidationError({ expiresAt: ['This gift card has no expiry date to extend'] });
+      }
+      assertGiftCardExpiryExtension(expiresAt, previousExpiresAt);
       const previousStatus = currentStatus;
       await row.update(
         {

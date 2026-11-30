@@ -7,6 +7,7 @@ import { giftCardsAdminService } from './giftCardsAdmin.service';
 import { pageLimitQuerySchema } from '@core/http/pagination';
 import {
   PurchaseGiftCardSchema,
+  AdminIssueGiftCardSchema,
   VerifyGiftCardPurchaseSchema,
   RedeemGiftCardSchema,
   AdminGiftCardListQuerySchema,
@@ -18,6 +19,12 @@ import {
 export const purchaseGiftCard = asyncHandler(async (req: Request, res: Response) => {
   const dto = PurchaseGiftCardSchema.parse(req.body);
   const result = await giftCardsService.purchase(req.user!.id, dto);
+  res.status(201).json(ok(result));
+});
+
+export const adminIssueGiftCard = asyncHandler(async (req: Request, res: Response) => {
+  const { expiresAt, ...dto } = AdminIssueGiftCardSchema.parse(req.body);
+  const result = await giftCardsService.purchase(req.user!.id, dto, { expiresAt: expiresAt ?? null });
   res.status(201).json(ok(result));
 });
 

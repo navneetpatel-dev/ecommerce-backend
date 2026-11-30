@@ -11,6 +11,7 @@ import { sequelize } from '@database/models';
 import { GiftCard } from '@database/models/giftCard.model';
 import { User } from '@database/models/user.model';
 import { effectiveGiftCardStatus } from './giftCardViews';
+import { assertFutureGiftCardExpiry } from './giftCardExpiry';
 import { roundMoney, toPaise } from '@modules/pricing/money';
 import { paymentsService } from '@modules/payments/payments.service';
 import { razorpayOrderPayments } from '@modules/payments/razorpayOrderPayments';
@@ -45,7 +46,8 @@ export class GiftCardsService {
     throw new AppError('Could not generate a unique gift card code', 500, ERROR_CODES.INTERNAL_ERROR);
   }
 
-  async purchase(userId: string, data: PurchaseGiftCardRequest): Promise<GiftCardCheckoutPayload> {
+  async purchase(userId: string, data: PurchaseGiftCardRequest, adminExpiry?: { expiresAt: Date | null }): Promise<GiftCardCheckoutPayload> {
+    if (adminExpiry?.expiresAt) assertFutureGiftCardExpiry(adminExpiry.expiresAt);
     if (!razorpayConfigured || !env.RAZORPAY_KEY_ID) {
       throw new AppError(ERROR_MESSAGES.RAZORPAY_NOT_CONFIGURED, 503, ERROR_CODES.RAZORPAY_NOT_CONFIGURED);
     }
@@ -57,8 +59,9 @@ export class GiftCardsService {
     }
 
     const code = await this.generateUniqueCode();
-    const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + validityDays);
+    const standardExpiry = new Date();
+    standardExpiry.setDate(standardExpiry.getDate() + validityDays);
+    const expiresAt = adminExpiry ? adminExpiry.expiresAt : standardExpiry;
 
     const giftCard = await GiftCard.create({
       code,
@@ -234,7 +237,7 @@ export class GiftCardsService {
       if (row.status !== GIFT_CARD_STATUS.ACTIVE) {
         throw new ValidationError(ERROR_MESSAGES.GIFT_CARD_INVALID);
       }
-      if (row.expiresAt.getTime() < Date.now()) {
+      if (effectiveGiftCardStatus(row) === GIFT_CARD_STATUS.EXPIRED) {
         await row.update({ status: GIFT_CARD_STATUS.EXPIRED, updatedBy: userId }, { transaction: t });
         throw new ValidationError(ERROR_MESSAGES.GIFT_CARD_EXPIRED);
       }
@@ -276,7 +279,7 @@ export class GiftCardsService {
   }
 
   /** Public page for the code holder: what the email shows (C-13), sender by name only, no emails. */
-  async getPublicByCode(code: string): Promise<{ amount: number; status: string; expiresAt: Date; fromName: string | null; message: string | null }> {
+  async getPublicByCode(code: string): Promise<{ amount: number; status: string; expiresAt: Date | null; fromName: string | null; message: string | null }> {
     const giftCard = await GiftCard.findOne({ where: { code: code.trim().toUpperCase() } });
     if (!giftCard) {
       throw new NotFoundError('Gift card');

@@ -22,7 +22,7 @@ export class GiftCard extends Model<InferAttributes<GiftCard>, InferCreationAttr
   declare redeemedAt: Date | null;
   /** When the card's payment went through; null while unpaid. */
   declare paidAt: CreationOptional<Date | null>;
-  declare expiresAt: Date;
+  declare expiresAt: Date | null;
   declare status: GiftCardStatusValue;
   declare razorpayOrderId: string | null;
   declare razorpayPaymentId: string | null;
@@ -56,7 +56,7 @@ export const initGiftCardModel = (sequelize: Sequelize) => {
       redeemedByUserId: { type: DataTypes.UUID, allowNull: true },
       redeemedAt: { type: DataTypes.DATE, allowNull: true },
       paidAt: { type: DataTypes.DATE, allowNull: true },
-      expiresAt: { type: DataTypes.DATE, allowNull: false },
+      expiresAt: { type: DataTypes.DATE, allowNull: true },
       status: {
         type: DataTypes.ENUM('PENDING', 'ACTIVE', 'REDEEMED', 'EXPIRED', 'CANCELLED', 'FAILED'),
         allowNull: false,

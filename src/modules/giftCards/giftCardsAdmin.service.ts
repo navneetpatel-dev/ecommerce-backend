@@ -26,7 +26,9 @@ export type GiftCardLiability = {
 function statusWhere(status: AdminGiftCardListQuery['status']): WhereOptions {
   if (!status) return {};
   const now = new Date();
-  if (status === GIFT_CARD_STATUS.ACTIVE) return { status, expiresAt: { [Op.gte]: now } };
+  if (status === GIFT_CARD_STATUS.ACTIVE) {
+    return { status, [Op.or]: [{ expiresAt: null }, { expiresAt: { [Op.gte]: now } }] };
+  }
   if (status === GIFT_CARD_STATUS.EXPIRED) {
     return {
       [Op.or]: [{ status }, { status: GIFT_CARD_STATUS.ACTIVE, expiresAt: { [Op.lt]: now } }],
@@ -94,8 +96,8 @@ export const giftCardsAdminService = {
   async liability(): Promise<GiftCardLiability> {
     const [row] = await sequelize.query<Record<string, string | null>>(
       `SELECT
-         COALESCE(SUM(ROUND(amount * 100)) FILTER (WHERE status = 'ACTIVE' AND "expiresAt" >= NOW()), 0) AS outstanding,
-         COUNT(*) FILTER (WHERE status = 'ACTIVE' AND "expiresAt" >= NOW()) AS "outstandingCount",
+         COALESCE(SUM(ROUND(amount * 100)) FILTER (WHERE status = 'ACTIVE' AND ("expiresAt" IS NULL OR "expiresAt" >= NOW())), 0) AS outstanding,
+         COUNT(*) FILTER (WHERE status = 'ACTIVE' AND ("expiresAt" IS NULL OR "expiresAt" >= NOW())) AS "outstandingCount",
          COALESCE(SUM(ROUND(amount * 100)) FILTER (WHERE status = 'REDEEMED'), 0) AS redeemed,
          COALESCE(SUM(ROUND(amount * 100)) FILTER (WHERE status = 'EXPIRED' OR (status = 'ACTIVE' AND "expiresAt" < NOW())), 0) AS expired,
          COALESCE(SUM(ROUND(amount * 100)) FILTER (WHERE status = 'CANCELLED'), 0) AS cancelled,
