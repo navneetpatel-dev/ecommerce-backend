@@ -2,14 +2,28 @@ import { z } from 'zod';
 import { GIFT_CARD_MIN_AMOUNT_INR, GIFT_CARD_MAX_AMOUNT_INR } from './giftCards.constants';
 
 export const PurchaseGiftCardSchema = z.object({
-  amount: z.coerce
-    .number({ error: (issue) => (issue.input === undefined ? undefined : 'Amount must be a number') })
-    .finite('Amount must be a valid number')
-    .min(GIFT_CARD_MIN_AMOUNT_INR, `Minimum gift card amount is ₹${GIFT_CARD_MIN_AMOUNT_INR}`)
-    .max(GIFT_CARD_MAX_AMOUNT_INR, `Maximum gift card amount is ₹${GIFT_CARD_MAX_AMOUNT_INR}`),
+  amount: z.preprocess(
+    (val) => (val === '' || val === null ? undefined : val),
+    z.coerce
+      .number({
+        error: (issue) =>
+          issue.input === undefined ? 'Amount is required' : 'Amount must be a number',
+      })
+      .finite('Amount must be a valid number')
+      .min(GIFT_CARD_MIN_AMOUNT_INR, `Minimum gift card amount is ₹${GIFT_CARD_MIN_AMOUNT_INR}`)
+      .max(GIFT_CARD_MAX_AMOUNT_INR, `Maximum gift card amount is ₹${GIFT_CARD_MAX_AMOUNT_INR}`),
+  ),
   recipientEmail: z.string().trim().email('Enter a valid recipient email'),
-  recipientName: z.string().trim().max(120).optional(),
-  message: z.string().trim().max(500).optional(),
+  recipientName: z
+    .string()
+    .trim()
+    .max(120, 'Recipient name must be 120 characters or fewer')
+    .optional(),
+  message: z
+    .string()
+    .trim()
+    .max(500, 'Message must be 500 characters or fewer')
+    .optional(),
 });
 export type PurchaseGiftCardRequest = z.infer<typeof PurchaseGiftCardSchema>;
 

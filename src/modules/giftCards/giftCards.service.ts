@@ -52,7 +52,7 @@ export class GiftCardsService {
 
     const amount = roundMoney(data.amount);
     if (amount < GIFT_CARD_MIN_AMOUNT_INR || amount > GIFT_CARD_MAX_AMOUNT_INR) {
-      throw new ValidationError(ERROR_MESSAGES.GIFT_CARD_AMOUNT_RANGE);
+      throw new ValidationError({ fieldErrors: { amount: [ERROR_MESSAGES.GIFT_CARD_AMOUNT_RANGE] }, formErrors: [] });
     }
     const amountInPaise = toPaise(amount);
     if (amountInPaise < RAZORPAY_MIN_AMOUNT_PAISE) {
