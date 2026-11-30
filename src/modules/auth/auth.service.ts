@@ -38,6 +38,7 @@ export type AuthUserPayload = {
   role: string;
   vendorId: string | null;
   permissions: string[];
+  mustChangePassword?: boolean;
   /** Set only when this session is an admin impersonating this user. */
   impersonatedBy?: string | null;
 };
@@ -290,7 +291,9 @@ export class AuthService {
     }
 
     if (!user.passwordHash) {
-      throw new ValidationError({ email: [ERROR_MESSAGES.OAUTH_PASSWORD_ACCOUNT] });
+      throw new ValidationError({
+        email: [user.googleId ? ERROR_MESSAGES.OAUTH_PASSWORD_ACCOUNT : ERROR_MESSAGES.ACCOUNT_PASSWORD_NOT_SET],
+      });
     }
 
     const valid = await bcrypt.compare(dto.password, user.passwordHash);
@@ -325,19 +328,9 @@ export class AuthService {
     const tokens = await generateTokens(user, meta);
     void recordLoginDevice(user, meta);
     const roleName = roleNameOf(user);
-    const permissions = await resolvePermissionsForUser({
-      roleId: user.roleId,
-      role: { name: roleName },
-    });
+    const permissions = await resolvePermissionsForUser({ roleId: user.roleId, role: { name: roleName } });
     return {
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        role: roleName,
-        vendorId: user.vendorId,
-        permissions,
-      },
+      user: { id: user.id, email: user.email, name: user.name, role: roleName, vendorId: user.vendorId, permissions, mustChangePassword: Boolean(user.mustChangePassword) },
       ...tokens,
     };
   }
@@ -494,11 +487,13 @@ export class AuthService {
     if (!user) {
       throw new NotFoundError('User');
     }
-    assertResetTokenCurrent(fingerprint, user.passwordHash);
+    assertResetTokenCurrent(fingerprint, user.passwordHash, user.inviteRevokedAt);
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
-    await repo.update(user.id, { passwordHash });
+    const shouldVerifyEmail = !user.emailVerified;
+    await repo.update(user.id, { passwordHash, mustChangePassword: false, inviteRevokedAt: null, ...(shouldVerifyEmail ? { emailVerified: true } : {}) });
     await repo.deleteRefreshTokensByUser(user.id);
+    if (shouldVerifyEmail) void notifyWelcome(user.id, user.name);
     void notifyPasswordChanged(user.id, 'reset');
   }
 
@@ -518,7 +513,7 @@ export class AuthService {
     }
 
     const passwordHash = await bcrypt.hash(newPassword, 12);
-    await repo.update(userId, { passwordHash });
+    await repo.update(userId, { passwordHash, mustChangePassword: false });
     await repo.deleteRefreshTokensByUser(userId);
     void notifyPasswordChanged(userId, 'changed');
   }

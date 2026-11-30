@@ -12,6 +12,7 @@ export class UsersRepository extends BaseRepository<User> {
     roleId?: string;
     status?: UserStatus;
     search?: string;
+    unlinkedOnly?: boolean;
     limit: number;
     offset: number;
   }) {
@@ -23,6 +24,10 @@ export class UsersRepository extends BaseRepository<User> {
 
     if (filters.status) {
       where.status = filters.status;
+    }
+
+    if (filters.unlinkedOnly) {
+      where.vendorId = null;
     }
 
     if (filters.search) {

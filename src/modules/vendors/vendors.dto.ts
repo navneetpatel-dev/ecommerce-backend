@@ -6,6 +6,7 @@ import {
   VENDOR_STATUS_VALUES,
 } from '@core/constants/statuses';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '@core/constants/http';
+import { optionalPhoneSchema } from '@core/validation/phone';
 
 export const RegisterVendorSchema = z.object({
   businessName: z.string().min(1),
@@ -95,7 +96,56 @@ export const ResolveDocumentsQuerySchema = z.object({
     }),
 });
 
+export const AdminCreateVendorOwnerSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Owner name is required').max(120),
+    email: z.string().trim().email('Valid owner email is required'),
+    phone: optionalPhoneSchema.optional().nullable(),
+    onboardingMode: z.enum(['INVITE', 'PASSWORD']).default('INVITE'),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(128).optional(),
+    emailVerified: z.boolean().optional().default(false),
+    mustChangePassword: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.onboardingMode === 'PASSWORD' && !data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['password'],
+        message: 'Password is required when setting an initial password',
+      });
+    }
+  });
+
+export const AdminCreateVendorSchema = RegisterVendorSchema.extend({
+  ownerMode: z.enum(['NEW_USER', 'EXISTING_USER']),
+  existingUserId: z.string().uuid().optional(),
+  owner: AdminCreateVendorOwnerSchema.optional(),
+  addressLine1: z.string().max(255).optional().nullable(),
+  city: z.string().max(100).optional().nullable(),
+  pincode: z.string().max(12).optional().nullable(),
+  returnShippingFee: z.number().min(0).nullable().optional(),
+  codEnabled: z.boolean().optional(),
+  commissionRate: z.number().min(0).max(100).nullable().optional(),
+  payoutFrequency: z.enum(PAYOUT_FREQUENCY_VALUES).nullable().optional(),
+}).superRefine((data, ctx) => {
+  if (data.ownerMode === 'EXISTING_USER' && !data.existingUserId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['existingUserId'],
+      message: 'Select an existing customer account',
+    });
+  }
+  if (data.ownerMode === 'NEW_USER' && !data.owner) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['owner'],
+      message: 'Owner account details are required',
+    });
+  }
+});
+
 export type RegisterVendorRequest = z.infer<typeof RegisterVendorSchema>;
+export type AdminCreateVendorRequest = z.infer<typeof AdminCreateVendorSchema>;
 export type UpdateVendorRequest = z.infer<typeof UpdateVendorSchema>;
 export type ApproveVendorRequest = z.infer<typeof ApproveVendorSchema>;
 export type RejectVendorRequest = z.infer<typeof RejectVendorSchema>;

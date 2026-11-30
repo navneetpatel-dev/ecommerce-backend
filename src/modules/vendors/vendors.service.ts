@@ -1,4 +1,5 @@
 import { forgetCachedStanding } from './vendorStanding';
+import { createVendorStoreByAdmin, fetchVendorDetailById, type VendorDetailResult } from './vendorsAdminCreate';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { vendorDashboardOrderCounts } from './vendorDashboardCounts';
 import { validateBankDetailsChange } from './vendorBankDetails';
@@ -41,6 +42,7 @@ import { sequelize } from '@database/models';
 import { Op, QueryTypes, literal } from 'sequelize';
 import type {
   RegisterVendorRequest,
+  AdminCreateVendorRequest,
   UpdateVendorRequest,
   ApproveVendorRequest,
   RejectVendorRequest,
@@ -204,6 +206,18 @@ export class VendorsService {
     };
   }
 
+  async createVendorByAdmin(actorId: string, data: AdminCreateVendorRequest) {
+    const { vendorId, requiredDocumentTypes, checklistItems, nameMismatchWarning } =
+      await createVendorStoreByAdmin(actorId, data);
+    const vendor = await this.getVendorById(vendorId);
+    return {
+      vendor,
+      requiredDocumentTypes,
+      checklist: checklistItems,
+      nameMismatchWarning,
+    };
+  }
+
   async getVendors(query: GetVendorsQuery) {
     const offset = paginationOffset(query.page, query.limit);
     const { rows, count } = await vendorsRepository.findWithFilters({
@@ -285,14 +299,8 @@ export class VendorsService {
     };
   }
 
-  async getVendorById(vendorId: string) {
-    const vendor = await vendorsRepository.findById(vendorId);
-    if (!vendor) throw new NotFoundError('Vendor');
-    const categoryIds = await getVendorCategoryIds(vendorId);
-    return {
-      ...vendor.get({ plain: true }),
-      categoryIds,
-    };
+  async getVendorById(vendorId: string): Promise<VendorDetailResult> {
+    return fetchVendorDetailById(vendorId);
   }
 
   async getMyVendor(userVendorId: string | null | undefined) {
@@ -542,7 +550,7 @@ export class VendorsService {
     return updated;
   }
 
-  async uploadDocument(vendorId: string, data: UploadDocumentRequest) {
+  async uploadDocument(vendorId: string, data: UploadDocumentRequest, actorId?: string) {
     const { document, previousUrl } = await sequelize.transaction(async (t) => {
       const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
       if (!vendor) throw new NotFoundError('Vendor');
@@ -585,6 +593,15 @@ export class VendorsService {
     await deleteS3ObjectIfReplaced(previousUrl, data.url);
     // A new or replaced document is unverified: the vendor stops selling until it is.
     await refreshVendorKycStatus(vendorId);
+    if (actorId) {
+      await logAudit({
+        actorId,
+        action: 'KYC_DOCUMENT_UPLOADED_ON_BEHALF',
+        entityType: 'VendorDocument',
+        entityId: document.id,
+        metadata: { vendorId, type: data.type, onBehalfOfVendor: true },
+      });
+    }
     void notifyKycDocumentReceived(document.id);
     return document;
   }

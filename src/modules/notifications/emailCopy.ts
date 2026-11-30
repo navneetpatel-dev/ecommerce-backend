@@ -33,10 +33,13 @@ export const EMAIL_COPY = {
   ctaOpenAdmin: 'Open admin panel',
   ctaViewInvoices: 'View invoices',
   ctaFinishCheckout: 'Complete payment',
+  ctaSetPassword: 'Set your password',
 
   subjects: {
     EMAIL_VERIFICATION: 'Verify your email address',
     PASSWORD_RESET: 'Reset your password',
+    ADMIN_USER_INVITE: 'Your {brand} account is ready — set your password',
+    ADMIN_VENDOR_OWNER_INVITE: 'Your {brand} store "{businessName}" is ready — set your password',
     LOGIN_OTP: 'Your sign-in code',
     WELCOME: 'Welcome aboard',
     ORDER_CONFIRMATION: 'Order confirmed — #{orderNumber}',
@@ -148,6 +151,10 @@ export const EMAIL_COPY = {
       'Please verify your email address to secure your account and complete setup.',
     PASSWORD_RESET:
       'We received a request to reset your password. Use the button below. This link expires soon.',
+    ADMIN_USER_INVITE:
+      'An administrator created an account for you on {brand}. Use the button below to set your password and verify your email address.',
+    ADMIN_VENDOR_OWNER_INVITE:
+      'An administrator created the seller store "{businessName}" for you on {brand}. Set your password below to sign in, upload your KYC documents, and start selling.',
     LOGIN_OTP:
       'Use {code} to sign in. This code expires in {expiresInMinutes} minutes and can only be used once.',
     WELCOME: 'Your email is verified. Thanks for joining {brand}. Happy shopping!',

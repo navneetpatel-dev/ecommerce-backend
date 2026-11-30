@@ -55,6 +55,9 @@ export function defaultCta(type: NotificationType, data: EmailTemplateData): { l
       return { label: EMAIL_COPY.ctaVerifyEmail, url: action(`${base}/verify-email`) };
     case 'PASSWORD_RESET':
       return { label: EMAIL_COPY.ctaResetPassword, url: action(`${base}/reset-password`) };
+    case 'ADMIN_USER_INVITE':
+    case 'ADMIN_VENDOR_OWNER_INVITE':
+      return { label: EMAIL_COPY.ctaSetPassword, url: action(`${base}/reset-password`) };
     case 'LOGIN_OTP':
       return { label: 'Enter sign-in code', url: action(`${base}/otp`) };
     case 'PASSWORD_CHANGED':

@@ -11,6 +11,7 @@ import {
   CreateAddressSchema,
   UpdateAddressSchema,
   ListAssigneesQuerySchema,
+  AdminCreateUserSchema,
 } from './users.dto';
 
 const router = Router();
@@ -55,7 +56,10 @@ router.get('/roles', authenticate, authorize(PERMISSIONS.USER_MANAGE), usersCont
 
 // Admin user management
 router.get('/', authenticate, authorize(PERMISSIONS.USER_MANAGE), validate(GetUsersQuerySchema, 'query'), usersController.getUsers);
+router.post('/', authenticate, authorize(PERMISSIONS.USER_MANAGE), validate(AdminCreateUserSchema), usersController.createUser);
 router.get('/:id', authenticate, authorize(PERMISSIONS.USER_MANAGE), usersController.getUserById);
+router.post('/:id/resend-invite', authenticate, authorize(PERMISSIONS.USER_MANAGE), usersController.resendInvite);
+router.post('/:id/revoke-invite', authenticate, authorize(PERMISSIONS.USER_MANAGE), usersController.revokeInvite);
 router.get('/:id/addresses', authenticate, authorize(PERMISSIONS.USER_MANAGE), usersController.getUserAddresses);
 router.patch('/:id/status', authenticate, authorize(PERMISSIONS.USER_MANAGE), validate(UpdateUserStatusSchema), usersController.updateUserStatus);
 router.delete('/:id', authenticate, authorize(PERMISSIONS.USER_MANAGE), usersController.deleteUser);

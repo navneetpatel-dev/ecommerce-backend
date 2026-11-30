@@ -110,6 +110,33 @@ export class NotificationsService {
     });
   }
 
+  sendAdminUserInvite(userId: string, templateData: EmailTemplateData, options: { strict?: boolean } = {}) {
+    return this.enqueue({
+      userId,
+      type: 'ADMIN_USER_INVITE',
+      referenceType: 'User',
+      referenceId: randomUUID(),
+      templateData,
+      strict: options.strict,
+    });
+  }
+
+  sendAdminVendorOwnerInvite(
+    userId: string,
+    vendorId: string,
+    templateData: EmailTemplateData,
+    options: { strict?: boolean } = {},
+  ) {
+    return this.enqueue({
+      userId,
+      type: 'ADMIN_VENDOR_OWNER_INVITE',
+      referenceType: 'Vendor',
+      referenceId: `${vendorId}:${randomUUID()}`,
+      templateData,
+      strict: options.strict,
+    });
+  }
+
   sendLoginOtp(userId: string, otpId: string, templateData: EmailTemplateData, options: { strict?: boolean } = {}) {
     return this.enqueue({
       userId,

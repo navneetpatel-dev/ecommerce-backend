@@ -4,6 +4,7 @@ import { ok } from '@core/http/ApiResponse';
 import { vendorsService } from './vendors.service';
 import {
   RegisterVendorSchema,
+  AdminCreateVendorSchema,
   UpdateVendorSchema,
   ApproveVendorSchema,
   RejectVendorSchema,
@@ -29,6 +30,12 @@ export const previewRequiredDocuments = asyncHandler(async (req: Request, res: R
 export const registerVendor = asyncHandler(async (req: Request, res: Response) => {
   const dto = RegisterVendorSchema.parse(req.body);
   const result = await vendorsService.registerVendor(req.user!.id, dto);
+  res.status(201).json(ok(result));
+});
+
+export const createVendor = asyncHandler(async (req: Request, res: Response) => {
+  const dto = AdminCreateVendorSchema.parse(req.body);
+  const result = await vendorsService.createVendorByAdmin(req.user!.id, dto);
   res.status(201).json(ok(result));
 });
 
@@ -97,7 +104,7 @@ export const unsuspendVendor = asyncHandler(async (req: Request, res: Response) 
 
 export const uploadDocument = asyncHandler(async (req: Request, res: Response) => {
   const dto = UploadDocumentSchema.parse(req.body);
-  const document = await vendorsService.uploadDocument(req.params.id!, dto);
+  const document = await vendorsService.uploadDocument(req.params.id!, dto, req.user!.id);
   res.status(201).json(ok(document));
 });
 

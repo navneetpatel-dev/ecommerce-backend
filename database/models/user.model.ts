@@ -14,6 +14,8 @@ export class User extends Model<InferAttributes<User>, InferCreationAttributes<U
   declare roleId: string;
   declare vendorId: string | null;
   declare emailVerified: CreationOptional<boolean>;
+  declare mustChangePassword: CreationOptional<boolean>;
+  declare inviteRevokedAt: CreationOptional<Date | null>;
   declare emailMarketingConsent: CreationOptional<boolean>;
   declare emailSuppressed: CreationOptional<boolean>;
   declare avatarUrl: string | null;
@@ -49,6 +51,8 @@ export const initUserModel = (sequelize: Sequelize) => {
       roleId: { type: DataTypes.UUID, allowNull: false },
       vendorId: { type: DataTypes.UUID, allowNull: true },
       emailVerified: { type: DataTypes.BOOLEAN, defaultValue: false },
+      mustChangePassword: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      inviteRevokedAt: { type: DataTypes.DATE, allowNull: true },
       emailMarketingConsent: { type: DataTypes.BOOLEAN, defaultValue: false },
       emailSuppressed: { type: DataTypes.BOOLEAN, defaultValue: false },
       avatarUrl: { type: DataTypes.STRING, allowNull: true },

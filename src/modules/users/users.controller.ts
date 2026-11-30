@@ -9,6 +9,7 @@ import {
   CreateAddressSchema,
   UpdateAddressSchema,
   ListAssigneesQuerySchema,
+  AdminCreateUserSchema,
 } from './users.dto';
 
 export const getProfile = asyncHandler(async (req: Request, res: Response) => {
@@ -80,6 +81,22 @@ export const listRoles = asyncHandler(async (_req: Request, res: Response) => {
 export const getUserById = asyncHandler(async (req: Request, res: Response) => {
   const user = await usersService.getUserById(req.params.id!);
   res.json(ok(user));
+});
+
+export const createUser = asyncHandler(async (req: Request, res: Response) => {
+  const dto = AdminCreateUserSchema.parse(req.body);
+  const user = await usersService.createUserByAdmin(req.user!.id, dto);
+  res.status(201).json(ok(user));
+});
+
+export const resendInvite = asyncHandler(async (req: Request, res: Response) => {
+  const result = await usersService.resendUserInvite(req.params.id!, req.user!.id);
+  res.json(ok(result));
+});
+
+export const revokeInvite = asyncHandler(async (req: Request, res: Response) => {
+  const result = await usersService.revokeUserInvite(req.params.id!, req.user!.id);
+  res.json(ok(result));
 });
 
 export const getUserAddresses = asyncHandler(async (req: Request, res: Response) => {

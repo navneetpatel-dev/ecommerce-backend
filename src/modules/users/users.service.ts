@@ -43,10 +43,18 @@ import type {
   CreateAddressRequest,
   UpdateAddressRequest,
   ListAssigneesQuery,
+  AdminCreateUserRequest,
 } from './users.dto';
 import { notifyAccountStatusChange } from '@modules/notifications/events/accountEvents';
+import {
+  createUserByAdmin as runCreateUserByAdmin,
+  fetchLastInviteForUser,
+  resendUserInviteByAdmin,
+  revokeUserInviteByAdmin,
+  type UserLastInvite,
+} from './usersAdminCreate';
 import { toPlain, type PlainRow } from '@core/repository/toPlain';
-import type { User } from '@database/models/user.model';
+import { User } from '@database/models/user.model';
 
 const ASSIGNEE_PERMISSIONS = [PERMISSIONS.TICKET_MANAGE, PERMISSIONS.BUG_REPORT_MANAGE] as const;
 
@@ -180,7 +188,25 @@ function serializeAddress(address: {
 
 type RoleRef = { name?: string | null } | null;
 
-function serializeProfile(user: User) {
+export type SerializedUserProfile = {
+  id: string;
+  email: string;
+  name: string;
+  phone: string | null;
+  role: string | null;
+  status: string | null;
+  vendorId: string | null;
+  emailVerified: boolean;
+  mustChangePassword: boolean;
+  inviteRevokedAt: Date | null;
+  hasPassword: boolean;
+  emailMarketingConsent: boolean;
+  avatarUrl: string | null;
+  createdBy: string | null;
+  createdAt: Date;
+};
+
+function serializeProfile(user: User): SerializedUserProfile {
   const plain = toPlain<PlainRow<User, { role?: RoleRef; Role?: RoleRef }>>(user);
   const roleName = plain.role?.name ?? plain.Role?.name ?? null;
 
@@ -193,8 +219,12 @@ function serializeProfile(user: User) {
     status: plain.status ?? null,
     vendorId: plain.vendorId ?? null,
     emailVerified: Boolean(plain.emailVerified),
+    mustChangePassword: Boolean(plain.mustChangePassword),
+    inviteRevokedAt: plain.inviteRevokedAt ? new Date(String(plain.inviteRevokedAt)) : null,
+    hasPassword: Boolean(plain.passwordHash),
     emailMarketingConsent: Boolean(plain.emailMarketingConsent),
     avatarUrl: plain.avatarUrl ?? null,
+    createdBy: plain.createdBy ?? null,
     createdAt: plain.createdAt,
   };
 }
@@ -439,6 +469,7 @@ export class UsersService {
       roleId: query.roleId,
       status: query.status,
       search: query.search,
+      unlinkedOnly: query.unlinkedOnly,
       limit: query.limit,
       offset,
     });
@@ -650,10 +681,39 @@ export class UsersService {
     }
   }
 
-  async getUserById(userId: string) {
+  async getUserById(userId: string): Promise<
+    SerializedUserProfile & {
+      createdByUser: { id: string; name: string; email: string } | null;
+      lastInvite: UserLastInvite;
+    }
+  > {
     const user = await usersRepository.findById(userId, { include: profileInclude });
     if (!user) throw new NotFoundError('User');
-    return serializeProfile(user);
+    const serialized = serializeProfile(user);
+    const [creator, lastInvite] = await Promise.all([
+      serialized.createdBy
+        ? User.findByPk(serialized.createdBy, { attributes: ['id', 'name', 'email'] })
+        : Promise.resolve(null),
+      fetchLastInviteForUser(user.id),
+    ]);
+    return {
+      ...serialized,
+      createdByUser: creator ? { id: creator.id, name: creator.name, email: creator.email } : null,
+      lastInvite,
+    };
+  }
+
+  async createUserByAdmin(actorId: string, data: AdminCreateUserRequest) {
+    const id = await runCreateUserByAdmin(actorId, data);
+    return this.getUserById(id);
+  }
+
+  async resendUserInvite(userId: string, actorId: string) {
+    return resendUserInviteByAdmin(userId, actorId);
+  }
+
+  async revokeUserInvite(userId: string, actorId: string) {
+    return revokeUserInviteByAdmin(userId, actorId);
   }
 
   async updateUserStatus(

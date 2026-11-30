@@ -38,6 +38,8 @@ export const ERROR_MESSAGES = {
   OAUTH_GOOGLE_EMAIL_UNVERIFIED_NEW_ACCOUNT:
     'This Google account email is not verified. Please verify ownership of this email address before continuing.',
   OAUTH_PASSWORD_ACCOUNT: 'This account uses Google sign-in. Continue with Google instead.',
+  ACCOUNT_PASSWORD_NOT_SET:
+    'Account setup is incomplete. Please use the setup link sent to your email or request a password reset.',
   OAUTH_STATE_INVALID: 'Sign-in session expired. Please try again.',
   VENDOR_NOT_PENDING: 'Vendor is not in PENDING status',
   VENDOR_SUSPEND_NEEDS_APPROVED: 'Only an approved vendor can be suspended',

@@ -13,18 +13,32 @@ export const RESET_LINK_INVALID = 'Invalid or expired reset token';
  * changes — by this link, change-password or an admin — every earlier link stops
  * working, so a used or forwarded link cannot set the password again.
  */
-function passwordFingerprint(passwordHash: string | null | undefined): string {
+function passwordFingerprint(
+  passwordHash: string | null | undefined,
+  inviteRevokedAt?: Date | string | null,
+): string {
+  const revoked = inviteRevokedAt ? new Date(inviteRevokedAt).toISOString() : '';
   return crypto
     .createHmac('sha256', env.JWT_SECRET)
-    .update(passwordHash ?? '')
+    .update(`${passwordHash ?? ''}:${revoked}`)
     .digest('base64url')
     .slice(0, 22);
 }
 
-export function signPasswordResetToken(user: { id: string; passwordHash: string | null }): string {
-  return jwt.sign({ sub: user.id, purpose: PURPOSE, pwd: passwordFingerprint(user.passwordHash) }, env.JWT_SECRET, {
-    expiresIn: PASSWORD_RESET_EXPIRY,
-  });
+export function signPasswordResetToken(user: {
+  id: string;
+  passwordHash: string | null;
+  inviteRevokedAt?: Date | string | null;
+}): string {
+  return jwt.sign(
+    {
+      sub: user.id,
+      purpose: PURPOSE,
+      pwd: passwordFingerprint(user.passwordHash, user.inviteRevokedAt),
+    },
+    env.JWT_SECRET,
+    { expiresIn: PASSWORD_RESET_EXPIRY },
+  );
 }
 
 /** Returns the user id the token names; throws a field error on `token` otherwise. */
@@ -42,8 +56,12 @@ export function readPasswordResetToken(token: string): { userId: string; fingerp
 }
 
 /** Throws unless the token was issued for the password the account has now. */
-export function assertResetTokenCurrent(fingerprint: string | undefined, passwordHash: string | null): void {
-  if (fingerprint !== passwordFingerprint(passwordHash)) {
+export function assertResetTokenCurrent(
+  fingerprint: string | undefined,
+  passwordHash: string | null,
+  inviteRevokedAt?: Date | string | null,
+): void {
+  if (fingerprint !== passwordFingerprint(passwordHash, inviteRevokedAt)) {
     throw new ValidationError({ token: [RESET_LINK_USED] });
   }
 }

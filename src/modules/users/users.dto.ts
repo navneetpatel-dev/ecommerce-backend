@@ -23,16 +23,7 @@ export const GetUsersQuerySchema = z.object({
   roleId: z.string().uuid().optional(),
   status: z.enum(USER_STATUS_VALUES).optional(),
   search: z.string().optional(),
-});
-
-/** Assignable accounts for ticket / bug queues (must hold the requested manage permission). */
-export const ListAssigneesQuerySchema = z.object({
-  permission: z.enum([PERMISSIONS.TICKET_MANAGE, PERMISSIONS.BUG_REPORT_MANAGE]),
-  page: z.coerce.number().int().positive().default(1),
-  limit: z.coerce.number().int().positive().max(100).default(20),
-  search: z.string().trim().max(120).optional(),
-  /** When set with TICKET_MANAGE, also include that vendor's account. */
-  vendorId: z.string().uuid().optional(),
+  unlinkedOnly: z.coerce.boolean().optional(),
 });
 
 export const CreateAddressSchema = z.object({
@@ -62,9 +53,43 @@ export const CreateAddressSchema = z.object({
 
 export const UpdateAddressSchema = CreateAddressSchema.partial();
 
+export const AdminCreateUserSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Name is required').max(120),
+    email: z.string().trim().email('Valid email is required'),
+    phone: optionalPhoneSchema.optional().nullable(),
+    onboardingMode: z.enum(['INVITE', 'PASSWORD']).default('INVITE'),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(128).optional(),
+    emailVerified: z.boolean().optional().default(false),
+    mustChangePassword: z.boolean().optional(),
+    restoreIfDeleted: z.boolean().optional().default(false),
+    initialAddress: CreateAddressSchema.optional(),
+    emailMarketingConsent: z.boolean().optional().default(false),
+  })
+  .superRefine((data, ctx) => {
+    if (data.onboardingMode === 'PASSWORD' && !data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['password'],
+        message: 'Password is required when setting an initial password',
+      });
+    }
+  });
+
+/** Assignable accounts for ticket / bug queues (must hold the requested manage permission). */
+export const ListAssigneesQuerySchema = z.object({
+  permission: z.enum([PERMISSIONS.TICKET_MANAGE, PERMISSIONS.BUG_REPORT_MANAGE]),
+  page: z.coerce.number().int().positive().default(1),
+  limit: z.coerce.number().int().positive().max(100).default(20),
+  search: z.string().trim().max(120).optional(),
+  /** When set with TICKET_MANAGE, also include that vendor's account. */
+  vendorId: z.string().uuid().optional(),
+});
+
 export type UpdateUserProfileRequest = z.infer<typeof UpdateUserProfileSchema>;
 export type UpdateUserStatusRequest = z.infer<typeof UpdateUserStatusSchema>;
 export type GetUsersQuery = z.infer<typeof GetUsersQuerySchema>;
+export type AdminCreateUserRequest = z.infer<typeof AdminCreateUserSchema>;
 export type ListAssigneesQuery = z.infer<typeof ListAssigneesQuerySchema>;
 export type CreateAddressRequest = z.infer<typeof CreateAddressSchema>;
 export type UpdateAddressRequest = z.infer<typeof UpdateAddressSchema>;

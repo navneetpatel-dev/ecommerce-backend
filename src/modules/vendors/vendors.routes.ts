@@ -7,6 +7,7 @@ import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { requireVendorContext } from './vendorContext.middleware';
 import {
   RegisterVendorSchema,
+  AdminCreateVendorSchema,
   UpdateVendorSchema,
   ApproveVendorSchema,
   RejectVendorSchema,
@@ -108,6 +109,13 @@ router.get(
   authorize(PERMISSIONS.VENDOR_MANAGE, PERMISSIONS.VENDOR_APPROVE),
   validate(GetVendorsQuerySchema, 'query'),
   vendorsController.getVendors,
+);
+router.post(
+  '/',
+  authenticate,
+  authorize(PERMISSIONS.VENDOR_MANAGE),
+  validate(AdminCreateVendorSchema),
+  vendorsController.createVendor,
 );
 router.patch(
   '/documents/:documentId/verify',
