@@ -4,6 +4,7 @@
  * passwords come from the credentials file (`credentials.ts`).
  */
 import bcrypt from 'bcrypt';
+import { businessNameKey } from '../../src/modules/vendors/vendorBusinessName';
 import {
   FIRST_NAMES, HISTORY_DAYS, LAST_NAMES, LOCALITIES, PLACES, addDays, chance, daysAgo, exec, id, insert, int,
   json, phone, pick, pincodeFor, select, slugify, weighted, photo } from './lib';
@@ -116,7 +117,7 @@ async function seedVendors(roleId: string, credentials: Credentials, superAdminI
     const commissionRate = pick([8, 10, 12, 12, 15]);
     const entityType = weighted([['SOLE_PROPRIETORSHIP', 5], ['PARTNERSHIP', 2], ['LLP', 1], ['PRIVATE_LIMITED', 2]] as const);
     vendors.push({
-      id: vendorId, businessName, slug, gstNumber: gstin(place.state, i + 100), state: place.state,
+      id: vendorId, businessName, businessNameKey: businessNameKey(businessName), slug, gstNumber: gstin(place.state, i + 100), state: place.state,
       bankDetails: json({ accountNumber: `5010${String(100000000 + i)}`, ifscCode: `HDFC000${String(1000 + i).slice(-4)}`, accountHolderName: businessName, bankName: pick(['HDFC Bank', 'ICICI Bank', 'State Bank of India', 'Axis Bank']) }),
       logoUrl: photo(`${slug}-logo`), bannerUrl: photo(`${slug}-banner`),
       description: `${businessName} brings carefully sourced products from ${place.city}, packed with care and shipped fast.`,
