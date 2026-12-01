@@ -14,7 +14,9 @@ import { ROLES, VENDOR_STATUS, type RoleName } from '@core/constants/statuses';
 import { resolveRequiredDocuments } from '@modules/vendors/documentRequirements';
 
 export const SKIP_ON_DEV_DB: false | string =
-  env.DB_NAME === 'ecommerce_dev' ? 'writes data: point DB_NAME at a throwaway database' : false;
+  env.NODE_ENV === 'test' && /^(codex_creation_test_|ecommerce_test(?:_|$))/.test(env.DB_NAME)
+    ? false
+    : 'requires NODE_ENV=test and an explicitly named disposable test database';
 
 export type Actor = { id: string; email: string; token: string; vendorId: string | null };
 export type TestVendor = { id: string; owner: Actor };
@@ -34,7 +36,14 @@ export async function createActor(role: RoleName, vendorId: string | null = null
   const roleRow = await Role.findOne({ where: { name: role } });
   if (!roleRow) throw new Error(`role ${role} is missing: run the migrations and seeders`);
   const email = `fx-${unique()}@example.invalid`;
-  const user = await User.create({ email, name: `Fixture ${role}`, roleId: roleRow.id, vendorId, status: 'ACTIVE', emailVerified: true } as never);
+  const user = await User.create({
+    email,
+    name: `Fixture ${role}`,
+    roleId: roleRow.id,
+    vendorId,
+    status: 'ACTIVE',
+    emailVerified: true,
+  } as never);
   const token = jwt.sign({ sub: user.id, email, roleId: roleRow.id, vendorId, roleName: role }, env.JWT_SECRET, { expiresIn: '30m' });
   return { id: user.id, email, token, vendorId };
 }
@@ -59,7 +68,13 @@ async function createVendor(): Promise<TestVendor> {
   // Deliverable everywhere: one flat rate in every zone.
   for (const zone of await ShippingZone.findAll({ attributes: ['id'] })) {
     await ShippingRate.create({
-      zoneId: zone.id, vendorId: vendor.id, method: 'STANDARD', minWeightGrams: 0, maxWeightGrams: 1_000_000, price: 50, estimatedDays: 3,
+      zoneId: zone.id,
+      vendorId: vendor.id,
+      method: 'STANDARD',
+      minWeightGrams: 0,
+      maxWeightGrams: 1_000_000,
+      price: 50,
+      estimatedDays: 3,
     } as never);
   }
   for (const type of await resolveRequiredDocuments(vendor.entityType!, [])) {
@@ -78,7 +93,13 @@ export async function startCatalogWorld() {
   await new Promise<void>((resolve) => server.once('listening', resolve));
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/api`;
 
-  async function call(method: string, path: string, who?: Actor | null, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
+  async function call(
+    method: string,
+    path: string,
+    who?: Actor | null,
+    body?: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<Reply> {
     const res = await fetch(base + path, {
       method,
       headers: { 'content-type': 'application/json', ...(who ? { authorization: `Bearer ${who.token}` } : {}), ...headers },
@@ -101,8 +122,15 @@ export async function startCatalogWorld() {
     createActor(ROLES.CUSTOMER),
   ]);
   const address = await Address.create({
-    userId: customer.id, line1: '2 Buyer Street', city: 'Bengaluru', state: 'Karnataka', country: 'India',
-    pincode: '560001', isDefault: true, recipientName: 'Fixture Buyer', recipientPhone: '9876543210',
+    userId: customer.id,
+    line1: '2 Buyer Street',
+    city: 'Bengaluru',
+    state: 'Karnataka',
+    country: 'India',
+    pincode: '560001',
+    isDefault: true,
+    recipientName: 'Fixture Buyer',
+    recipientPhone: '9876543210',
   } as never);
 
   /** A category of its own, so tests never disturb the catalog's categories. */
@@ -117,24 +145,37 @@ export async function startCatalogWorld() {
   };
 
   /** A draft with one variant and one image, created through the API as the vendor would. */
-  async function draftProduct(vendor: TestVendor, options: { categoryId?: string; price?: number; stock?: number; name?: string; product?: Record<string, unknown> } = {}) {
+  async function draftProduct(
+    vendor: TestVendor,
+    options: { categoryId?: string; price?: number; stock?: number; name?: string; product?: Record<string, unknown> } = {},
+  ) {
     const categoryId = options.categoryId ?? (await category()).id;
     const name = options.name ?? `Fixture Product ${unique()}`;
     const price = options.price ?? 100;
     const created = expectStatus(
       await call('POST', '/products', vendor.owner, { categoryId, name, description: 'fixture', basePrice: price, ...options.product }),
-      201, 'create product',
+      201,
+      'create product',
     );
     const id = created.data.id as string;
     const variant = expectStatus(
       await call('POST', `/products/${id}/variants`, vendor.owner, { sku: `FX-${unique()}`, price, stock: options.stock ?? 10 }),
-      201, 'add variant',
+      201,
+      'add variant',
     );
     const image = expectStatus(
       await call('POST', `/products/${id}/images`, vendor.owner, { url: 'https://example.invalid/a.jpg', isPrimary: true }),
-      201, 'add image',
+      201,
+      'add image',
     );
-    return { id, name, categoryId, variantId: variant.data.id as string, imageId: image.data.id as string, slug: created.data.slug as string };
+    return {
+      id,
+      name,
+      categoryId,
+      variantId: variant.data.id as string,
+      imageId: image.data.id as string,
+      slug: created.data.slug as string,
+    };
   }
 
   /** A moderator's approval, as after a vendor's pricing change to an approved listing. */
@@ -151,8 +192,20 @@ export async function startCatalogWorld() {
   }
 
   return {
-    base, call, a, b, admin, customer, addressId: String(address.id),
-    category, draftProduct, liveProduct, approve, expectStatus, createActor, createVendor,
+    base,
+    call,
+    a,
+    b,
+    admin,
+    customer,
+    addressId: String(address.id),
+    category,
+    draftProduct,
+    liveProduct,
+    approve,
+    expectStatus,
+    createActor,
+    createVendor,
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
     requestId: () => randomUUID(),
   };

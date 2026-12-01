@@ -1,3 +1,5 @@
+import { creationKey, creationReceipt, runCreationOperation } from '@core/http/creationOperation';
+import { vendorOwnerCandidates } from './vendorOwnerCandidates';
 import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
@@ -10,6 +12,7 @@ import {
   UpdateAddressSchema,
   ListAssigneesQuerySchema,
   AdminCreateUserSchema,
+  VendorOwnerCandidatesQuerySchema,
 } from './users.dto';
 
 export const getProfile = asyncHandler(async (req: Request, res: Response) => {
@@ -85,7 +88,19 @@ export const getUserById = asyncHandler(async (req: Request, res: Response) => {
 
 export const createUser = asyncHandler(async (req: Request, res: Response) => {
   const dto = AdminCreateUserSchema.parse(req.body);
-  const user = await usersService.createUserByAdmin(req.user!.id, dto);
+  const key = creationKey(req.headers['idempotency-key']);
+  const user = await runCreationOperation({
+    actorId: req.user!.id,
+    kind: 'USER',
+    key,
+    payload: dto,
+    create: (t) => usersService.createUserByAdmin(req.user!.id, dto, t),
+    resourceId: (value) => value.id,
+    replay: async (receipt) => {
+      const user = await usersService.getUserById(receipt.resourceId);
+      return { ...user, creation: { ...receipt, notification: { id: '', state: user.lastInvite?.status ?? 'UNKNOWN' } } };
+    },
+  });
   res.status(201).json(ok(user));
 });
 
@@ -113,4 +128,13 @@ export const updateUserStatus = asyncHandler(async (req: Request, res: Response)
 export const deleteUser = asyncHandler(async (req: Request, res: Response) => {
   await usersService.deleteUser(req.params.id!, req.user!);
   res.status(204).send();
+});
+
+export const getVendorOwnerCandidates = asyncHandler(async (req: Request, res: Response) => {
+  const result = await vendorOwnerCandidates(VendorOwnerCandidatesQuerySchema.parse(req.query));
+  res.json(ok(result.users, { pagination: result.pagination }));
+});
+
+export const getUserCreationOperation = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok({ receipt: await creationReceipt(req.user!.id, 'USER', creationKey(req.params.key)) }));
 });

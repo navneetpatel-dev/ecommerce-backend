@@ -22,6 +22,8 @@ export const EngineReportQuerySchema = pageLimitQuerySchema.extend({
   categoryId: z.string().uuid().optional().nullable(),
   status: z.string().optional().nullable(),
   bornBy: z.enum(['PLATFORM', 'VENDOR']).optional().nullable(),
+  entityType: z.string().trim().max(120).optional().nullable(),
+  actor: z.string().trim().max(120).optional().nullable(),
 });
 
 export const CustomerOrderHistorySchema = pageLimitQuerySchema.extend({

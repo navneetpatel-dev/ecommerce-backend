@@ -1,3 +1,7 @@
+import { buildKycChecklist } from './documentRequirements';
+import { detectNameMismatch } from './vendorCategoryHelpers';
+import type { VendorEntityType } from '@core/constants/statuses';
+import { creationKey, creationReceipt, runCreationOperation } from '@core/http/creationOperation';
 import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
@@ -35,7 +39,27 @@ export const registerVendor = asyncHandler(async (req: Request, res: Response) =
 
 export const createVendor = asyncHandler(async (req: Request, res: Response) => {
   const dto = AdminCreateVendorSchema.parse(req.body);
-  const result = await vendorsService.createVendorByAdmin(req.user!.id, dto);
+  const key = creationKey(req.headers['idempotency-key']);
+  const result = await runCreationOperation({
+    actorId: req.user!.id,
+    kind: 'VENDOR',
+    key,
+    payload: dto,
+    create: (t) => vendorsService.createVendorByAdmin(req.user!.id, dto, t),
+    resourceId: (value) => value.vendor.id,
+    replay: async (receipt) => {
+      const vendor = await vendorsService.getVendorById(receipt.resourceId);
+      const checklist = await buildKycChecklist(receipt.resourceId, vendor.entityType as VendorEntityType, vendor.categoryIds);
+      const bank = vendor.bankDetails as Record<string, string> | undefined;
+      return {
+        vendor,
+        requiredDocumentTypes: checklist.requiredDocumentTypes,
+        checklist: checklist.items,
+        nameMismatchWarning: detectNameMismatch(bank?.panHolderName, bank?.accountHolderName),
+        creation: { outcome: 'CREATED' as const, notification: { state: vendor.owner?.lastInvite?.status ?? 'UNKNOWN' } },
+      };
+    },
+  });
   res.status(201).json(ok(result));
 });
 
@@ -163,4 +187,8 @@ export const getDashboardSummary = asyncHandler(async (req: Request, res: Respon
 export const getDashboardAnalytics = asyncHandler(async (req: Request, res: Response) => {
   const analytics = await vendorsService.getDashboardAnalytics(req.user!.vendorId!);
   res.json(ok(analytics));
+});
+
+export const getVendorCreationOperation = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok({ receipt: await creationReceipt(req.user!.id, 'VENDOR', creationKey(req.params.key)) }));
 });

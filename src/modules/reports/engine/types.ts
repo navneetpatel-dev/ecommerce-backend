@@ -23,6 +23,8 @@ export type ReportFilters = {
   categoryId?: string | null;
   status?: string | null;
   bornBy?: string | null;
+  entityType?: string | null;
+  actor?: string | null;
   page?: number;
   limit?: number;
   /** Hard-scoped vendor id from auth (vendor roles). */

@@ -33,6 +33,7 @@ router.get(
     PERMISSIONS.CATEGORY_MANAGE,
     PERMISSIONS.TAX_MANAGE,
     PERMISSIONS.CASHBACK_MANAGE,
+    PERMISSIONS.VENDOR_MANAGE,
   ),
   validate(CategoryPickerQuerySchema, 'query'),
   categoriesController.getCategoryPicker,

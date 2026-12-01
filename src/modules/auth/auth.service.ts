@@ -1,3 +1,8 @@
+import { restorationRoleId } from './accountRestoration';
+import { stageCreationIntent } from '@modules/notifications/creationIntents';
+import { invalidateBlockedUserCache } from '@middleware/auth.middleware';
+import { scheduleCredentialMail } from './credentialMail';
+import { resetCredential, changeCredential } from './credentialActions';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
@@ -16,13 +21,13 @@ import { REFRESH_TOKEN_TTL_MS } from '@core/constants/http';
 import { ROLES, USER_STATUS } from '@core/constants/statuses';
 import { ERROR_MESSAGES, ERROR_CODES } from '@core/constants/errors';
 import { roleNameOf } from '@utils/userRole';
-import { notifyPasswordChanged, notifyWelcome } from '@modules/notifications/events/accountEvents';
+
 import { recordLoginDevice } from './loginDevices';
-import { notificationsService } from '@modules/notifications/notifications.service';
+
 import { otpService } from './otp.service';
-import { assertResetTokenCurrent, readPasswordResetToken, signPasswordResetToken } from './passwordResetToken';
+
 import { assertSellerMaySignIn } from './sellerStanding';
-import { emailVerifyActionUrl } from './emailVerifyLink';
+
 import { logAudit } from '@modules/audit/audit.service';
 
 export type SessionDeviceMeta = {
@@ -100,6 +105,7 @@ function toUserPayload(user: User): JwtPayload {
     roleId: user.roleId,
     vendorId: user.vendorId,
     roleName: roleNameOf(user),
+    sessionVersion: user.sessionVersion ?? 0,
   };
 }
 
@@ -115,9 +121,7 @@ const REFRESH_GRACE_PREFIX = 'auth:refresh-grace:';
 const REFRESH_GRACE_SEC = 30;
 
 async function markRefreshGrace(tokenHash: string, family: string): Promise<void> {
-  await withRedis(() =>
-    redisClient.setex(`${REFRESH_GRACE_PREFIX}${tokenHash}`, REFRESH_GRACE_SEC, family),
-  );
+  await withRedis(() => redisClient.setex(`${REFRESH_GRACE_PREFIX}${tokenHash}`, REFRESH_GRACE_SEC, family));
 }
 
 async function readRefreshGraceFamily(tokenHash: string): Promise<string | null> {
@@ -171,6 +175,7 @@ export class AuthService {
       role: roleName,
       vendorId: user.vendorId,
       emailVerified: user.emailVerified,
+      mustChangePassword: Boolean(user.mustChangePassword),
       emailMarketingConsent: user.emailMarketingConsent,
       avatarUrl: user.avatarUrl,
       permissions,
@@ -195,22 +200,27 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
 
-    const user = await User.create({
-      email: dto.email,
-      passwordHash,
-      name: dto.name,
-      phone: dto.phone ?? null,
-      status: USER_STATUS.ACTIVE,
-      roleId: customerRole.id,
-      vendorId: null,
-      emailVerified: false,
-      emailMarketingConsent: false,
-      emailSuppressed: false,
-      avatarUrl: null,
-    });
-
-    void notificationsService.sendEmailVerification(user.id, {
-      actionUrl: emailVerifyActionUrl(user.id),
+    const user = await sequelize.transaction(async (transaction) => {
+      const created = await User.create(
+        {
+          email: dto.email,
+          passwordHash,
+          mustChangePassword: false,
+          inviteRevokedAt: null,
+          name: dto.name,
+          phone: dto.phone ?? null,
+          status: USER_STATUS.ACTIVE,
+          roleId: customerRole.id,
+          vendorId: null,
+          emailVerified: false,
+          emailMarketingConsent: false,
+          emailSuppressed: false,
+          avatarUrl: null,
+        },
+        { transaction },
+      );
+      await stageCreationIntent(created, 'verification', transaction);
+      return created;
     });
 
     return {
@@ -224,45 +234,46 @@ export class AuthService {
    * set a new password, drop old sessions, require re-verification. Blocked
    * accounts stay blocked.
    */
-  private async reactivateDeletedAccount(
-    deleted: User,
-    dto: RegisterRequest,
-  ): Promise<RegisterResult> {
+  private async reactivateDeletedAccount(deleted: User, dto: RegisterRequest): Promise<RegisterResult> {
     if (deleted.status === USER_STATUS.BLOCKED) {
       throw new ForbiddenError(ERROR_MESSAGES.ACCOUNT_BLOCKED);
     }
 
     const passwordHash = await bcrypt.hash(dto.password, 12);
 
-    await sequelize.transaction(async (t) => {
+    const user = await sequelize.transaction(async (t) => {
+      const current = await repo.findByEmailIncludingDeleted(dto.email, { transaction: t, lock: { level: t.LOCK.UPDATE, of: User } });
+      if (!current?.deletedAt || current.status === USER_STATUS.BLOCKED)
+        throw new ValidationError({ email: [ERROR_MESSAGES.EMAIL_ALREADY_REGISTERED] });
+      const deleted = current;
+      const roleId = await restorationRoleId(deleted, t);
       await deleted.restore({ transaction: t });
       await deleted.update(
         {
           passwordHash,
+          roleId,
+          mustChangePassword: false,
+          inviteRevokedAt: null,
           name: dto.name,
           phone: dto.phone !== undefined ? dto.phone : deleted.phone,
           status: USER_STATUS.ACTIVE,
           emailVerified: false,
+          credentialVersion: (deleted.credentialVersion ?? 0) + 1,
+          sessionVersion: (deleted.sessionVersion ?? 0) + 1,
+          emailVerificationVersion: (deleted.emailVerificationVersion ?? 0) + 1,
           deletedBy: null,
         },
         { transaction: t },
       );
-      await repo.deleteRefreshTokensByUser(deleted.id);
+      await repo.deleteRefreshTokensByUser(deleted.id, { transaction: t });
+      await stageCreationIntent(deleted, 'verification', t);
+      t.afterCommit(() => invalidateBlockedUserCache(deleted.id));
+      return deleted;
     });
-
-    const user = await repo.findByEmail(dto.email);
-    if (!user) {
-      throw new AppError(ERROR_MESSAGES.INTERNAL_ERROR, 500, ERROR_CODES.INTERNAL_ERROR);
-    }
 
     logger.info('Reactivated soft-deleted account on register', {
       userId: user.id,
-      email: user.email,
-      role: roleNameOf(user),
-    });
-
-    void notificationsService.sendEmailVerification(user.id, {
-      actionUrl: emailVerifyActionUrl(user.id),
+      role: user.vendorId ? ROLES.VENDOR_OWNER : ROLES.CUSTOMER,
     });
 
     return {
@@ -330,7 +341,15 @@ export class AuthService {
     const roleName = roleNameOf(user);
     const permissions = await resolvePermissionsForUser({ roleId: user.roleId, role: { name: roleName } });
     return {
-      user: { id: user.id, email: user.email, name: user.name, role: roleName, vendorId: user.vendorId, permissions, mustChangePassword: Boolean(user.mustChangePassword) },
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: roleName,
+        vendorId: user.vendorId,
+        permissions,
+        mustChangePassword: Boolean(user.mustChangePassword),
+      },
       ...tokens,
     };
   }
@@ -410,20 +429,19 @@ export class AuthService {
   async forgotPassword(email: string) {
     const user = await repo.findByEmail(email);
     if (!user) {
-      logger.info('Password reset requested for unknown email', { email });
+      logger.info('Password reset requested for an unavailable account');
       return;
     }
 
     if (user.status === USER_STATUS.BLOCKED) {
-      logger.info('Password reset requested for blocked account', { email });
+      logger.info('Password reset requested for an unavailable account');
       return;
     }
 
-    const token = signPasswordResetToken(user);
-    const actionUrl = `${env.CLIENT_URL.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token)}`;
-    // The email is the whole point of this request: if it cannot be sent, say so.
-    await notificationsService.sendPasswordReset(user.id, { actionUrl }, { strict: true });
-    logger.info('Password reset requested', { email: user.email, role: roleNameOf(user) });
+    await scheduleCredentialMail(user.id, 'reset').catch(() =>
+      logger.warn('Public credential request could not persist its intent', { userId: user.id, action: 'reset' }),
+    );
+    logger.info('Password reset requested', { userId: user.id, role: roleNameOf(user) });
   }
 
   /**
@@ -433,23 +451,26 @@ export class AuthService {
    * than the one they registered on.
    */
   async verifyEmail(token: string): Promise<{ verified: boolean }> {
-    let decoded: { sub: string; purpose: string };
+    let decoded: { sub: string; purpose: string; version?: number };
     try {
-      decoded = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] }) as { sub: string; purpose: string };
+      decoded = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] }) as { sub: string; purpose: string; version?: number };
     } catch {
       throw new ValidationError({ token: ['Invalid or expired verification token'] });
     }
-    if (decoded.purpose !== 'email-verify') {
+    if (decoded.purpose !== 'email-verify-v2') {
       throw new ValidationError({ token: ['Invalid token purpose'] });
     }
 
-    const user = await repo.findById(decoded.sub);
-    if (!user) throw new NotFoundError('User');
-
-    if (!user.emailVerified) {
-      await repo.update(user.id, { emailVerified: true });
-      void notifyWelcome(user.id, user.name);
-    }
+    await sequelize.transaction(async (transaction) => {
+      const user = await repo.findById(decoded.sub, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!user) throw new NotFoundError('User');
+      if (decoded.version !== (user.emailVerificationVersion ?? 0) || user.status !== USER_STATUS.ACTIVE)
+        throw new ValidationError({ token: ['Invalid or expired verification token'] });
+      if (!user.emailVerified) {
+        await user.update({ emailVerified: true }, { transaction });
+        await stageCreationIntent(user, 'welcome', transaction);
+      }
+    });
 
     return { verified: true };
   }
@@ -462,7 +483,7 @@ export class AuthService {
       return { sent: false, alreadyVerified: true };
     }
 
-    await notificationsService.sendEmailVerification(user.id, { actionUrl: emailVerifyActionUrl(user.id) }, { strict: true, resend: true });
+    await scheduleCredentialMail(user.id, 'verification');
     return { sent: true, alreadyVerified: false };
   }
 
@@ -477,45 +498,24 @@ export class AuthService {
     const user = await repo.findByEmail(email);
     if (!user || user.status === USER_STATUS.BLOCKED || user.emailVerified) return { sent: true, alreadyVerified: false };
 
-    await notificationsService.sendEmailVerification(user.id, { actionUrl: emailVerifyActionUrl(user.id) }, { strict: true, resend: true });
+    await scheduleCredentialMail(user.id, 'verification').catch(() =>
+      logger.warn('Public credential request could not persist its intent', { userId: user.id, action: 'verification' }),
+    );
     return { sent: true, alreadyVerified: false };
   }
 
-  async resetPassword(resetToken: string, newPassword: string) {
-    const { userId, fingerprint } = readPasswordResetToken(resetToken);
-    const user = await repo.findById(userId);
-    if (!user) {
-      throw new NotFoundError('User');
-    }
-    assertResetTokenCurrent(fingerprint, user.passwordHash, user.inviteRevokedAt);
-
-    const passwordHash = await bcrypt.hash(newPassword, 12);
-    const shouldVerifyEmail = !user.emailVerified;
-    await repo.update(user.id, { passwordHash, mustChangePassword: false, inviteRevokedAt: null, ...(shouldVerifyEmail ? { emailVerified: true } : {}) });
-    await repo.deleteRefreshTokensByUser(user.id);
-    if (shouldVerifyEmail) void notifyWelcome(user.id, user.name);
-    void notifyPasswordChanged(user.id, 'reset');
+  async resetPassword(resetToken: string, password: string) {
+    await resetCredential(resetToken, password);
   }
 
-  async changePassword(userId: string, currentPassword: string, newPassword: string) {
-    const user = await repo.findById(userId);
-    if (!user) {
-      throw new NotFoundError('User');
-    }
+  async changePassword(userId: string, currentPassword: string, password: string) {
+    const user = await changeCredential(userId, currentPassword, password);
 
-    if (!user.passwordHash) {
-      throw new ValidationError({ currentPassword: [ERROR_MESSAGES.OAUTH_PASSWORD_ACCOUNT] });
+    try {
+      return { session: await this.issueSession(user, {}), signInRequired: false };
+    } catch {
+      return { session: null, signInRequired: true };
     }
-
-    const valid = await bcrypt.compare(currentPassword, user.passwordHash);
-    if (!valid) {
-      throw new ValidationError({ currentPassword: ['Current password is incorrect'] });
-    }
-
-    const passwordHash = await bcrypt.hash(newPassword, 12);
-    await repo.update(userId, { passwordHash, mustChangePassword: false });
-    await repo.deleteRefreshTokensByUser(userId);
-    void notifyPasswordChanged(userId, 'changed');
   }
 
   /**
@@ -525,10 +525,7 @@ export class AuthService {
    * this token is active is attributed back to `actingAdminId` via the request
    * context (see `logAudit` in the audit module), not just this initiating call.
    */
-  async impersonateUser(
-    actingAdmin: { id: string; role?: { name: string } } | string,
-    targetUserId: string,
-  ): Promise<ImpersonationResult> {
+  async impersonateUser(actingAdmin: { id: string; role?: { name: string } } | string, targetUserId: string): Promise<ImpersonationResult> {
     const actingAdminId = typeof actingAdmin === 'string' ? actingAdmin : actingAdmin.id;
     if (actingAdminId === targetUserId) {
       throw new ValidationError({ userId: ['You cannot impersonate your own account'] });
@@ -545,8 +542,7 @@ export class AuthService {
     }
     await assertSellerMaySignIn(target.vendorId);
 
-    let actingAdminRoleName: string | undefined =
-      typeof actingAdmin !== 'string' ? actingAdmin.role?.name : undefined;
+    let actingAdminRoleName: string | undefined = typeof actingAdmin !== 'string' ? actingAdmin.role?.name : undefined;
     if (!actingAdminRoleName) {
       const actingUser = await User.findByPk(actingAdminId, { include: [{ model: Role, as: 'role' }] });
       actingAdminRoleName = actingUser ? roleNameOf(actingUser) : undefined;

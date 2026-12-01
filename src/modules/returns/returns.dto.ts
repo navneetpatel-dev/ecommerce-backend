@@ -1,3 +1,4 @@
+import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
 import { z } from 'zod';
 import { RETURN_REASON_VALUES, RETURN_STATUS_VALUES, RETURN_TYPE_VALUES } from '@core/constants/statuses';
 
@@ -32,6 +33,16 @@ export const ListReturnsQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
   status: z.string().trim().optional(),
+  type: z.enum(RETURN_TYPE_VALUES).optional(),
+  reasonCode: z.enum(RETURN_REASON_VALUES).optional(),
+  createdFrom: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportFrom(value) : undefined)),
+  createdTo: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
   search: z.string().trim().optional(),
 });
 

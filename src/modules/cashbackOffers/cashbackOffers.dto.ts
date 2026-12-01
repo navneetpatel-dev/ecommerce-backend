@@ -1,5 +1,14 @@
+import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
 import { z } from 'zod';
 import { PAYMENT_METHOD_VALUES } from '@core/constants/statuses';
+
+const optionalQueryBoolean = z.preprocess(
+  (value) => (typeof value === 'boolean' ? String(value) : value),
+  z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+);
 
 const money = (label: string) =>
   z.coerce
@@ -46,5 +55,17 @@ export type UpdateCashbackOfferRequest = z.infer<typeof UpdateCashbackOfferSchem
 export const CashbackOfferListQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(20),
+  search: z.string().trim().max(120).optional(),
+  isActive: optionalQueryBoolean,
+  state: z.enum(['LIVE', 'SCHEDULED', 'ENDED', 'OFF']).optional(),
+  paymentMethod: z.enum(PAYMENT_METHOD_VALUES).optional(),
+  startsFrom: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportFrom(value) : undefined)),
+  endsTo: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
 });
 export type CashbackOfferListQuery = z.infer<typeof CashbackOfferListQuerySchema>;

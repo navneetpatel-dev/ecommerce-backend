@@ -4,6 +4,8 @@ import {
   PROMO_BANNER_LINK_TYPE_VALUES,
   PROMO_BANNER_STATUS_VALUES,
 } from '@core/constants/statuses';
+import { pageLimitQuerySchema } from '@core/http/pagination';
+import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
 
 const optionalUuid = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
@@ -74,5 +76,21 @@ export const UpdatePromoBannerSchema = z
     }
   });
 
+export const PromoBannerListQuerySchema = pageLimitQuerySchema.extend({
+  search: z.string().trim().max(120).optional(),
+  status: z.enum(PROMO_BANNER_STATUS_VALUES).optional(),
+  linkType: z.enum(PROMO_BANNER_LINK_TYPE_VALUES).optional(),
+  hasImage: z.enum(['WITH_IMAGE', 'NO_IMAGE']).optional(),
+  startFrom: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportFrom(value) : undefined)),
+  endTo: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
+});
+
+export type PromoBannerListQuery = z.infer<typeof PromoBannerListQuerySchema>;
 export type CreatePromoBannerRequest = z.infer<typeof CreatePromoBannerSchema>;
 export type UpdatePromoBannerRequest = z.infer<typeof UpdatePromoBannerSchema>;

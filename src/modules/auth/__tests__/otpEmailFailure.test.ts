@@ -1,3 +1,4 @@
+import { User, NotificationLog, sequelize as db } from '@database/models';
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
 import { sequelize } from '@database/models';
@@ -9,6 +10,20 @@ import { otpService } from '../otp.service';
 
 describe('requestLoginCode when the email cannot be sent', () => {
   afterEach(() => mock.restoreAll());
+  function durableMailFixture() {
+    mock.method(db, 'transaction', async (cb: (t: unknown) => Promise<unknown>) =>
+      cb({ LOCK: { UPDATE: 'UPDATE' }, afterCommit: () => undefined }),
+    );
+    const user = {
+      id: 'u1',
+      status: 'ACTIVE',
+      emailVerified: false,
+      emailVerificationVersion: 0,
+      update: async (patch: object) => Object.assign(user, patch),
+    };
+    mock.method(User, 'findByPk', async () => user as never);
+    return mock.method(NotificationLog, 'create', async (values: object) => ({ id: 'log-1', ...values }) as never);
+  }
 
   function arrange(emailVerified = true) {
     mock.method(otpCooldown, 'claim', async () => true);
@@ -21,7 +36,9 @@ describe('requestLoginCode when the email cannot be sent', () => {
 
   it('tells the shopper honestly and gives the minute of cooldown back so they can retry at once', async () => {
     const release = arrange();
-    mock.method(notificationsService, 'sendLoginOtp', async () => { throw new EmailUnavailableError(); });
+    mock.method(notificationsService, 'sendLoginOtp', async () => {
+      throw new EmailUnavailableError();
+    });
 
     await assert.rejects(otpService.requestLoginCode('a@gmail.com'), (error: unknown) => error instanceof EmailUnavailableError);
 
@@ -37,13 +54,12 @@ describe('requestLoginCode when the email cannot be sent', () => {
     assert.deepEqual(send.mock.calls[0]!.arguments[3], { strict: true });
   });
 
-  it('does the same for an unverified account, whose verification link is the email', async () => {
+  it('durably schedules verification for an unverified account without requiring Redis', async () => {
     const release = arrange(false);
-    mock.method(notificationsService, 'sendEmailVerification', async () => { throw new EmailUnavailableError(); });
-
-    await assert.rejects(otpService.requestLoginCode('a@gmail.com'), EmailUnavailableError);
-
-    assert.equal(release.mock.callCount(), 1);
+    const intent = durableMailFixture();
+    await assert.doesNotReject(otpService.requestLoginCode('a@gmail.com'));
+    assert.equal(intent.mock.callCount(), 1);
+    assert.equal(release.mock.callCount(), 0);
   });
 
   it('says nothing for an unknown address (no account to reveal)', async () => {

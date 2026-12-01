@@ -3,23 +3,14 @@ import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
 import { sendDownload, sendPdfDownload } from '@core/http/sendDownload';
 import { reportsService } from './reports.service';
-import {
-  getCustomerOrderInvoices,
-  getCustomerSubOrderInvoice,
-  getVendorSubOrderInvoice,
-} from './taxInvoice.service';
-import {
-  ReportRangeSchema,
-  WriteOffReportSchema,
-  EngineReportQuerySchema,
-  CustomerOrderHistorySchema,
-} from './reports.dto';
+import { getCustomerOrderInvoices, getCustomerSubOrderInvoice, getVendorSubOrderInvoice } from './taxInvoice.service';
+import { ReportRangeSchema, WriteOffReportSchema, EngineReportQuerySchema, CustomerOrderHistorySchema } from './reports.dto';
 import { type ReportExportFormat } from './engine/csvExporter';
 import { reportEngine, type ReportActor } from './engine/reportEngine';
 import type { ReportFilters } from './engine/types';
 import type { PermissionKey } from '@core/permissions/permissionKeys';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
-import { ValidationError } from '@core/errors/ValidationError';
+import { panelExportFormat } from './panelExportFormat';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { resolvePermissionsForUser } from '@middleware/rbac.middleware';
 import { roleNameOf } from '@utils/userRole';
@@ -43,18 +34,7 @@ async function actorFromReq(req: Request): Promise<ReportActor> {
   };
 }
 
-function panelExportFormat(format: string): ReportExportFormat {
-  if (format === 'csv' || format === 'pdf' || format === 'xlsx') return format;
-  throw new ValidationError(`Unsupported export format: ${format}`);
-}
-
-async function sendExportFile(
-  res: Response,
-  actor: ReportActor,
-  reportType: string,
-  filters: ReportFilters,
-  format: ReportExportFormat,
-) {
+async function sendExportFile(res: Response, actor: ReportActor, reportType: string, filters: ReportFilters, format: ReportExportFormat) {
   const result = await reportEngine.runExportDirect(actor, reportType, filters, format);
   sendDownload(res, result);
 }
@@ -63,13 +43,7 @@ export const adminSummary = asyncHandler(async (req: Request, res: Response) => 
   const query = rangeFromQuery(req);
   if (query.format !== 'json') {
     const actor = await actorFromReq(req);
-    await sendExportFile(
-      res,
-      actor,
-      'admin-dashboard-summary',
-      { from: query.from, to: query.to },
-      panelExportFormat(query.format),
-    );
+    await sendExportFile(res, actor, 'admin-dashboard-summary', { from: query.from, to: query.to }, panelExportFormat(query.format));
     return;
   }
   const data = await reportsService.adminSummary(query);
@@ -80,13 +54,7 @@ export const adminVendors = asyncHandler(async (req: Request, res: Response) => 
   const query = rangeFromQuery(req);
   if (query.format !== 'json') {
     const actor = await actorFromReq(req);
-    await sendExportFile(
-      res,
-      actor,
-      'vendor-settlement',
-      { from: query.from, to: query.to },
-      panelExportFormat(query.format),
-    );
+    await sendExportFile(res, actor, 'vendor-settlement', { from: query.from, to: query.to }, panelExportFormat(query.format));
     return;
   }
   const data = await reportsService.adminVendorSettlements(query);
@@ -97,13 +65,7 @@ export const adminReconciliation = asyncHandler(async (req: Request, res: Respon
   const query = rangeFromQuery(req);
   if (query.format !== 'json') {
     const actor = await actorFromReq(req);
-    await sendExportFile(
-      res,
-      actor,
-      'reconciliation',
-      { from: query.from, to: query.to },
-      panelExportFormat(query.format),
-    );
+    await sendExportFile(res, actor, 'reconciliation', { from: query.from, to: query.to }, panelExportFormat(query.format));
     return;
   }
   const data = await reportsService.adminReconciliation(query);
@@ -115,13 +77,7 @@ export const vendorSummary = asyncHandler(async (req: Request, res: Response) =>
   const vendorId = req.params.vendorId!;
   if (query.format !== 'json') {
     const actor = await actorFromReq(req);
-    await sendExportFile(
-      res,
-      actor,
-      'vendor-summary',
-      { from: query.from, to: query.to, vendorId },
-      panelExportFormat(query.format),
-    );
+    await sendExportFile(res, actor, 'vendor-summary', { from: query.from, to: query.to, vendorId }, panelExportFormat(query.format));
     return;
   }
   const data = await reportsService.vendorSummary(
@@ -137,13 +93,7 @@ export const walletLiability = asyncHandler(async (req: Request, res: Response) 
   const query = rangeFromQuery(req);
   if (query.format !== 'json') {
     const actor = await actorFromReq(req);
-    await sendExportFile(
-      res,
-      actor,
-      'wallet-liability',
-      { from: query.from, to: query.to },
-      panelExportFormat(query.format),
-    );
+    await sendExportFile(res, actor, 'wallet-liability', { from: query.from, to: query.to }, panelExportFormat(query.format));
     return;
   }
   const data = await reportsService.walletLiabilityReport({
@@ -158,13 +108,7 @@ export const walletRecharge = asyncHandler(async (req: Request, res: Response) =
   const query = rangeFromQuery(req);
   if (query.format !== 'json') {
     const actor = await actorFromReq(req);
-    await sendExportFile(
-      res,
-      actor,
-      'wallet-recharge',
-      { from: query.from, to: query.to },
-      panelExportFormat(query.format),
-    );
+    await sendExportFile(res, actor, 'wallet-recharge', { from: query.from, to: query.to }, panelExportFormat(query.format));
     return;
   }
   const data = await reportsService.walletRechargeReport({
@@ -217,10 +161,12 @@ export const catalog = asyncHandler(async (req: Request, res: Response) => {
   const actor = await actorFromReq(req);
   const items = reportEngine.catalog(actor).map((d) => ({
     type: d.type,
-    labelKey: d.labelKey, label: d.label,
+    labelKey: d.labelKey,
+    label: d.label,
     audience: d.audience,
     financial: d.financial,
-    vendorScoped: d.vendorScoped, currentOnly: Boolean(d.currentOnly),
+    vendorScoped: d.vendorScoped,
+    currentOnly: Boolean(d.currentOnly),
     columns: d.columns,
   }));
   res.json(ok(items));
@@ -237,6 +183,8 @@ export const runReport = asyncHandler(async (req: Request, res: Response) => {
     categoryId: query.categoryId ?? null,
     status: query.status ?? null,
     bornBy: query.bornBy ?? null,
+    entityType: query.entityType ?? null,
+    actor: query.actor ?? null,
     page: query.page,
     limit: query.limit,
   };

@@ -1,3 +1,4 @@
+import { SKIP_ON_DEV_DB } from '../../../testHelpers/catalogFixtures';
 import assert from 'node:assert/strict';
 import { after, describe, it } from 'node:test';
 import { Product } from '@database/models';
@@ -63,10 +64,7 @@ describe('safeSitePath', () => {
       assert.ok(out.startsWith('/') && !out.startsWith('//'), `must stay a path: ${out}`);
       assert.doesNotMatch(out, /[<>"\s]/, `unsafe characters survived in ${out}`);
     }
-    assert.equal(
-      safeSitePath('/</script><script>alert(1)</script>'),
-      '/%3C/script%3E%3Cscript%3Ealert(1)%3C/script%3E',
-    );
+    assert.equal(safeSitePath('/</script><script>alert(1)</script>'), '/%3C/script%3E%3Cscript%3Ealert(1)%3C/script%3E');
   });
 
   it('is idempotent', () => {
@@ -102,7 +100,7 @@ describe('CreateShortLinkSchema', () => {
   });
 });
 
-describe('ShortLinksService (database)', () => {
+describe('ShortLinksService (database)', { skip: SKIP_ON_DEV_DB }, () => {
   const created: string[] = [];
   const track = async <T extends { code: string }>(p: Promise<T>) => {
     const link = await p;
@@ -124,9 +122,7 @@ describe('ShortLinksService (database)', () => {
   });
 
   it('regression: script-breaking markup in a target is stored percent-encoded', async () => {
-    const link = await track(
-      shortLinksService.createOrGetShortLink({ targetUrl: '/x</script><script>alert(1)</script>' }),
-    );
+    const link = await track(shortLinksService.createOrGetShortLink({ targetUrl: '/x</script><script>alert(1)</script>' }));
     assert.doesNotMatch(link.targetUrl, /[<>]/);
     assert.doesNotMatch((await shortLinksService.resolveShortLink(link.code)).targetUrl, /[<>]/);
   });
@@ -173,7 +169,7 @@ describe('ShortLinksService (database)', () => {
   });
 
   it('a link for a LIVE product always points at that product with catalog-derived preview', async () => {
-    const product = await Product.findOne({ where: { status: PRODUCT_STATUS.LIVE } });
+    const product = await Product.scope('customerVisible').findOne({ where: { status: PRODUCT_STATUS.LIVE } });
     if (!product) return; // nothing seeded: covered by the cases above
 
     const link = await track(
@@ -202,9 +198,7 @@ describe('ShortLinksService (database)', () => {
   it('does not build a public preview for a product that is not live', async () => {
     const draft = await Product.findOne({ where: { status: PRODUCT_STATUS.DRAFT } });
     if (!draft) return;
-    const link = await track(
-      shortLinksService.createOrGetShortLink({ targetUrl: `/products/${draft.slug}`, resourceId: draft.id }),
-    );
+    const link = await track(shortLinksService.createOrGetShortLink({ targetUrl: `/products/${draft.slug}`, resourceId: draft.id }));
     assert.equal(link.metadata, null);
     assert.equal(link.resourceId, null);
   });

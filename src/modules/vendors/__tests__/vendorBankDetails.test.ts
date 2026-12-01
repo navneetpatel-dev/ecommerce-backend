@@ -20,8 +20,8 @@ describe('validateBankDetailsChange', () => {
     assert.deepEqual(validateBankDetailsChange({ ...legacy }, { ...legacy }), legacy);
   });
 
-  it('accepts empty details (registration without a bank yet)', () => {
-    assert.deepEqual(validateBankDetailsChange({}, null), {});
+  it('rejects empty details for a new account', () => {
+    assert.throws(() => validateBankDetailsChange({}, null));
   });
 });
 

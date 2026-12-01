@@ -1,5 +1,9 @@
+import { assertVendorNameAvailable } from './vendorNameAvailability';
+import type { Transaction } from 'sequelize';
+import { stageCreationIntent } from '@modules/notifications/creationIntents';
+import { lockEligibleVendorOwner } from './vendorOwnerAcquisition';
 import bcrypt from 'bcrypt';
-import { env } from '@config/env';
+
 import { ROLES, USER_STATUS, VENDOR_STATUS } from '@core/constants/statuses';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { NotFoundError } from '@core/errors/NotFoundError';
@@ -12,26 +16,20 @@ import { User } from '@database/models/user.model';
 import { clearPermissionCache } from '@middleware/rbac.middleware';
 import { logAudit } from '@modules/audit/audit.service';
 import { authRepository } from '@modules/auth/auth.repository';
-import { emailVerifyActionUrl } from '@modules/auth/emailVerifyLink';
-import { signPasswordResetToken } from '@modules/auth/passwordResetToken';
-import { notifyWelcome } from '@modules/notifications/events/accountEvents';
-import { notificationsService } from '@modules/notifications/notifications.service';
-import { buildKycChecklist, refreshVendorKycStatus } from './documentRequirements';
+
+import { buildKycChecklist } from './documentRequirements';
 import { validateBankDetailsChange } from './vendorBankDetails';
-import {
-  assertCategoriesExist,
-  detectNameMismatch,
-  generateSlug,
-  syncVendorCategories,
-} from './vendorCategoryHelpers';
+import { assertCategoriesExist, detectNameMismatch, generateSlug, syncVendorCategories } from './vendorCategoryHelpers';
 import type { AdminCreateVendorRequest } from './vendors.dto';
 import { vendorsRepository } from './vendors.repository';
 
 export async function createVendorStoreByAdmin(
   actorId: string,
   data: AdminCreateVendorRequest,
+  transaction?: Transaction,
 ): Promise<{
   vendorId: string;
+  vendor: Record<string, unknown> & { id: string };
   requiredDocumentTypes: string[];
   checklistItems: unknown[];
   nameMismatchWarning: boolean;
@@ -66,7 +64,8 @@ export async function createVendorStoreByAdmin(
     }
   }
 
-  const { vendor, ownerUser } = await sequelize.transaction(async (t) => {
+  const create = async (t: Transaction) => {
+    const nameKey = await assertVendorNameAvailable(data.businessName, t);
     const slug = generateSlug(data.businessName);
     if (await vendorsRepository.findBySlug(slug)) {
       throw new ValidationError({ businessName: [ERROR_MESSAGES.VENDOR_BUSINESS_NAME_EXISTS] });
@@ -75,9 +74,11 @@ export async function createVendorStoreByAdmin(
     const ownerRole = await Role.findOne({ where: { name: ROLES.VENDOR_OWNER }, transaction: t });
     if (!ownerRole) throw new ValidationError(ERROR_MESSAGES.VENDOR_NOT_LINKED);
 
+    const eligibleOwner = data.ownerMode === 'EXISTING_USER' ? await lockEligibleVendorOwner(data.existingUserId!, t) : null;
     const createdVendor = await vendorsRepository.create(
       {
         businessName: data.businessName,
+        businessNameKey: nameKey,
         gstNumber: data.gstNumber ?? null,
         state: data.state ?? null,
         addressLine1: data.addressLine1 ?? null,
@@ -103,21 +104,7 @@ export async function createVendorStoreByAdmin(
 
     let linkedOwner: User;
     if (data.ownerMode === 'EXISTING_USER') {
-      const existingUser = await User.findByPk(data.existingUserId!, {
-        include: [{ model: Role, as: 'role' }],
-        transaction: t,
-      });
-      if (!existingUser) throw new ValidationError({ existingUserId: ['Selected user was not found'] });
-      if (existingUser.status !== USER_STATUS.ACTIVE) {
-        throw new ValidationError({ existingUserId: ['Selected user account is blocked'] });
-      }
-      if (existingUser.vendorId) {
-        throw new ValidationError({ existingUserId: ['Selected user is already linked to a vendor store'] });
-      }
-      const roleName = (existingUser as User & { role?: { name?: string } }).role?.name;
-      if (roleName !== ROLES.CUSTOMER) {
-        throw new ValidationError({ existingUserId: ['Only customer accounts can be linked as a new store owner'] });
-      }
+      const existingUser = eligibleOwner!;
       await existingUser.update({ vendorId: createdVendor.id, roleId: ownerRole.id, updatedBy: actorId }, { transaction: t });
       linkedOwner = existingUser;
     } else {
@@ -156,6 +143,22 @@ export async function createVendorStoreByAdmin(
       });
     }
 
+    if (data.ownerMode === 'NEW_USER') {
+      await stageCreationIntent(
+        linkedOwner,
+        data.owner!.onboardingMode === 'INVITE' ? 'setup' : newOwnerEmailVerified ? 'welcome' : 'verification',
+        t,
+        { vendorId: createdVendor.id, businessName: createdVendor.businessName, actorId },
+      );
+    }
+    if (data.ownerMode === 'EXISTING_USER' || data.owner!.onboardingMode !== 'INVITE') {
+      await stageCreationIntent(linkedOwner, 'application', t, {
+        vendorId: createdVendor.id,
+        businessName: createdVendor.businessName,
+        actorId,
+      });
+    }
+
     await logAudit({
       actorId,
       action: 'VENDOR_CREATED_ON_BEHALF',
@@ -175,36 +178,31 @@ export async function createVendorStoreByAdmin(
       transaction: t,
     });
 
-    return { vendor: createdVendor, ownerUser: linkedOwner };
-  });
+    const checklist = await buildKycChecklist(createdVendor.id, createdVendor.entityType, data.categoryIds, t);
+    return { vendor: createdVendor, ownerUser: linkedOwner, checklist };
+  };
+  const { vendor, ownerUser, checklist } = transaction ? await create(transaction) : await sequelize.transaction(create);
 
   clearPermissionCache();
 
-  if (data.ownerMode === 'NEW_USER') {
-    if (data.owner!.onboardingMode === 'INVITE') {
-      const token = signPasswordResetToken({ id: ownerUser.id, passwordHash: null });
-      const actionUrl = `${env.CLIENT_URL}/reset-password?token=${encodeURIComponent(token)}`;
-      void notificationsService.sendAdminVendorOwnerInvite(ownerUser.id, vendor.id, {
-        actionUrl,
-        name: ownerUser.name,
-        businessName: vendor.businessName,
-      });
-    } else {
-      if (!newOwnerEmailVerified) {
-        void notificationsService.sendEmailVerification(ownerUser.id, { actionUrl: emailVerifyActionUrl(ownerUser.id) });
-      } else {
-        void notifyWelcome(ownerUser.id, ownerUser.name);
-      }
-      void notificationsService.sendVendorApplicationReceived(ownerUser.id, vendor.id, { businessName: vendor.businessName });
-    }
-  } else {
-    void notificationsService.sendVendorApplicationReceived(ownerUser.id, vendor.id, { businessName: vendor.businessName });
-  }
-
-  const checklist = await buildKycChecklist(vendor.id, vendor.entityType, data.categoryIds);
-  await refreshVendorKycStatus(vendor.id);
   return {
     vendorId: vendor.id,
+    vendor: {
+      ...(typeof vendor.get === 'function' ? vendor.get({ plain: true }) : vendor),
+      id: vendor.id,
+      categoryIds: [...new Set(data.categoryIds)],
+      owner: {
+        id: ownerUser.id,
+        name: ownerUser.name,
+        email: ownerUser.email,
+        hasPassword: Boolean(ownerUser.passwordHash),
+        hasGoogleAccount: Boolean(ownerUser.googleId),
+        emailVerified: Boolean(ownerUser.emailVerified),
+        mustChangePassword: Boolean(ownerUser.mustChangePassword),
+        inviteRevokedAt: ownerUser.inviteRevokedAt ?? null,
+        status: ownerUser.status,
+      },
+    },
     requiredDocumentTypes: checklist.requiredDocumentTypes,
     checklistItems: checklist.items,
     nameMismatchWarning,
@@ -227,6 +225,7 @@ export type VendorDetailResult = Record<string, unknown> & {
     mustChangePassword: boolean;
     inviteRevokedAt: Date | null;
     hasPassword: boolean;
+    hasGoogleAccount: boolean;
     status: string;
     lastInvite: UserLastInvite;
   } | null;
@@ -241,20 +240,9 @@ export async function fetchVendorDetailById(vendorId: string): Promise<VendorDet
     getVendorCategoryIds(vendorId),
     User.findOne({
       where: { vendorId },
-      attributes: [
-        'id',
-        'name',
-        'email',
-        'emailVerified',
-        'mustChangePassword',
-        'inviteRevokedAt',
-        'passwordHash',
-        'status',
-      ],
+      attributes: ['id', 'name', 'email', 'emailVerified', 'mustChangePassword', 'inviteRevokedAt', 'passwordHash', 'googleId', 'status'],
     }),
-    vendor.createdBy
-      ? User.findByPk(vendor.createdBy, { attributes: ['id', 'name', 'email'] })
-      : Promise.resolve(null),
+    vendor.createdBy ? User.findByPk(vendor.createdBy, { attributes: ['id', 'name', 'email'] }) : Promise.resolve(null),
   ]);
   const lastInvite = ownerRow ? await fetchLastInviteForUser(ownerRow.id) : null;
   return {
@@ -275,6 +263,7 @@ export async function fetchVendorDetailById(vendorId: string): Promise<VendorDet
           mustChangePassword: Boolean(ownerRow.mustChangePassword),
           inviteRevokedAt: ownerRow.inviteRevokedAt ?? null,
           hasPassword: Boolean(ownerRow.passwordHash),
+          hasGoogleAccount: Boolean(ownerRow.googleId),
           status: ownerRow.status,
           lastInvite,
         }

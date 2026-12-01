@@ -1,11 +1,8 @@
+import { lockAddressOwner } from './addressOwnerLock';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
-import {
-  cascadeDeleteEntityMedia,
-  deleteS3ObjectIfReplaced,
-  S3_ENTITY_TYPES,
-} from '@core/s3';
+import { cascadeDeleteEntityMedia, deleteS3ObjectIfReplaced, S3_ENTITY_TYPES } from '@core/s3';
 import { invalidateBlockedUserCache } from '@middleware/auth.middleware';
 import { usersRepository } from './users.repository';
 import { addressesRepository } from './addresses.repository';
@@ -22,12 +19,7 @@ import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { sequelize } from '@database/models';
 import type { Transaction } from 'sequelize';
 import { QueryTypes, Op } from 'sequelize';
-import {
-  ROLES,
-  USER_STATUS,
-  ORDER_STATUS,
-  COMMISSION_STATUS,
-} from '@core/constants/statuses';
+import { ROLES, USER_STATUS, ORDER_STATUS, COMMISSION_STATUS } from '@core/constants/statuses';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { PERMISSIONS, type PermissionKey } from '@core/permissions/permissionKeys';
 import { resolvePermissionsForUser } from '@middleware/rbac.middleware';
@@ -47,7 +39,7 @@ import type {
 } from './users.dto';
 import { notifyAccountStatusChange } from '@modules/notifications/events/accountEvents';
 import {
-  createUserByAdmin as runCreateUserByAdmin,
+  createUserByAdminWithOutcome as runCreateUserByAdmin,
   fetchLastInviteForUser,
   resendUserInviteByAdmin,
   revokeUserInviteByAdmin,
@@ -58,11 +50,7 @@ import { User } from '@database/models/user.model';
 
 const ASSIGNEE_PERMISSIONS = [PERMISSIONS.TICKET_MANAGE, PERMISSIONS.BUG_REPORT_MANAGE] as const;
 
-const ACTIVE_FULFILLMENT_STATUSES = [
-  ORDER_STATUS.PENDING,
-  ORDER_STATUS.CONFIRMED,
-  ORDER_STATUS.SHIPPED,
-] as const;
+const ACTIVE_FULFILLMENT_STATUSES = [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED, ORDER_STATUS.SHIPPED] as const;
 
 async function countOtherActiveSuperAdmins(userId: string, transaction: Transaction): Promise<number> {
   const countRows = await sequelize.query<{ count: string }>(
@@ -137,9 +125,7 @@ async function assertSelfDeletionAllowed(
       transaction,
     });
     if (activeOrders > 0) {
-      throw new ForbiddenError(
-        `You have ${activeOrders} active orders in progress — settle these before deleting your account`,
-      );
+      throw new ForbiddenError(`You have ${activeOrders} active orders in progress — settle these before deleting your account`);
     }
   }
 }
@@ -200,6 +186,7 @@ export type SerializedUserProfile = {
   mustChangePassword: boolean;
   inviteRevokedAt: Date | null;
   hasPassword: boolean;
+  hasGoogleAccount: boolean;
   emailMarketingConsent: boolean;
   avatarUrl: string | null;
   createdBy: string | null;
@@ -222,6 +209,7 @@ function serializeProfile(user: User): SerializedUserProfile {
     mustChangePassword: Boolean(plain.mustChangePassword),
     inviteRevokedAt: plain.inviteRevokedAt ? new Date(String(plain.inviteRevokedAt)) : null,
     hasPassword: Boolean(plain.passwordHash),
+    hasGoogleAccount: Boolean(plain.googleId),
     emailMarketingConsent: Boolean(plain.emailMarketingConsent),
     avatarUrl: plain.avatarUrl ?? null,
     createdBy: plain.createdBy ?? null,
@@ -312,6 +300,7 @@ export class UsersService {
 
   async createAddress(userId: string, data: CreateAddressRequest) {
     return sequelize.transaction(async (t: Transaction) => {
+      await lockAddressOwner(userId, t);
       const existing = await addressesRepository.findByUserId(userId);
       const makeDefault = Boolean(data.isDefault) || existing.length === 0;
 
@@ -344,6 +333,7 @@ export class UsersService {
 
   async updateAddress(userId: string, addressId: string, data: UpdateAddressRequest) {
     return sequelize.transaction(async (t: Transaction) => {
+      await lockAddressOwner(userId, t);
       const address = await addressesRepository.findById(addressId, { transaction: t });
       if (!address || address.userId !== userId) throw new NotFoundError('Address');
 
@@ -351,8 +341,7 @@ export class UsersService {
         await addressesRepository.clearDefaultsForUser(userId, { transaction: t });
       }
 
-      const nextIsDefault =
-        data.isDefault === undefined ? address.isDefault : Boolean(data.isDefault);
+      const nextIsDefault = data.isDefault === undefined ? address.isDefault : Boolean(data.isDefault);
 
       await addressesRepository.update(
         addressId,
@@ -366,9 +355,7 @@ export class UsersService {
           ...(data.gstin !== undefined ? { gstin: data.gstin } : {}),
           ...(data.recipientName !== undefined ? { recipientName: data.recipientName } : {}),
           ...(data.recipientPhone !== undefined ? { recipientPhone: data.recipientPhone || null } : {}),
-          ...(data.deliveryInstructions !== undefined
-            ? { deliveryInstructions: data.deliveryInstructions }
-            : {}),
+          ...(data.deliveryInstructions !== undefined ? { deliveryInstructions: data.deliveryInstructions } : {}),
           ...(data.lat !== undefined ? { lat: data.lat } : {}),
           ...(data.lng !== undefined ? { lng: data.lng } : {}),
           ...(data.isDefault !== undefined ? { isDefault: nextIsDefault } : {}),
@@ -380,13 +367,21 @@ export class UsersService {
         const remaining = await addressesRepository.findByUserId(userId, { transaction: t });
         const next = remaining.find((row) => row.id !== addressId);
         if (next) {
-          await addressesRepository.update(next.id, { isDefault: true }, {
-            transaction: t,
-          });
+          await addressesRepository.update(
+            next.id,
+            { isDefault: true },
+            {
+              transaction: t,
+            },
+          );
         } else {
-          await addressesRepository.update(addressId, { isDefault: true }, {
-            transaction: t,
-          });
+          await addressesRepository.update(
+            addressId,
+            { isDefault: true },
+            {
+              transaction: t,
+            },
+          );
         }
       }
 
@@ -397,6 +392,7 @@ export class UsersService {
 
   async deleteAddress(userId: string, addressId: string) {
     return sequelize.transaction(async (t: Transaction) => {
+      await lockAddressOwner(userId, t);
       const address = await addressesRepository.findById(addressId, { transaction: t });
       if (!address || address.userId !== userId) throw new NotFoundError('Address');
 
@@ -407,9 +403,13 @@ export class UsersService {
         const remaining = await addressesRepository.findByUserId(userId, { transaction: t });
         const next = remaining.find((row) => row.id !== addressId);
         if (next) {
-          await addressesRepository.update(next.id, { isDefault: true }, {
-            transaction: t,
-          });
+          await addressesRepository.update(
+            next.id,
+            { isDefault: true },
+            {
+              transaction: t,
+            },
+          );
         }
       }
     });
@@ -417,6 +417,7 @@ export class UsersService {
 
   async setDefaultAddress(userId: string, addressId: string) {
     return sequelize.transaction(async (t: Transaction) => {
+      await lockAddressOwner(userId, t);
       const address = await addressesRepository.findById(addressId, { transaction: t });
       if (!address || address.userId !== userId) throw new NotFoundError('Address');
 
@@ -429,26 +430,28 @@ export class UsersService {
   }
 
   async deleteOwnAccount(userId: string) {
-    return sequelize.transaction(async (t: Transaction) => {
-      const user = await usersRepository.findById(userId, {
-        include: [{ model: Role, as: 'role' }],
-        transaction: t,
+    return sequelize
+      .transaction(async (t: Transaction) => {
+        const user = await usersRepository.findById(userId, {
+          include: [{ model: Role, as: 'role' }],
+          transaction: t,
+        });
+        if (!user) throw new NotFoundError('User');
+        await assertSelfDeletionAllowed(
+          {
+            id: user.id,
+            vendorId: user.vendorId,
+            role: (user as { role?: { name?: string } }).role,
+          },
+          t,
+        );
+        await authRepository.deleteRefreshTokensByUser(userId);
+        await usersRepository.softDelete(userId, { transaction: t });
+        t.afterCommit(() => invalidateBlockedUserCache(userId));
+      })
+      .then(async () => {
+        await cascadeDeleteEntityMedia(S3_ENTITY_TYPES.USERS, userId);
       });
-      if (!user) throw new NotFoundError('User');
-      await assertSelfDeletionAllowed(
-        {
-          id: user.id,
-          vendorId: user.vendorId,
-          role: (user as { role?: { name?: string } }).role,
-        },
-        t,
-      );
-      await authRepository.deleteRefreshTokensByUser(userId);
-      await usersRepository.softDelete(userId, { transaction: t });
-      t.afterCommit(() => invalidateBlockedUserCache(userId));
-    }).then(async () => {
-      await cascadeDeleteEntityMedia(S3_ENTITY_TYPES.USERS, userId);
-    });
   }
 
   /** Roles for the admin user-list role filter dropdown. */
@@ -470,6 +473,11 @@ export class UsersService {
       status: query.status,
       search: query.search,
       unlinkedOnly: query.unlinkedOnly,
+      accountType: query.accountType,
+      emailVerified: query.emailVerified,
+      emailMarketingConsent: query.emailMarketingConsent,
+      createdFrom: query.createdFrom,
+      createdTo: query.createdTo,
       limit: query.limit,
       offset,
     });
@@ -484,10 +492,7 @@ export class UsersService {
    * Active users whose role grants the given manage permission (or SUPER_ADMIN).
    * Caller must already hold the same permission.
    */
-  async listAssignees(
-    actor: { roleId: string; role: { name: string } },
-    query: ListAssigneesQuery,
-  ) {
+  async listAssignees(actor: { roleId: string; role: { name: string } }, query: ListAssigneesQuery) {
     const permission = query.permission;
     if (!(ASSIGNEE_PERMISSIONS as readonly string[]).includes(permission)) {
       throw new ForbiddenError(ERROR_MESSAGES.AUTH_REQUIRED);
@@ -513,10 +518,7 @@ export class UsersService {
     };
   }
 
-  async findAssigneesByPermission(
-    permission: (typeof ASSIGNEE_PERMISSIONS)[number],
-    limit = 100,
-  ): Promise<AssigneeCandidate[]> {
+  async findAssigneesByPermission(permission: (typeof ASSIGNEE_PERMISSIONS)[number], limit = 100): Promise<AssigneeCandidate[]> {
     const { rows } = await this.findAssigneesPage({ permission, limit, offset: 0 });
     return rows;
   }
@@ -530,8 +532,7 @@ export class UsersService {
   }): Promise<{ rows: AssigneeCandidate[]; count: number }> {
     const search = params.search?.trim();
     const searchPattern = search ? `%${search}%` : null;
-    const includeVendorMembers =
-      params.permission === PERMISSIONS.TICKET_MANAGE && Boolean(params.vendorId);
+    const includeVendorMembers = params.permission === PERMISSIONS.TICKET_MANAGE && Boolean(params.vendorId);
 
     const whereSql = `
       FROM users u
@@ -594,11 +595,7 @@ export class UsersService {
   }
 
   /** Ensures the user exists, is active, and holds the given manage permission. */
-  async assertAssignableUser(
-    userId: string,
-    permission: (typeof ASSIGNEE_PERMISSIONS)[number],
-    transaction?: Transaction,
-  ): Promise<void> {
+  async assertAssignableUser(userId: string, permission: (typeof ASSIGNEE_PERMISSIONS)[number], transaction?: Transaction): Promise<void> {
     const rows = await sequelize.query<{ id: string }>(
       `SELECT u.id
        FROM users u
@@ -636,11 +633,7 @@ export class UsersService {
    * Ticket reassignment: allow TICKET_MANAGE holders, or active vendor
    * accounts belonging to the ticket's related vendor.
    */
-  async assertTicketAssignee(
-    userId: string,
-    relatedVendorId: string | null,
-    transaction?: Transaction,
-  ): Promise<void> {
+  async assertTicketAssignee(userId: string, relatedVendorId: string | null, transaction?: Transaction): Promise<void> {
     const rows = await sequelize.query<{ id: string }>(
       `SELECT u.id
        FROM users u
@@ -691,9 +684,7 @@ export class UsersService {
     if (!user) throw new NotFoundError('User');
     const serialized = serializeProfile(user);
     const [creator, lastInvite] = await Promise.all([
-      serialized.createdBy
-        ? User.findByPk(serialized.createdBy, { attributes: ['id', 'name', 'email'] })
-        : Promise.resolve(null),
+      serialized.createdBy ? User.findByPk(serialized.createdBy, { attributes: ['id', 'name', 'email'] }) : Promise.resolve(null),
       fetchLastInviteForUser(user.id),
     ]);
     return {
@@ -703,9 +694,8 @@ export class UsersService {
     };
   }
 
-  async createUserByAdmin(actorId: string, data: AdminCreateUserRequest) {
-    const id = await runCreateUserByAdmin(actorId, data);
-    return this.getUserById(id);
+  async createUserByAdmin(actorId: string, data: AdminCreateUserRequest, transaction?: Transaction) {
+    return (await runCreateUserByAdmin(actorId, data, transaction)).user;
   }
 
   async resendUserInvite(userId: string, actorId: string) {
@@ -716,11 +706,7 @@ export class UsersService {
     return revokeUserInviteByAdmin(userId, actorId);
   }
 
-  async updateUserStatus(
-    userId: string,
-    data: UpdateUserStatusRequest,
-    actor?: { id: string; role?: { name: string } },
-  ) {
+  async updateUserStatus(userId: string, data: UpdateUserStatusRequest, actor?: { id: string; role?: { name: string } }) {
     await sequelize.transaction(async (t: Transaction) => {
       if (actor?.id === userId) {
         throw new ForbiddenError('Cannot change your own account status — ask another administrator');
@@ -759,7 +745,6 @@ export class UsersService {
           transaction: t,
         });
       }
-
     });
     return this.getUserById(userId);
   }

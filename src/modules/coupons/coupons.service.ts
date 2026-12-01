@@ -478,6 +478,11 @@ export class CouponsService {
     const where: Record<string, unknown> = {};
     if (query.status) where.status = query.status;
     if (query.type) where.type = query.type;
+    if (query.discountBearer) where.discountBearer = query.discountBearer;
+    if (query.stackable !== undefined) where.stackable = query.stackable;
+    if (query.showInOffers !== undefined) where.showInOffers = query.showInOffers;
+    if (query.startFrom) where.startDate = { [Op.gte]: query.startFrom };
+    if (query.endTo) where.endDate = { [Op.lte]: query.endTo };
     if (query.batchId) where.batchId = query.batchId;
     else if (query.excludeBatches) where.batchId = null;
     // What is typed is matched literally; a coupon is found by its code.

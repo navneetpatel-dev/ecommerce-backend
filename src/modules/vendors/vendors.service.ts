@@ -1,8 +1,12 @@
+import { stageCreationIntent } from '@modules/notifications/creationIntents';
+import { assertVendorNameAvailable } from './vendorNameAvailability';
+import type { Transaction } from 'sequelize';
+import { lockEligibleVendorOwner } from './vendorOwnerAcquisition';
 import { forgetCachedStanding } from './vendorStanding';
 import { createVendorStoreByAdmin, fetchVendorDetailById, type VendorDetailResult } from './vendorsAdminCreate';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { vendorDashboardOrderCounts } from './vendorDashboardCounts';
-import { validateBankDetailsChange } from './vendorBankDetails';
+import { assertBankAccountReady, validateBankDetailsChange } from './vendorBankDetails';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { AppError } from '@core/errors/AppError';
@@ -11,26 +15,12 @@ import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { fromPaise } from '@modules/pricing/money';
 import { payoutRatesFromSettings, vendorPayoutBreakdown } from '@modules/pricing/vendorPayout';
-import {
-  istDateString,
-  istStartOfDay,
-  istStartOfMonth,
-  sqlIstDay,
-} from '@modules/pricing/istCalendar';
+import { istDateString, istStartOfDay, istStartOfMonth, sqlIstDay } from '@modules/pricing/istCalendar';
 import { settingsService } from '@modules/settings/settings.service';
 import { subordersService } from '@modules/suborders/suborders.service';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
-import {
-  GMV_SUB_ORDER_SQL,
-  PAID_OR_COD_ORDER_SQL,
-  sqlGmvPaise,
-  sqlLineSubtotalPaise,
-} from '@modules/pricing/frozenMoneySql';
-import {
-  deleteS3ObjectIfReplaced,
-  cascadeDeleteEntityMedia,
-  S3_ENTITY_TYPES,
-} from '@core/s3';
+import { GMV_SUB_ORDER_SQL, PAID_OR_COD_ORDER_SQL, sqlGmvPaise, sqlLineSubtotalPaise } from '@modules/pricing/frozenMoneySql';
+import { deleteS3ObjectIfReplaced, cascadeDeleteEntityMedia, S3_ENTITY_TYPES } from '@core/s3';
 import { extractS3KeyFromUrl, signedGetObjectUrl } from '@config/s3';
 import { vendorsRepository } from './vendors.repository';
 import { VendorDocument } from '@database/models/vendorDocument.model';
@@ -56,19 +46,11 @@ import type {
 import { User } from '@database/models/user.model';
 import { RefreshToken } from '@database/models/refreshToken.model';
 import { notificationsService } from '@modules/notifications/notifications.service';
-import {
-  findSuperAdminUserIds,
-  findVendorOwnerUserId,
-} from '@modules/notifications/orderNotifications';
+import { findSuperAdminUserIds, findVendorOwnerUserId } from '@modules/notifications/orderNotifications';
 import { logAudit } from '@modules/audit/audit.service';
 import { clearPermissionCache, resolvePermissionsForUser, userHasPermission } from '@middleware/rbac.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import {
-  areCategoryDocumentsSatisfied,
-  buildKycChecklist,
-  refreshVendorKycStatus,
-  resolveRequiredDocuments,
-} from './documentRequirements';
+import { areCategoryDocumentsSatisfied, buildKycChecklist, refreshVendorKycStatus, resolveRequiredDocuments } from './documentRequirements';
 
 /**
  * Hours from suborder creation to delivery counted as "on time" for the vendor
@@ -114,10 +96,7 @@ export class VendorsService {
   }
 
   async previewRequiredDocuments(query: ResolveDocumentsQuery) {
-    const requiredDocumentTypes = await resolveRequiredDocuments(
-      query.entityType,
-      query.categoryIds,
-    );
+    const requiredDocumentTypes = await resolveRequiredDocuments(query.entityType, query.categoryIds);
     return { requiredDocumentTypes };
   }
 
@@ -127,23 +106,20 @@ export class VendorsService {
       throw new ValidationError('Your account is already linked to a registered vendor store');
     }
 
-    const nameMismatchWarning = detectNameMismatch(
-      data.panHolderName,
-      data.bankAccountHolderName,
-    );
+    const nameMismatchWarning = detectNameMismatch(data.panHolderName, data.bankAccountHolderName);
 
     const bankDetails = validateBankDetailsChange(
       {
         ...(data.bankDetails ?? {}),
         ...(data.panHolderName ? { panHolderName: data.panHolderName } : {}),
-        ...(data.bankAccountHolderName
-          ? { accountHolderName: data.bankAccountHolderName }
-          : {}),
+        ...(data.bankAccountHolderName ? { accountHolderName: data.bankAccountHolderName } : {}),
       },
       null,
     );
 
     const vendor = await sequelize.transaction(async (t) => {
+      const lockedOwner = await lockEligibleVendorOwner(userId, t);
+      const nameKey = await assertVendorNameAvailable(data.businessName, t);
       const slug = generateSlug(data.businessName);
       const existing = await vendorsRepository.findBySlug(slug);
       if (existing) {
@@ -155,6 +131,7 @@ export class VendorsService {
       const created = await vendorsRepository.create(
         {
           businessName: data.businessName,
+          businessNameKey: nameKey,
           gstNumber: data.gstNumber ?? null,
           state: data.state ?? null,
           entityType: data.entityType,
@@ -176,42 +153,34 @@ export class VendorsService {
         throw new ValidationError(ERROR_MESSAGES.VENDOR_NOT_LINKED);
       }
 
-      await User.update(
-        { vendorId: created.id, roleId: ownerRole.id },
-        { where: { id: userId }, transaction: t },
-      );
-      return created;
+      await lockedOwner.update({ vendorId: created.id, roleId: ownerRole.id }, { transaction: t });
+      const checklist = await buildKycChecklist(created.id, created.entityType, data.categoryIds, t);
+      await stageCreationIntent(lockedOwner, 'application', t, { vendorId: created.id, businessName: created.businessName });
+      return { vendor: created, requiredDocumentTypes: checklist.requiredDocumentTypes, checklist: checklist.items, nameMismatchWarning };
     });
-
     clearPermissionCache();
-
-    void notificationsService.sendVendorApplicationReceived(userId, vendor.id, {
-      businessName: vendor.businessName,
-    });
-
-    const adminIds = await findSuperAdminUserIds();
-    for (const adminId of adminIds) {
-      void notificationsService.sendAdminNewVendorPending(adminId, vendor.id, {
-        businessName: vendor.businessName,
-      });
-    }
-
-    const checklist = await buildKycChecklist(vendor.id, vendor.entityType, data.categoryIds);
-    await refreshVendorKycStatus(vendor.id);
-    return {
-      vendor,
-      requiredDocumentTypes: checklist.requiredDocumentTypes,
-      checklist: checklist.items,
-      nameMismatchWarning,
-    };
+    // Administrative alerts are advisory: an outage must not reverse a committed registration.
+    void findSuperAdminUserIds()
+      .then((ids) =>
+        Promise.allSettled(
+          ids.map((adminId) =>
+            notificationsService.sendAdminNewVendorPending(adminId, vendor.vendor.id, { businessName: vendor.vendor.businessName }),
+          ),
+        ),
+      )
+      .catch(() => undefined);
+    return vendor;
   }
 
-  async createVendorByAdmin(actorId: string, data: AdminCreateVendorRequest) {
-    const { vendorId, requiredDocumentTypes, checklistItems, nameMismatchWarning } =
-      await createVendorStoreByAdmin(actorId, data);
-    const vendor = await this.getVendorById(vendorId);
+  async createVendorByAdmin(actorId: string, data: AdminCreateVendorRequest, transaction?: Transaction) {
+    const { vendor, requiredDocumentTypes, checklistItems, nameMismatchWarning } = await createVendorStoreByAdmin(
+      actorId,
+      data,
+      transaction,
+    );
     return {
       vendor,
+      creation: { outcome: 'CREATED' as const, notification: { state: 'SCHEDULED' as string } },
       requiredDocumentTypes,
       checklist: checklistItems,
       nameMismatchWarning,
@@ -222,6 +191,13 @@ export class VendorsService {
     const offset = paginationOffset(query.page, query.limit);
     const { rows, count } = await vendorsRepository.findWithFilters({
       status: query.status,
+      entityType: query.entityType,
+      kycVerified: query.kycVerified,
+      codEnabled: query.codEnabled,
+      payoutFrequency: query.payoutFrequency,
+      state: query.state,
+      createdFrom: query.createdFrom,
+      createdTo: query.createdTo,
       search: query.search,
       limit: query.limit,
       offset,
@@ -331,6 +307,7 @@ export class VendorsService {
       }
 
       const { categoryIds: _categoryIds, ...vendorFields } = data;
+      const nameKey = data.businessName ? await assertVendorNameAvailable(data.businessName, t, vendorId) : undefined;
       if (vendorFields.bankDetails !== undefined) {
         vendorFields.bankDetails = validateBankDetailsChange(
           vendorFields.bankDetails,
@@ -339,7 +316,7 @@ export class VendorsService {
       }
       await vendorsRepository.update(
         vendorId,
-        vendorFields as Parameters<typeof vendorsRepository.update>[1],
+        { ...vendorFields, ...(nameKey ? { businessNameKey: nameKey } : {}) } as Parameters<typeof vendorsRepository.update>[1],
         { transaction: t },
       );
 
@@ -374,10 +351,7 @@ export class VendorsService {
   }
 
   async approveVendor(vendorId: string, data: ApproveVendorRequest, actorId: string) {
-    const checklist = await buildKycChecklist(
-      vendorId,
-      (await vendorsRepository.findById(vendorId))?.entityType,
-    );
+    const checklist = await buildKycChecklist(vendorId, (await vendorsRepository.findById(vendorId))?.entityType);
     if (!checklist.isComplete) {
       throw new AppError(ERROR_MESSAGES.VENDOR_KYC_INCOMPLETE, 422, ERROR_CODES.VENDOR_KYC_INCOMPLETE);
     }
@@ -385,6 +359,7 @@ export class VendorsService {
     await sequelize.transaction(async (t) => {
       const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
       if (!vendor) throw new NotFoundError('Vendor');
+      assertBankAccountReady(vendor.bankDetails);
       if (vendor.status !== VENDOR_STATUS.PENDING) {
         throw new ValidationError(ERROR_MESSAGES.VENDOR_NOT_PENDING);
       }
@@ -643,9 +618,7 @@ export class VendorsService {
       });
 
       if (activeSubOrdersCount > 0) {
-        throw new ValidationError(
-          'Cannot delete vendor with active suborders in progress. Settle or cancel all active orders first.',
-        );
+        throw new ValidationError('Cannot delete vendor with active suborders in progress. Settle or cancel all active orders first.');
       }
 
       await Product.update(
@@ -794,11 +767,7 @@ export class VendorsService {
     if (!vendor) throw new NotFoundError('Vendor');
     const ok = await areCategoryDocumentsSatisfied(vendorId, vendor.entityType, categoryIds);
     if (!ok) {
-      throw new AppError(
-        ERROR_MESSAGES.VENDOR_KYC_BLOCKS_PRODUCT,
-        422,
-        ERROR_CODES.VENDOR_KYC_BLOCKS_PRODUCT,
-      );
+      throw new AppError(ERROR_MESSAGES.VENDOR_KYC_BLOCKS_PRODUCT, 422, ERROR_CODES.VENDOR_KYC_BLOCKS_PRODUCT);
     }
   }
 
@@ -806,19 +775,14 @@ export class VendorsService {
    * Returns a short-lived signed GET URL for a KYC document.
    * Allowed for the owning vendor or admins with vendor manage/approve.
    */
-  async getDocumentViewUrl(
-    documentId: string,
-    actor: { vendorId?: string | null; roleId: string; role: { name: string } },
-  ) {
+  async getDocumentViewUrl(documentId: string, actor: { vendorId?: string | null; roleId: string; role: { name: string } }) {
     const document = await VendorDocument.findByPk(documentId);
     if (!document) throw new NotFoundError('VendorDocument');
 
     const ownsDocument = Boolean(actor.vendorId && actor.vendorId === document.vendorId);
     if (!ownsDocument) {
       const perms = await resolvePermissionsForUser(actor);
-      const canManage = perms.some(
-        (key) => key === PERMISSIONS.VENDOR_MANAGE || key === PERMISSIONS.VENDOR_APPROVE,
-      );
+      const canManage = perms.some((key) => key === PERMISSIONS.VENDOR_MANAGE || key === PERMISSIONS.VENDOR_APPROVE);
       if (!canManage) {
         throw new ForbiddenError(ERROR_MESSAGES.AUTH_REQUIRED);
       }
@@ -889,10 +853,7 @@ export class VendorsService {
         }),
         settingsService.getPlatformSettings(),
       ]);
-      const pendingPayout = vendorPayoutBreakdown(
-        pendingLedgers,
-        payoutRatesFromSettings(settings, vendor.state ?? null),
-      );
+      const pendingPayout = vendorPayoutBreakdown(pendingLedgers, payoutRatesFromSettings(settings, vendor.state ?? null));
       monthRevenue = fromPaise(Number(month?.revenuePaise ?? 0));
       pendingPayouts = fromPaise(pendingPayout.payoutPaise);
     }

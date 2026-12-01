@@ -1,3 +1,4 @@
+import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
 import { z } from 'zod';
 import { ValidationError } from '@core/errors/ValidationError';
 import { refineCouponShape, type CouponShape } from './couponShape';
@@ -144,28 +145,38 @@ export const BulkGenerateSchema = z.object({
   template: templateObjectSchema.superRefine(refineNewCoupon),
 });
 
+const optionalQueryBoolean = z.preprocess(
+  (value) => (typeof value === 'boolean' ? String(value) : value),
+  z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+);
+
 export const ListCouponsQuerySchema = z.object({
   page: z.coerce.number().int().positive().optional(),
   limit: z.coerce.number().int().positive().max(100).optional(),
   status: z.enum(COUPON_STATUS_VALUES).optional(),
   vendorId: z.string().uuid().optional(),
   /** When true, only vendor-created coupons; when false, only platform-wide. */
-  vendorScoped: z
-    .union([z.literal('true'), z.literal('false'), z.boolean()])
-    .optional()
-    .transform((value) => {
-      if (value === undefined) return undefined
-      return value === true || value === 'true'
-    }),
+  vendorScoped: optionalQueryBoolean,
   type: z.enum(COUPON_TYPES).optional(),
+  discountBearer: z.enum(['PLATFORM', 'VENDOR']).optional(),
+  stackable: optionalQueryBoolean,
+  showInOffers: optionalQueryBoolean,
+  startFrom: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportFrom(value) : undefined)),
+  endTo: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
   batchId: z.string().uuid().optional(),
   /** Part of a coupon's code or name, any case. */
   search: z.string().trim().max(64).optional(),
   /** Leave bulk-generated codes out of the list. */
-  excludeBatches: z
-    .union([z.literal('true'), z.literal('false'), z.boolean()])
-    .optional()
-    .transform((value) => value === true || value === 'true'),
+  excludeBatches: optionalQueryBoolean,
 });
 
 export type CreateCouponRequest = z.infer<typeof CreateCouponSchema>;

@@ -55,7 +55,15 @@ export function buildAdminCategoryList(
   all: AdminRow[],
   rules: Map<string, ResolvedCategoryRule>,
   productCounts: Map<string, number>,
-  query: { search?: string; status?: string; excludeId?: string },
+  query: {
+    search?: string;
+    status?: string;
+    level?: 'root' | 'child';
+    codEnabled?: boolean;
+    hasProducts?: boolean;
+    gstSource?: 'own' | 'inherited' | 'fallback';
+    excludeId?: string;
+  },
 ): AdminCategoryItem[] {
   const byId = new Map(all.map((row) => [row.id, row]));
   const children = new Map<string | null, AdminRow[]>();
@@ -111,9 +119,45 @@ export function buildAdminCategoryList(
   walk(null, 0);
 
   const term = query.search?.trim().toLowerCase();
+  const hasExtraFilter = Boolean(
+    query.level ||
+      query.codEnabled !== undefined ||
+      query.hasProducts !== undefined ||
+      query.gstSource,
+  );
   return ordered
-    .filter(({ row }) => (!query.status || row.status === query.status) && (!term || row.name.toLowerCase().includes(term)))
-    .map(({ row, depth }) => (term ? toItem(row, 0, pathOf(row)) : toItem(row, depth, null)));
+    .filter(({ row }) => {
+      if (query.status && row.status !== query.status) return false;
+      if (query.level === 'root' && row.parentId !== null) return false;
+      if (query.level === 'child' && row.parentId === null) return false;
+      if (
+        query.codEnabled !== undefined &&
+        Boolean(row.codEnabled) !== query.codEnabled
+      ) {
+        return false;
+      }
+      if (query.hasProducts !== undefined) {
+        const count = productCounts.get(row.id) ?? 0;
+        if (query.hasProducts ? count === 0 : count > 0) return false;
+      }
+      if (query.gstSource) {
+        const source = rules.get(row.id)?.source ?? 'fallback';
+        if (source !== query.gstSource) return false;
+      }
+      if (
+        term &&
+        !row.name.toLowerCase().includes(term) &&
+        !row.slug.toLowerCase().includes(term)
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map(({ row, depth }) =>
+      term || hasExtraFilter
+        ? toItem(row, 0, pathOf(row))
+        : toItem(row, depth, null),
+    );
 }
 
 async function loadAdminData() {
@@ -137,6 +181,10 @@ export async function listCategoriesForAdmin(query: {
   limit: number;
   search?: string;
   status?: string;
+  level?: 'root' | 'child';
+  codEnabled?: boolean;
+  hasProducts?: boolean;
+  gstSource?: 'own' | 'inherited' | 'fallback';
   excludeId?: string;
 }) {
   const { all, rules, productCounts } = await loadAdminData();

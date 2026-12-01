@@ -26,41 +26,63 @@ export async function issueWelcomeCoupon(userId: string): Promise<{ code: string
 
   const existing = await Coupon.findOne({
     where: sqlWhere(fn('jsonb_extract_path_text', col('config'), 'welcomeForUserId'), userId),
+    paranoid: false,
   });
   const percent = Number(settings.welcomeOfferPercent);
   const cap = Number(settings.welcomeOfferMaxDiscount);
   const summarize = (days: number) =>
     `${percent}% off your first order${cap > 0 ? ` (up to ${inr(cap).replace('.00', '')})` : ''} · valid ${days} days`;
-  if (existing) return { code: existing.code, endDate: existing.endDate, summary: summarize(settings.welcomeOfferValidDays) };
+  const availableOffer = (coupon: Coupon) => {
+    if (
+      coupon.deletedAt ||
+      (coupon.status && coupon.status !== 'ACTIVE') ||
+      coupon.endDate <= new Date() ||
+      Number(coupon.usedCount ?? 0) >= Number(coupon.usageLimitTotal ?? 1)
+    )
+      return null;
+    return { code: coupon.code, endDate: coupon.endDate, summary: summarize(settings.welcomeOfferValidDays) };
+  };
+  if (existing) return availableOffer(existing);
 
   const [adminId] = await findSuperAdminUserIds(1);
   const now = new Date();
   const endDate = new Date(now.getTime() + settings.welcomeOfferValidDays * 24 * 60 * 60 * 1000);
-  const coupon = await Coupon.create({
-    code: randomCode(),
-    type: 'PERCENTAGE',
-    value: percent,
-    maxDiscountCap: cap > 0 ? cap : null,
-    minOrderValue: settings.welcomeOfferMinOrder > 0 ? settings.welcomeOfferMinOrder : null,
-    minQuantity: null,
-    applicableScope: { type: 'all', ids: [] },
-    excludedItems: { productIds: [], categoryIds: [] },
-    userRestriction: { type: 'specific', value: [userId] },
-    config: { welcomeForUserId: userId },
-    usageLimitTotal: 1,
-    usageLimitPerUser: 1,
-    startDate: now,
-    endDate,
-    stackable: false,
-    priority: 0,
-    status: 'ACTIVE',
-    discountBearer: 'PLATFORM',
-    batchId: null,
-    vendorId: null,
-    createdById: adminId ?? userId,
-    updatedBy: null,
-    deletedBy: null,
-  });
+  let coupon: Coupon;
+  try {
+    coupon = await Coupon.create({
+      code: randomCode(),
+      type: 'PERCENTAGE',
+      value: percent,
+      maxDiscountCap: cap > 0 ? cap : null,
+      minOrderValue: settings.welcomeOfferMinOrder > 0 ? settings.welcomeOfferMinOrder : null,
+      minQuantity: null,
+      applicableScope: { type: 'all', ids: [] },
+      excludedItems: { productIds: [], categoryIds: [] },
+      userRestriction: { type: 'specific', value: [userId] },
+      config: { welcomeForUserId: userId },
+      usageLimitTotal: 1,
+      usageLimitPerUser: 1,
+      startDate: now,
+      endDate,
+      stackable: false,
+      priority: 0,
+      status: 'ACTIVE',
+      discountBearer: 'PLATFORM',
+      batchId: null,
+      vendorId: null,
+      createdById: adminId ?? userId,
+      updatedBy: null,
+      deletedBy: null,
+    });
+  } catch (error) {
+    if ((error as { name?: string }).name !== 'SequelizeUniqueConstraintError') throw error;
+    const winner = await Coupon.findOne({
+      where: sqlWhere(fn('jsonb_extract_path_text', col('config'), 'welcomeForUserId'), userId),
+      paranoid: false,
+    });
+    if (!winner) throw error;
+    return availableOffer(winner);
+  }
   return { code: coupon.code, endDate, summary: summarize(settings.welcomeOfferValidDays) };
 }
 

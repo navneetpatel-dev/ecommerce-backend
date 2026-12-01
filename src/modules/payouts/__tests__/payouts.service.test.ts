@@ -23,7 +23,16 @@ describe('PayoutsService.process return-window and dispute hold', () => {
       const ids = options.where?.id?.[Op.in] ?? [];
       return ids.map((id) => ({ id, state: null })) as never;
     });
-    mock.method(Vendor, 'findByPk', async () => ({ state: null, businessName: 'Store' }) as never);
+    mock.method(
+      Vendor,
+      'findByPk',
+      async () =>
+        ({
+          state: null,
+          businessName: 'Store',
+          bankDetails: { bankName: 'Test Bank', accountHolderName: 'Fixture', accountNumber: '123456789', ifscCode: 'TEST0000001' },
+        }) as never,
+    );
   });
 
   afterEach(() => {
@@ -115,12 +124,25 @@ describe('PayoutsService.process return-window and dispute hold', () => {
     mock.method(sequelize, 'transaction', async (callback: (t: { LOCK: { UPDATE: string } }) => Promise<unknown>) => {
       return callback({ LOCK: { UPDATE: 'UPDATE' } });
     });
-    mock.method(Payout, 'create', async (fields: { id?: string; status?: string; amount?: number }) => ({
-      id: 'payout-fail',
-      amount: fields.amount ?? 100,
-      ...fields,
-    }) as never);
-    mock.method(Vendor, 'findByPk', async () => ({ businessName: 'Store' }) as never);
+    mock.method(
+      Payout,
+      'create',
+      async (fields: { id?: string; status?: string; amount?: number }) =>
+        ({
+          id: 'payout-fail',
+          amount: fields.amount ?? 100,
+          ...fields,
+        }) as never,
+    );
+    mock.method(
+      Vendor,
+      'findByPk',
+      async () =>
+        ({
+          businessName: 'Store',
+          bankDetails: { bankName: 'Test Bank', accountHolderName: 'Fixture', accountNumber: '123456789', ifscCode: 'TEST0000001' },
+        }) as never,
+    );
     mock.method(User, 'findOne', async () => null);
     mock.method(Role, 'findOne', async () => null);
 
@@ -174,7 +196,10 @@ describe('PayoutsService.process return-window and dispute hold', () => {
     mock.method(Vendor, 'findByPk', async () => {
       vendorLookups += 1;
       if (vendorLookups === 1) throw new Error('database unavailable');
-      return { businessName: 'Store' } as never;
+      return {
+        businessName: 'Store',
+        bankDetails: { bankName: 'Test Bank', accountHolderName: 'Fixture', accountNumber: '123456789', ifscCode: 'TEST0000001' },
+      } as never;
     });
     mock.method(User, 'findOne', async () => null);
     mock.method(Role, 'findOne', async () => null);
@@ -195,7 +220,14 @@ describe('PayoutsService.process return-window and dispute hold', () => {
       // The scan saw the rows; by the time their locks were free, the other run had paid them.
       if (scans > 1) return [];
       return [
-        { id: 'cl-a', vendorId: 'vendor-1', createdAt: new Date(), netPayoutAmountPaise: 10000, commissionAmountPaise: 0, taxableAmountPaise: 10000 },
+        {
+          id: 'cl-a',
+          vendorId: 'vendor-1',
+          createdAt: new Date(),
+          netPayoutAmountPaise: 10000,
+          commissionAmountPaise: 0,
+          taxableAmountPaise: 10000,
+        },
       ] as never;
     });
     mock.method(sequelize, 'transaction', async (callback: (t: { LOCK: { UPDATE: string } }) => Promise<unknown>) =>
@@ -219,9 +251,29 @@ describe('PayoutsService.process return-window and dispute hold', () => {
     const delivered = (daysAgo: number) => ({ shipment: { deliveredAt: new Date(Date.now() - daysAgo * 86_400_000) } });
     const rows = [
       // Delivered long before this month began: settled.
-      { id: 'cl-old', vendorId: 'vendor-1', subOrderId: 'so-old', createdAt: new Date(), netPayoutAmountPaise: 10000, commissionAmountPaise: 0, taxableAmountPaise: 10000, referenceType: null, SubOrder: { orderId: 'o-1', ...delivered(90) } },
+      {
+        id: 'cl-old',
+        vendorId: 'vendor-1',
+        subOrderId: 'so-old',
+        createdAt: new Date(),
+        netPayoutAmountPaise: 10000,
+        commissionAmountPaise: 0,
+        taxableAmountPaise: 10000,
+        referenceType: null,
+        SubOrder: { orderId: 'o-1', ...delivered(90) },
+      },
       // Delivered after the 1st of this month: waits for the next monthly run.
-      { id: 'cl-new', vendorId: 'vendor-1', subOrderId: 'so-new', createdAt: new Date(), netPayoutAmountPaise: 20000, commissionAmountPaise: 0, taxableAmountPaise: 20000, referenceType: null, SubOrder: { orderId: 'o-2', deliveredAt: undefined, shipment: { deliveredAt: new Date() } } },
+      {
+        id: 'cl-new',
+        vendorId: 'vendor-1',
+        subOrderId: 'so-new',
+        createdAt: new Date(),
+        netPayoutAmountPaise: 20000,
+        commissionAmountPaise: 0,
+        taxableAmountPaise: 20000,
+        referenceType: null,
+        SubOrder: { orderId: 'o-2', deliveredAt: undefined, shipment: { deliveredAt: new Date() } },
+      },
     ];
     const lockedIds: string[][] = [];
     mock.method(OrderItem, 'findAll', async () => [] as never);
@@ -332,9 +384,7 @@ describe('PayoutsService.process return-window and dispute hold', () => {
     // ₹1,075 net less ₹1 TDS.
     assert.equal(payouts.mock.calls[0]!.arguments[0].amount, 1074);
     // The sale keeps the rate it was deducted at, for a later return to reverse.
-    const stamped = ledgerUpdates.mock.calls.find(
-      (call) => (call.arguments[0] as Record<string, unknown>).tdsRatePercent !== undefined,
-    );
+    const stamped = ledgerUpdates.mock.calls.find((call) => (call.arguments[0] as Record<string, unknown>).tdsRatePercent !== undefined);
     assert.equal((stamped!.arguments[0] as Record<string, unknown>).tdsRatePercent, 0.1);
     // The payout records what the amount is made of.
     const payoutFields = payouts.mock.calls[0]!.arguments[0] as Record<string, unknown>;

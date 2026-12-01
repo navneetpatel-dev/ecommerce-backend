@@ -1,3 +1,4 @@
+import { escapeLikePattern } from '@modules/search/search.utils';
 import { BaseRepository } from '@core/repository/BaseRepository';
 import { User } from '@database/models/user.model';
 import { Op } from 'sequelize';
@@ -13,6 +14,11 @@ export class UsersRepository extends BaseRepository<User> {
     status?: UserStatus;
     search?: string;
     unlinkedOnly?: boolean;
+    accountType?: 'unlinked' | 'vendor_linked';
+    emailVerified?: boolean;
+    emailMarketingConsent?: boolean;
+    createdFrom?: Date;
+    createdTo?: Date;
     limit: number;
     offset: number;
   }) {
@@ -26,14 +32,33 @@ export class UsersRepository extends BaseRepository<User> {
       where.status = filters.status;
     }
 
-    if (filters.unlinkedOnly) {
+    if (filters.unlinkedOnly || filters.accountType === 'unlinked') {
       where.vendorId = null;
+    } else if (filters.accountType === 'vendor_linked') {
+      where.vendorId = { [Op.ne]: null };
+    }
+
+    if (filters.emailVerified !== undefined) {
+      where.emailVerified = filters.emailVerified;
+    }
+
+    if (filters.emailMarketingConsent !== undefined) {
+      where.emailMarketingConsent = filters.emailMarketingConsent;
+    }
+
+    if (filters.createdFrom || filters.createdTo) {
+      const createdAt: Record<symbol, Date> = {};
+      if (filters.createdFrom) createdAt[Op.gte] = filters.createdFrom;
+      if (filters.createdTo) createdAt[Op.lte] = filters.createdTo;
+      where.createdAt = createdAt;
     }
 
     if (filters.search) {
+      const like = escapeLikePattern(filters.search);
       where[Op.or] = [
-        { name: { [Op.iLike]: `%${filters.search}%` } },
-        { email: { [Op.iLike]: `%${filters.search}%` } },
+        { name: { [Op.iLike]: `%${like}%` } },
+        { email: { [Op.iLike]: `%${like}%` } },
+        { phone: { [Op.iLike]: `%${like}%` } },
       ];
     }
 

@@ -2,7 +2,7 @@ import { escapeLikePattern } from '@modules/search/search.utils';
 import { BaseRepository } from '@core/repository/BaseRepository';
 import { Vendor } from '@database/models/vendor.model';
 import { Op } from 'sequelize';
-import type { VendorStatus } from '@core/constants/statuses';
+import type { PayoutFrequency, VendorEntityType, VendorStatus } from '@core/constants/statuses';
 
 export class VendorsRepository extends BaseRepository<Vendor> {
   constructor() {
@@ -11,8 +11,14 @@ export class VendorsRepository extends BaseRepository<Vendor> {
 
   async findWithFilters(filters: {
     status?: VendorStatus;
+    entityType?: VendorEntityType;
     /** Only vendors whose KYC documents are all verified (those that can sell). */
     kycVerified?: boolean;
+    codEnabled?: boolean;
+    payoutFrequency?: PayoutFrequency;
+    state?: string;
+    createdFrom?: Date;
+    createdTo?: Date;
     search?: string;
     /** Exactly this vendor. */
     id?: string;
@@ -30,8 +36,32 @@ export class VendorsRepository extends BaseRepository<Vendor> {
     if (filters.status) {
       where.status = filters.status;
     }
+
+    if (filters.entityType) {
+      where.entityType = filters.entityType;
+    }
+
     if (filters.kycVerified !== undefined) {
       where.kycVerified = filters.kycVerified;
+    }
+
+    if (filters.codEnabled !== undefined) {
+      where.codEnabled = filters.codEnabled;
+    }
+
+    if (filters.payoutFrequency) {
+      where.payoutFrequency = filters.payoutFrequency;
+    }
+
+    if (filters.state) {
+      where.state = { [Op.iLike]: `%${escapeLikePattern(filters.state)}%` };
+    }
+
+    if (filters.createdFrom || filters.createdTo) {
+      const createdAt: Record<symbol, Date> = {};
+      if (filters.createdFrom) createdAt[Op.gte] = filters.createdFrom;
+      if (filters.createdTo) createdAt[Op.lte] = filters.createdTo;
+      where.createdAt = createdAt;
     }
 
     // Wildcards typed by the user are literal characters, not patterns.
@@ -40,6 +70,9 @@ export class VendorsRepository extends BaseRepository<Vendor> {
       where[Op.or] = [
         { businessName: { [Op.iLike]: `%${like}%` } },
         { slug: { [Op.iLike]: `%${like}%` } },
+        { gstNumber: { [Op.iLike]: `%${like}%` } },
+        { state: { [Op.iLike]: `%${like}%` } },
+        { city: { [Op.iLike]: `%${like}%` } },
       ];
     }
 

@@ -1,3 +1,4 @@
+import { assertBankAccountReady } from '@modules/vendors/vendorBankDetails';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { Payout } from '@database/models/payout.model';
 import { SubOrder } from '@database/models/subOrder.model';
@@ -9,30 +10,26 @@ import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
-import {
-  COMMISSION_STATUS,
-  PAYOUT_STATUS,
-  ORDER_STATUS,
-  RETURN_STATUS,
-  ROLES,
-} from '@core/constants/statuses';
+import { COMMISSION_STATUS, PAYOUT_STATUS, ORDER_STATUS, RETURN_STATUS, ROLES } from '@core/constants/statuses';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { userHasPermission } from '@middleware/rbac.middleware';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { notificationsService } from '@modules/notifications/notifications.service';
-import {
-  findSuperAdminUserIds,
-  findVendorOwnerUserId,
-} from '@modules/notifications/orderNotifications';
+import { findSuperAdminUserIds, findVendorOwnerUserId } from '@modules/notifications/orderNotifications';
 import { logger } from '@core/logger';
-import { Op } from 'sequelize';
+import { Op, type WhereOptions } from 'sequelize';
+import { escapeLikePattern } from '@modules/search/search.utils';
 import { settingsService } from '@modules/settings/settings.service';
 import { fromPaise, roundMoney } from '@modules/pricing/money';
 import { payoutRatesFromSettings, vendorPayoutBreakdown } from '@modules/pricing/vendorPayout';
 import { tds194oCatchUp } from '@modules/pricing/tds194o';
 import { createCommissionInvoiceForPayout } from '@modules/commissions/commissionInvoice.service';
 import { logAudit } from '@modules/audit/audit.service';
-import type { MarkPayoutFailedRequest, MarkPayoutPaidRequest } from './payouts.dto';
+import type {
+  MarkPayoutFailedRequest,
+  MarkPayoutPaidRequest,
+  PayoutListQuery,
+} from './payouts.dto';
 import { vendorNetPayoutPaise } from '@modules/pricing/frozenMoneySql';
 import { gstPeriodOf } from '@modules/pricing/gstPeriod';
 import { subOrdersInReturnWindow, type DeliveredSubOrder } from './returnWindowHold';
@@ -94,10 +91,7 @@ const OPEN_PAYOUT_BLOCKING_RETURN_STATUSES = [
 ] as const;
 
 function payoutReturnWindowCutoff(defaultReturnWindowDays: number): Date {
-  const days =
-    Number.isFinite(defaultReturnWindowDays) && defaultReturnWindowDays > 0
-      ? defaultReturnWindowDays
-      : 7;
+  const days = Number.isFinite(defaultReturnWindowDays) && defaultReturnWindowDays > 0 ? defaultReturnWindowDays : 7;
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 }
 
@@ -137,14 +131,14 @@ function payoutEligibleSubOrderInclude(windowCutoff: Date) {
  * TDS, GST on commission and deductions), not the ledgers' gross net. When the breakdown
  * itself is what failed, the gross net is the best figure there is.
  */
-function failedPayoutAmountPaise(
-  ledgers: CommissionLedger[],
-  rates: ReturnType<typeof payoutRatesFromSettings>,
-): number {
+function failedPayoutAmountPaise(ledgers: CommissionLedger[], rates: ReturnType<typeof payoutRatesFromSettings>): number {
   try {
     return Math.max(0, vendorPayoutBreakdown(ledgers, rates).payoutPaise);
   } catch {
-    return Math.max(0, ledgers.reduce((sum, ledger) => sum + vendorNetPayoutPaise(ledger), 0));
+    return Math.max(
+      0,
+      ledgers.reduce((sum, ledger) => sum + vendorNetPayoutPaise(ledger), 0),
+    );
   }
 }
 
@@ -164,16 +158,38 @@ function deliveredSubOrdersOf(ledgers: CommissionLedger[]): DeliveredSubOrder[] 
 }
 
 export class PayoutsService {
-  async list(query: { page: number; limit: number }, vendorId?: string | null) {
+  async list(query: PayoutListQuery, requesterVendorId?: string | null) {
     const offset = paginationOffset(query.page, query.limit);
+    const where: Record<string | symbol, unknown> = {};
+    const effectiveVendorId = requesterVendorId ?? query.vendorId;
+    if (effectiveVendorId) where.vendorId = effectiveVendorId;
+    if (query.status) where.status = query.status;
+    if (query.paymentMethod) where.paymentMethod = query.paymentMethod;
+    if (query.from || query.to) {
+      where.createdAt = {
+        ...(query.from ? { [Op.gte]: query.from } : {}),
+        ...(query.to ? { [Op.lte]: query.to } : {}),
+      };
+    }
+    if (query.search) {
+      const pattern = `%${escapeLikePattern(query.search)}%`;
+      where[Op.or] = [
+        { '$Vendor.businessName$': { [Op.iLike]: pattern } },
+        { paymentReferenceNumber: { [Op.iLike]: pattern } },
+        sequelize.where(sequelize.cast(sequelize.col('Payout.id'), 'text'), {
+          [Op.iLike]: pattern,
+        }),
+      ];
+    }
     const { rows, count } = await Payout.findAndCountAll({
-      where: vendorId ? { vendorId } : undefined,
+      where: where as WhereOptions<Payout>,
       include: [vendorInclude],
       order: [['createdAt', 'DESC']],
       limit: query.limit,
       offset,
       distinct: true,
       col: 'id',
+      subQuery: false,
     });
     return {
       payouts: rows.map((row) => serializePayout(row)),
@@ -186,9 +202,7 @@ export class PayoutsService {
     actor?: { id: string; vendorId?: string | null; role: { name: string }; roleId?: string } | string | null,
   ) {
     if (typeof actor === 'object' && actor) {
-      const isAdmin =
-        actor.role?.name === ROLES.SUPER_ADMIN ||
-        (await userHasPermission(actor, PERMISSIONS.PAYOUT_MANAGE));
+      const isAdmin = actor.role?.name === ROLES.SUPER_ADMIN || (await userHasPermission(actor, PERMISSIONS.PAYOUT_MANAGE));
       if (!isAdmin) {
         if (!actor.vendorId || actor.vendorId !== vendorId) {
           throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_VENDOR_PAYOUTS);
@@ -260,9 +274,10 @@ export class PayoutsService {
           // A sole proprietor whose sales this year crossed the 194-O(4) limit: TDS on
           // the earlier exempt sales too (catch-up), taken from this payout.
           const vendorRow = await Vendor.findByPk(vendorId, {
-            attributes: ['entityType'],
+            attributes: ['entityType', 'bankDetails'],
             transaction,
           });
+          assertBankAccountReady(vendorRow?.bankDetails);
           const catchUp = await tds194oCatchUp({
             vendorId,
             entityType: vendorRow?.entityType,
@@ -326,10 +341,7 @@ export class PayoutsService {
 
           // The commission on the sales is invoiced; the commission handed back by
           // returns after payout gets its own credit note — never netted into the invoice.
-          for (const commissionTaxablePaise of [
-            breakdown.salesCommissionTaxablePaise,
-            breakdown.returnsCommissionTaxablePaise,
-          ]) {
+          for (const commissionTaxablePaise of [breakdown.salesCommissionTaxablePaise, breakdown.returnsCommissionTaxablePaise]) {
             await createCommissionInvoiceForPayout(
               {
                 vendorId,
@@ -354,8 +366,7 @@ export class PayoutsService {
                 commissionLedgerId: null,
                 vendorId,
                 payoutId: payoutRow.id,
-                taxableAmountPaise:
-                  catchUp.ratePercent > 0 ? Math.round((catchUp.tdsPaise * 100) / catchUp.ratePercent) : 0,
+                taxableAmountPaise: catchUp.ratePercent > 0 ? Math.round((catchUp.tdsPaise * 100) / catchUp.ratePercent) : 0,
                 ratePercent: catchUp.ratePercent,
                 tdsAmountPaise: catchUp.tdsPaise,
                 section: '194O',
@@ -401,10 +412,7 @@ export class PayoutsService {
             saleIdsByRate.set(rate, [...(saleIdsByRate.get(rate) ?? []), row.id]);
           });
           for (const [rate, ids] of saleIdsByRate) {
-            await CommissionLedger.update(
-              { tdsRatePercent: rate },
-              { where: { id: ids }, transaction },
-            );
+            await CommissionLedger.update({ tdsRatePercent: rate }, { where: { id: ids }, transaction });
           }
           return payoutRow;
         });
@@ -498,10 +506,7 @@ export class PayoutsService {
       if (payout.status !== PAYOUT_STATUS.PENDING) {
         throw new ValidationError(ERROR_MESSAGES.PAYOUT_INVALID_TRANSITION);
       }
-      await payout.update(
-        { status: PAYOUT_STATUS.FAILED, failureReason: input.reason, updatedBy: actorId },
-        { transaction },
-      );
+      await payout.update({ status: PAYOUT_STATUS.FAILED, failureReason: input.reason, updatedBy: actorId }, { transaction });
       const undone = await undoFailedPayout(payout.id, actorId, transaction);
       await logAudit({
         actorId,
@@ -537,11 +542,10 @@ export class PayoutsService {
       if (!payout.preparedAt) {
         throw new ValidationError(ERROR_MESSAGES.PAYOUT_INVALID_TRANSITION);
       }
+      const vendor = await Vendor.findByPk(payout.vendorId, { transaction, lock: transaction.LOCK.SHARE });
+      assertBankAccountReady(vendor?.bankDetails);
       const previousFailureReason = payout.failureReason;
-      await payout.update(
-        { status: PAYOUT_STATUS.PENDING, failureReason: null, updatedBy: actorId },
-        { transaction },
-      );
+      await payout.update({ status: PAYOUT_STATUS.PENDING, failureReason: null, updatedBy: actorId }, { transaction });
       await logAudit({
         actorId,
         action: 'PAYOUT_RETRIED',

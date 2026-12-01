@@ -1,6 +1,7 @@
 export type ValidationErrorDetails = {
   fieldErrors: Record<string, string[]>;
   formErrors: string[];
+  pathErrors?: Record<string, string[]>;
 };
 
 function normalizeStringArray(value: unknown): string[] {
@@ -46,7 +47,7 @@ export function normalizeValidationDetails(input: unknown): ValidationErrorDetai
       if (messages.length) fieldErrors[key] = messages;
     }
 
-    return { fieldErrors, formErrors };
+    return { fieldErrors, formErrors, ...(record.pathErrors ? { pathErrors: normalizeFieldMap(record.pathErrors) } : {}) };
   }
 
   return {

@@ -22,6 +22,8 @@ import { User } from '@database/models/user.model';
 import { categorySubtreeSql } from '@core/catalog/categoryTree';
 import type { ReportDefinition, ReportFilters } from '../engine/types';
 import { createSingleShotExportQuery } from '../engine/export/createOffsetExportQuery';
+import { Op } from 'sequelize';
+import { escapeLikePattern } from '@modules/search/search.utils';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { resolveVendorId, sqlReplacements } from './adminFinanceFilters';
 import { couponDiscountCost, couponDiscountCostExport } from './couponDiscountCostReport';
@@ -917,6 +919,11 @@ async function auditLogReport(filters: ReportFilters) {
     createdAt: dateBetween(filters.from, filters.to),
   };
   if (filters.status) where.action = filters.status;
+  if (filters.entityType) where.entityType = filters.entityType;
+  if (filters.actor) {
+    const pattern = `%${escapeLikePattern(filters.actor)}%`;
+    where['$actor.name$'] = { [Op.iLike]: pattern };
+  }
 
   const { rows, total } = await pagedFindAndCount(
     AuditLog,
@@ -955,6 +962,12 @@ async function auditLogExport(
 ) {
   assertReportRange(filters);
   const actionFilter = filters.status ? `AND al.action = :status` : '';
+  const entityTypeFilter = filters.entityType
+    ? `AND al."entityType" = :entityType`
+    : '';
+  const actorFilter = filters.actor
+    ? `AND (u.name ILIKE :actorPattern OR u.email ILIKE :actorPattern)`
+    : '';
   const selectSql = `
     SELECT
       al.id AS id,
@@ -970,12 +983,18 @@ async function auditLogExport(
     WHERE al."deletedAt" IS NULL
       AND al."createdAt" BETWEEN :from AND :to
       ${actionFilter}
+      ${entityTypeFilter}
+      ${actorFilter}
   `;
   const replacements: Record<string, unknown> = {
     from: filters.from,
     to: filters.to,
   };
   if (filters.status) replacements.status = filters.status;
+  if (filters.entityType) replacements.entityType = filters.entityType;
+  if (filters.actor) {
+    replacements.actorPattern = `%${escapeLikePattern(filters.actor)}%`;
+  }
 
   const page = await keysetSqlQuery({
     selectSql,

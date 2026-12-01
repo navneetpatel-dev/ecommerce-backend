@@ -1,3 +1,4 @@
+import { businessNameKey } from '../../src/modules/vendors/vendorBusinessName';
 import { Model, DataTypes, Sequelize, InferAttributes, InferCreationAttributes, CreationOptional } from 'sequelize';
 import {
   VENDOR_ENTITY_TYPE_VALUES,
@@ -13,6 +14,7 @@ import type { ModelRegistry } from './index';
 export class Vendor extends Model<InferAttributes<Vendor>, InferCreationAttributes<Vendor>> {
   declare id: CreationOptional<string>;
   declare businessName: string;
+  declare businessNameKey: string;
   declare slug: string;
   declare gstNumber: string | null;
   declare state: string | null;
@@ -65,6 +67,7 @@ export const initVendorModel = (sequelize: Sequelize) => {
   Vendor.init(
     {
       id: { type: DataTypes.UUID, defaultValue: DataTypes.UUIDV4, primaryKey: true },
+      businessNameKey: { type: DataTypes.STRING(64), allowNull: false, unique: true },
       businessName: { type: DataTypes.STRING, allowNull: false },
       slug: { type: DataTypes.STRING, unique: true, allowNull: false },
       gstNumber: { type: DataTypes.STRING, allowNull: true },
@@ -97,7 +100,17 @@ export const initVendorModel = (sequelize: Sequelize) => {
       updatedAt: DataTypes.DATE,
       deletedAt: DataTypes.DATE,
     },
-    { sequelize, tableName: 'vendors', timestamps: true, paranoid: true },
+    {
+      sequelize,
+      tableName: 'vendors',
+      timestamps: true,
+      paranoid: true,
+      hooks: {
+        beforeValidate: (vendor) => {
+          if (vendor.businessName) vendor.businessNameKey = businessNameKey(vendor.businessName);
+        },
+      },
+    },
   );
   return Vendor;
 };

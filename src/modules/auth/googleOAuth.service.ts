@@ -1,3 +1,5 @@
+import { sequelize } from '@database/models';
+import { stageCreationIntent } from '@modules/notifications/creationIntents';
 import crypto from 'crypto';
 import { env } from '@config/env';
 import { User } from '@database/models/user.model';
@@ -40,9 +42,7 @@ export function isGoogleOAuthConfigured(): boolean {
 export function getGoogleOAuthConfig(): GoogleOAuthConfig | null {
   if (!isGoogleOAuthConfigured()) return null;
   const port = env.PORT;
-  const callbackUrl =
-    env.GOOGLE_CALLBACK_URL?.trim() ||
-    `http://localhost:${port}/api/auth/google/callback`;
+  const callbackUrl = env.GOOGLE_CALLBACK_URL?.trim() || `http://localhost:${port}/api/auth/google/callback`;
   return {
     clientId: env.GOOGLE_CLIENT_ID!.trim(),
     clientSecret: env.GOOGLE_CLIENT_SECRET!.trim(),
@@ -57,11 +57,7 @@ export function createOAuthState(): string {
 export function buildGoogleAuthUrl(state: string): string {
   const config = getGoogleOAuthConfig();
   if (!config) {
-    throw new AppError(
-      ERROR_MESSAGES.OAUTH_GOOGLE_NOT_CONFIGURED,
-      503,
-      ERROR_CODES.OAUTH_NOT_CONFIGURED,
-    );
+    throw new AppError(ERROR_MESSAGES.OAUTH_GOOGLE_NOT_CONFIGURED, 503, ERROR_CODES.OAUTH_NOT_CONFIGURED);
   }
 
   const params = new URLSearchParams({
@@ -80,11 +76,7 @@ export function buildGoogleAuthUrl(state: string): string {
 async function exchangeCodeForAccessToken(code: string): Promise<string> {
   const config = getGoogleOAuthConfig();
   if (!config) {
-    throw new AppError(
-      ERROR_MESSAGES.OAUTH_GOOGLE_NOT_CONFIGURED,
-      503,
-      ERROR_CODES.OAUTH_NOT_CONFIGURED,
-    );
+    throw new AppError(ERROR_MESSAGES.OAUTH_GOOGLE_NOT_CONFIGURED, 503, ERROR_CODES.OAUTH_NOT_CONFIGURED);
   }
 
   const body = new URLSearchParams({
@@ -128,7 +120,7 @@ async function fetchGoogleProfile(accessToken: string): Promise<GoogleUserInfo> 
   return profile;
 }
 
-async function findOrCreateGoogleUser(profile: GoogleUserInfo): Promise<User> {
+export async function findOrCreateGoogleUser(profile: GoogleUserInfo): Promise<User> {
   const byGoogle = await User.findOne({
     where: { googleId: profile.sub },
     include: [{ model: Role, as: 'role' }],
@@ -151,20 +143,33 @@ async function findOrCreateGoogleUser(profile: GoogleUserInfo): Promise<User> {
     // Workspace-provisioned address before confirmation) — never auto-link an unverified Google
     // identity onto an existing password account without proof of control of the original
     // password. Reject explicitly rather than silently granting a second login path in.
-    if (profile.email_verified === false) {
+    if (profile.email_verified !== true) {
       throw new ValidationError({ oauth: [ERROR_MESSAGES.OAUTH_GOOGLE_EMAIL_UNVERIFIED] });
     }
-    await existing.update({
-      googleId: profile.sub,
-      emailVerified: profile.email_verified ?? existing.emailVerified,
-      avatarUrl: existing.avatarUrl || profile.picture || null,
-      name: existing.name || profile.name || email.split('@')[0] || 'User',
+    return sequelize.transaction(async (transaction) => {
+      const linked = await User.findByPk(existing.id, {
+        include: [{ model: Role, as: 'role' }],
+        transaction,
+        lock: { level: transaction.LOCK.UPDATE, of: User },
+      });
+      if (!linked || linked.status !== USER_STATUS.ACTIVE) throw new ForbiddenError(ERROR_MESSAGES.ACCOUNT_BLOCKED);
+      if (linked.googleId && linked.googleId !== profile.sub)
+        throw new ValidationError({ oauth: ['This account is linked to a different Google identity'] });
+      const verifying = !linked.emailVerified && profile.email_verified === true;
+      await linked.update(
+        {
+          googleId: profile.sub,
+          emailVerified: profile.email_verified ?? linked.emailVerified,
+          avatarUrl: linked.avatarUrl || profile.picture || null,
+          name: linked.name || profile.name || email.split('@')[0] || 'User',
+          credentialVersion: (linked.credentialVersion ?? 0) + 1,
+          ...(verifying ? { emailVerificationVersion: (linked.emailVerificationVersion ?? 0) + 1 } : {}),
+        },
+        { transaction },
+      );
+      if (verifying) await stageCreationIntent(linked, 'welcome', transaction);
+      return linked;
     });
-    const linked = await repo.findByEmail(email);
-    if (!linked) {
-      throw new AppError(ERROR_MESSAGES.INTERNAL_ERROR, 500, ERROR_CODES.INTERNAL_ERROR);
-    }
-    return linked;
   }
 
   if (existing?.deletedAt) {
@@ -178,7 +183,7 @@ async function findOrCreateGoogleUser(profile: GoogleUserInfo): Promise<User> {
   // control (no account exists here yet) could create a real, immediately-usable account tied to
   // that email — permanently squatting it, since register()'s EMAIL_ALREADY_REGISTERED check
   // fires regardless of verification state and the real owner could never register afterward.
-  if (profile.email_verified === false) {
+  if (profile.email_verified !== true) {
     throw new ValidationError({
       oauth: [ERROR_MESSAGES.OAUTH_GOOGLE_EMAIL_UNVERIFIED_NEW_ACCOUNT],
     });
@@ -189,19 +194,26 @@ async function findOrCreateGoogleUser(profile: GoogleUserInfo): Promise<User> {
     throw new AppError('Default role not found', 500, ERROR_CODES.CONFIG_ERROR);
   }
 
-  return User.create({
-    email,
-    passwordHash: null,
-    googleId: profile.sub,
-    name: profile.name?.trim() || email.split('@')[0] || 'User',
-    phone: null,
-    status: USER_STATUS.ACTIVE,
-    roleId: customerRole.id,
-    vendorId: null,
-    emailVerified: profile.email_verified ?? true,
-    emailMarketingConsent: false,
-    emailSuppressed: false,
-    avatarUrl: profile.picture ?? null,
+  return sequelize.transaction(async (transaction) => {
+    const created = await User.create(
+      {
+        email,
+        passwordHash: null,
+        googleId: profile.sub,
+        name: profile.name?.trim() || email.split('@')[0] || 'User',
+        phone: null,
+        status: USER_STATUS.ACTIVE,
+        roleId: customerRole.id,
+        vendorId: null,
+        emailVerified: profile.email_verified ?? true,
+        emailMarketingConsent: false,
+        emailSuppressed: false,
+        avatarUrl: profile.picture ?? null,
+      },
+      { transaction },
+    );
+    await stageCreationIntent(created, 'welcome', transaction);
+    return created;
   });
 }
 

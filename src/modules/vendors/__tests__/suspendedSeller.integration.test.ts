@@ -19,26 +19,37 @@ describe('a suspended seller', { skip: SKIP_ON_DEV_DB }, () => {
   before(async () => {
     world = await startCatalogWorld();
     await rows('UPDATE users SET "passwordHash" = :hash, "emailVerified" = true WHERE id = :id RETURNING id', {
-      hash: await bcrypt.hash(PASSWORD, 4), id: world.a.owner.id,
+      hash: await bcrypt.hash(PASSWORD, 4),
+      id: world.a.owner.id,
     });
     const sold = await world.liveProduct(world.a);
     await world.call('POST', '/cart/items', world.customer, { variantId: sold.variantId, quantity: 1 });
     orderId = world.expectStatus(
-      await world.call('POST', '/checkout', world.customer,
-        { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': unique() }),
-      201, 'order',
+      await world.call(
+        'POST',
+        '/checkout',
+        world.customer,
+        { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' },
+        { 'idempotency-key': unique() },
+      ),
+      201,
+      'order',
     ).data.orderId;
     waiting = await world.draftProduct(world.a);
     world.expectStatus(await world.call('POST', `/products/${waiting.id}/submit`, world.a.owner), 200, 'submit');
     const session = await fetch(`${world.base}/auth/login`, {
-      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: world.a.owner.email, password: PASSWORD }),
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: world.a.owner.email, password: PASSWORD }),
     });
     assert.equal(session.status, 200);
     refreshToken = decodeURIComponent(/refreshToken=([^;]+)/i.exec(session.headers.get('set-cookie') ?? '')![1]!);
     // A request before the suspension, so any cached standing must be dropped by it.
     world.expectStatus(await world.call('GET', '/auth/me', world.a.owner), 200, 'me');
     world.expectStatus(
-      await world.call('PATCH', `/vendors/${world.a.id}/suspend`, world.admin, { reason: 'Counterfeit goods reported' }), 200, 'suspend',
+      await world.call('PATCH', `/vendors/${world.a.id}/suspend`, world.admin, { reason: 'Counterfeit goods reported' }),
+      200,
+      'suspend',
     );
   });
   after(async () => {
@@ -76,7 +87,11 @@ describe('a suspended seller', { skip: SKIP_ON_DEV_DB }, () => {
     for (const [method, path, body] of [
       ['GET', '/auth/me', undefined],
       ['POST', '/products', { categoryId: (await world.category()).id, name: `Late ${unique()}`, description: 'x', basePrice: 10 }],
-      ['PATCH', `/inventory/variants/${(await rows<{ id: string }>('SELECT id FROM product_variants WHERE "productId" = :id', { id: waiting.id }))[0]!.id}/stock`, { stock: 1, expectedStock: 10 }],
+      [
+        'PATCH',
+        `/inventory/variants/${(await rows<{ id: string }>('SELECT id FROM product_variants WHERE "productId" = :id', { id: waiting.id }))[0]!.id}/stock`,
+        { stock: 1, expectedStock: 10 },
+      ],
     ] as const) {
       const reply = await world.call(method, path, world.a.owner, body);
       assert.equal(reply.status, 401, `${path}: ${reply.text}`);
@@ -92,12 +107,16 @@ describe('a suspended seller', { skip: SKIP_ON_DEV_DB }, () => {
     assert.match(approve.error.message, /suspended/i);
   });
 
-  it("leaves their open orders to the platform, which the order view points out", async () => {
+  it('leaves their open orders to the platform, which the order view points out', async () => {
     const view = async (who = world.admin) => world.expectStatus(await world.call('GET', `/orders/${orderId}`, who), 200, 'order').data;
     const [part] = (await view()).subOrders as Json[];
     assert.equal(part.sellerSuspended, true);
     assert.equal((await view(world.customer)).subOrders[0].sellerSuspended, undefined, "not the buyer's business");
-    world.expectStatus(await world.call('PATCH', `/suborders/${part.id}/status`, world.admin, { status: 'SHIPPED', trackingId: 'PLATFORM-1' }), 200, 'ship');
+    world.expectStatus(
+      await world.call('PATCH', `/suborders/${part.id}/status`, world.admin, { status: 'SHIPPED', trackingId: `PLATFORM-${unique()}` }),
+      200,
+      'ship',
+    );
     assert.equal((await view()).subOrders[0].status, 'SHIPPED');
   });
 

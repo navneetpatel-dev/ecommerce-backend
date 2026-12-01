@@ -1,3 +1,4 @@
+import { prepareCreationIntent } from './prepareCreationIntent';
 import { Op } from 'sequelize';
 import { NotificationLog } from '@database/models/notificationLog.model';
 import { User } from '@database/models/user.model';
@@ -27,11 +28,16 @@ export async function sweepStaleEmails(now: Date = new Date()): Promise<{ requeu
   const horizon = new Date(now.getTime() - STALE_AFTER_MS);
 
   const [expired] = await NotificationLog.update(
-    { status: NOTIFICATION_STATUS.FAILED, error: 'Expired before it could be delivered' },
+    { status: NOTIFICATION_STATUS.FAILED, errorCategory: 'EXPIRED', error: 'Expired before it could be delivered' },
     { where: { status: NOTIFICATION_STATUS.PENDING, sendingAt: null, createdAt: { [Op.lt]: horizon } } },
   );
   await NotificationLog.update(
-    { status: NOTIFICATION_STATUS.FAILED, errorCategory: 'UNCERTAIN', error: 'The send started and never reported back; check and resend if needed', sendingAt: null },
+    {
+      status: NOTIFICATION_STATUS.FAILED,
+      errorCategory: 'UNCERTAIN',
+      error: 'The send started and never reported back; check and resend if needed',
+      sendingAt: null,
+    },
     { where: { status: NOTIFICATION_STATUS.PENDING, sendingAt: { [Op.lt]: new Date(now.getTime() - IN_FLIGHT_WINDOW_MS) } } },
   );
 
@@ -42,7 +48,11 @@ export async function sweepStaleEmails(now: Date = new Date()): Promise<{ requeu
       createdAt: { [Op.gte]: horizon },
       [Op.or]: [
         { status: NOTIFICATION_STATUS.PENDING, sendingAt: null, updatedAt: { [Op.lt]: stale } },
-        { status: NOTIFICATION_STATUS.FAILED, errorCategory: { [Op.or]: [null, 'TEMPORARY'] }, updatedAt: { [Op.lt]: transientRetryAfter } },
+        {
+          status: NOTIFICATION_STATUS.FAILED,
+          errorCategory: { [Op.or]: [null, 'TEMPORARY'] },
+          updatedAt: { [Op.lt]: transientRetryAfter },
+        },
       ],
     },
     order: [['createdAt', 'ASC']],
@@ -53,7 +63,11 @@ export async function sweepStaleEmails(now: Date = new Date()): Promise<{ requeu
   for (const log of candidates) {
     // Rows from before failures were categorised are judged by their message.
     if (log.status === NOTIFICATION_STATUS.FAILED && !log.errorCategory && !TRANSIENT_ERROR.test(log.error ?? '')) continue;
-    const saved = log.payload as { templateData?: EmailTemplateData; urgency?: 'transactional' | 'marketing'; attachments?: EmailAttachmentSpec[] };
+    const saved = log.payload as {
+      templateData?: EmailTemplateData;
+      urgency?: 'transactional' | 'marketing';
+      attachments?: EmailAttachmentSpec[];
+    };
     const attempt = log.attempts + 1;
     await log.update({ status: NOTIFICATION_STATUS.PENDING, error: null, errorCategory: null, sendingAt: null, attempts: attempt });
     const queued = await addEmailJob(
@@ -83,15 +97,35 @@ export async function sweepStaleEmails(now: Date = new Date()): Promise<{ requeu
 export async function resendNotification(logId: string, actorId: string): Promise<NotificationLog> {
   const log = await NotificationLog.findByPk(logId);
   if (!log) throw new NotFoundError('Notification');
-  if (log.status === NOTIFICATION_STATUS.SENT) throw new ValidationError({ status: ['This email was already delivered'] });
+  if (log.status === NOTIFICATION_STATUS.SENT) throw new ValidationError({ status: ['This email was already accepted by the provider'] });
   if (!log.payload) throw new ValidationError({ status: ['This email has nothing saved to resend (it predates resending)'] });
 
-  const saved = log.payload as { templateData?: EmailTemplateData; urgency?: 'transactional' | 'marketing'; attachments?: EmailAttachmentSpec[] };
+  const intent = log.payload.creationIntent as { action: string; requestedAt: number } | undefined;
+  if (intent && !['setup', 'reset', 'verification'].includes(intent.action) && log.errorCategory === 'EXPIRED') {
+    // A deliberate retry may refresh advisory mail; credential links always require a new version.
+    await log.update({ payload: { ...log.payload, creationIntent: { ...intent, requestedAt: Date.now() } } });
+  }
+  if (log.payload.creationIntent && (await prepareCreationIntent(log.id)) === null)
+    throw new ValidationError({
+      status: ['This onboarding email is expired or superseded. Request a fresh invitation from the user details.'],
+    });
+  const saved = log.payload as {
+    templateData?: EmailTemplateData;
+    urgency?: 'transactional' | 'marketing';
+    attachments?: EmailAttachmentSpec[];
+  };
   const address = log.recipientEmail ?? (log.userId ? (await User.findByPk(log.userId, { attributes: ['email'] }))?.email : null);
   if (address) await clearSuppression(address);
 
   const attempt = log.attempts + 1;
-  await log.update({ status: NOTIFICATION_STATUS.PENDING, error: null, errorCategory: null, sendingAt: null, attempts: attempt, updatedBy: actorId });
+  await log.update({
+    status: NOTIFICATION_STATUS.PENDING,
+    error: null,
+    errorCategory: null,
+    sendingAt: null,
+    attempts: attempt,
+    updatedBy: actorId,
+  });
   const queued = await addEmailJob(
     {
       notificationLogId: log.id,
@@ -148,10 +182,7 @@ function buildBulkResendWhere(params: BulkResendParams, includePayloadFilter: bo
   const stuckCutoff = new Date(Date.now() - 15 * 60 * 1000);
   const statusCondition = params.includeStuckPending
     ? {
-        [Op.or]: [
-          { status: NOTIFICATION_STATUS.FAILED },
-          { status: NOTIFICATION_STATUS.PENDING, createdAt: { [Op.lt]: stuckCutoff } },
-        ],
+        [Op.or]: [{ status: NOTIFICATION_STATUS.FAILED }, { status: NOTIFICATION_STATUS.PENDING, createdAt: { [Op.lt]: stuckCutoff } }],
       }
     : { status: NOTIFICATION_STATUS.FAILED };
 
@@ -166,9 +197,7 @@ function buildBulkResendWhere(params: BulkResendParams, includePayloadFilter: bo
   return where;
 }
 
-export async function previewBulkResendNotifications(
-  params: BulkResendParams = {},
-): Promise<BulkResendPreview> {
+export async function previewBulkResendNotifications(params: BulkResendParams = {}): Promise<BulkResendPreview> {
   const eligibleWhere = buildBulkResendWhere(params, true);
   const noPayloadWhere = {
     ...buildBulkResendWhere(params, false),
@@ -238,10 +267,7 @@ export async function previewBulkResendNotifications(
   };
 }
 
-export async function bulkResendNotifications(
-  actorId: string,
-  params: BulkResendParams = {},
-): Promise<BulkResendResult> {
+export async function bulkResendNotifications(actorId: string, params: BulkResendParams = {}): Promise<BulkResendResult> {
   const where = buildBulkResendWhere(params, true);
 
   const rows = await NotificationLog.findAll({
@@ -257,9 +283,7 @@ export async function bulkResendNotifications(
 
   for (let i = 0; i < rows.length; i += 20) {
     const chunk = rows.slice(i, i + 20);
-    const settled = await Promise.allSettled(
-      chunk.map((row) => resendNotification(row.id, actorId)),
-    );
+    const settled = await Promise.allSettled(chunk.map((row) => resendNotification(row.id, actorId)));
     for (const res of settled) {
       if (res.status === 'fulfilled') {
         requeued += 1;

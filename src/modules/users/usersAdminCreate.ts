@@ -1,6 +1,12 @@
+import { restorationRoleId } from '@modules/auth/accountRestoration';
+import { stageCreationIntent } from '@modules/notifications/creationIntents';
+import { addressesRepository } from './addresses.repository';
+import { roleNameOf } from '@utils/userRole';
+
+import { invalidateBlockedUserCache } from '@middleware/auth.middleware';
 import bcrypt from 'bcrypt';
 import { Op, type Transaction } from 'sequelize';
-import { env } from '@config/env';
+
 import { ROLES, USER_STATUS } from '@core/constants/statuses';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { AppError } from '@core/errors/AppError';
@@ -11,19 +17,15 @@ import { Address } from '@database/models/address.model';
 import { NotificationLog } from '@database/models/notificationLog.model';
 import { Role } from '@database/models/role.model';
 import { User } from '@database/models/user.model';
-import { Vendor } from '@database/models/vendor.model';
 import { logAudit } from '@modules/audit/audit.service';
 import { authRepository } from '@modules/auth/auth.repository';
-import { emailVerifyActionUrl } from '@modules/auth/emailVerifyLink';
-import { signPasswordResetToken } from '@modules/auth/passwordResetToken';
-import { notifyWelcome } from '@modules/notifications/events/accountEvents';
-import { notificationsService } from '@modules/notifications/notifications.service';
+
 import type { AdminCreateUserRequest } from './users.dto';
-import { usersRepository } from './users.repository';
 
 export type UserLastInvite = {
   type: string;
   status: string;
+  errorCategory: string | null;
   sentAt: Date | null;
   createdAt: Date;
 } | null;
@@ -35,18 +37,39 @@ export async function fetchLastInviteForUser(userId: string): Promise<UserLastIn
       type: { [Op.in]: ['ADMIN_USER_INVITE', 'ADMIN_VENDOR_OWNER_INVITE', 'EMAIL_VERIFICATION'] },
     },
     order: [['createdAt', 'DESC']],
-    attributes: ['type', 'status', 'sentAt', 'createdAt'],
+    attributes: ['type', 'status', 'sentAt', 'createdAt', 'errorCategory'],
   });
   if (!row) return null;
   return {
     type: row.type,
     status: row.status,
+    errorCategory: row.errorCategory ?? null,
     sentAt: row.sentAt ?? null,
     createdAt: row.createdAt,
   };
 }
 
-export async function createUserByAdmin(actorId: string, data: AdminCreateUserRequest): Promise<string> {
+export type AdminCreatedUser = {
+  id: string;
+  email: string;
+  name: string;
+  phone: string | null;
+  role: string | null;
+  status: string | null;
+  vendorId: string | null;
+  emailVerified: boolean;
+  mustChangePassword: boolean;
+  hasPassword: boolean;
+  emailMarketingConsent: boolean;
+  createdBy: string | null;
+  createdAt: Date;
+  creation: { outcome: 'CREATED' | 'RESTORED'; notification: { id: string; state: string } };
+};
+export async function createUserByAdminWithOutcome(
+  actorId: string,
+  data: AdminCreateUserRequest,
+  transaction?: Transaction,
+): Promise<{ id: string; user: AdminCreatedUser }> {
   const existing = await authRepository.findByEmailIncludingDeleted(data.email);
   if (existing && !existing.deletedAt) {
     throw new ValidationError({ email: [ERROR_MESSAGES.EMAIL_ALREADY_REGISTERED] });
@@ -73,29 +96,43 @@ export async function createUserByAdmin(actorId: string, data: AdminCreateUserRe
   const passwordHash = isPasswordMode && data.password ? await bcrypt.hash(data.password, 12) : null;
   const emailVerified = isPasswordMode ? Boolean(data.emailVerified) : false;
   const mustChangePassword = isPasswordMode ? (data.mustChangePassword ?? true) : false;
-  const isRestore = Boolean(existing?.deletedAt);
 
-  const created = await sequelize.transaction(async (t: Transaction) => {
+  const create = async (t: Transaction) => {
+    const existing = await authRepository.findByEmailIncludingDeleted(data.email, {
+      transaction: t,
+      lock: { level: t.LOCK.UPDATE, of: User },
+    });
+    if (existing && !existing.deletedAt) throw new ValidationError({ email: [ERROR_MESSAGES.EMAIL_ALREADY_REGISTERED] });
+    if (existing?.status === USER_STATUS.BLOCKED)
+      throw new ValidationError({ email: ['This email belongs to a blocked account and cannot be restored'] });
+    if (existing?.deletedAt && !data.restoreIfDeleted)
+      throw new AppError('Enable restore to reactivate this previously deleted account.', 422, 'DELETED_ACCOUNT_EXISTS');
+    const isRestore = Boolean(existing?.deletedAt);
+    const restoredRoleId = existing?.deletedAt ? await restorationRoleId(existing, t) : customerRole.id;
     let user: User;
     if (existing && existing.deletedAt) {
       await existing.restore({ transaction: t });
       await existing.update(
         {
           name: data.name,
-          phone: data.phone ?? null,
+          ...(data.phone !== undefined ? { phone: data.phone || null } : {}),
           passwordHash,
-          roleId: existing.vendorId ? existing.roleId : customerRole.id,
+          roleId: restoredRoleId,
           status: USER_STATUS.ACTIVE,
           emailVerified,
           mustChangePassword,
           inviteRevokedAt: null,
-          emailMarketingConsent: Boolean(data.emailMarketingConsent),
+          credentialVersion: (existing.credentialVersion ?? 0) + 1,
+          sessionVersion: (existing.sessionVersion ?? 0) + 1,
+          emailVerificationVersion: (existing.emailVerificationVersion ?? 0) + 1,
+          ...(data.emailMarketingConsent !== undefined ? { emailMarketingConsent: data.emailMarketingConsent } : {}),
           deletedBy: null,
           updatedBy: actorId,
         },
         { transaction: t },
       );
-      await authRepository.deleteRefreshTokensByUser(existing.id);
+      await authRepository.deleteRefreshTokensByUser(existing.id, { transaction: t });
+      t.afterCommit(() => invalidateBlockedUserCache(existing.id));
       user = existing;
     } else {
       user = await User.create(
@@ -117,6 +154,7 @@ export async function createUserByAdmin(actorId: string, data: AdminCreateUserRe
     }
 
     if (data.initialAddress) {
+      await addressesRepository.clearDefaultsForUser(user.id, { transaction: t });
       await Address.create(
         {
           userId: user.id,
@@ -137,6 +175,9 @@ export async function createUserByAdmin(actorId: string, data: AdminCreateUserRe
       );
     }
 
+    const notification = await stageCreationIntent(user, isPasswordMode ? (emailVerified ? 'welcome' : 'verification') : 'setup', t, {
+      actorId,
+    });
     await logAudit({
       actorId,
       action: isRestore ? 'USER_RESTORED_BY_ADMIN' : 'USER_CREATED_BY_ADMIN',
@@ -145,7 +186,7 @@ export async function createUserByAdmin(actorId: string, data: AdminCreateUserRe
       metadata: {
         email: user.email,
         name: user.name,
-        role: ROLES.CUSTOMER,
+        role: user.vendorId ? roleNameOf(user) : ROLES.CUSTOMER,
         onboardingMode: data.onboardingMode,
         emailVerified,
         mustChangePassword,
@@ -155,96 +196,33 @@ export async function createUserByAdmin(actorId: string, data: AdminCreateUserRe
       transaction: t,
     });
 
-    return user;
-  });
+    return {
+      id: user.id,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        phone: user.phone ?? null,
+        role: user.vendorId ? roleNameOf(user) : ROLES.CUSTOMER,
+        status: USER_STATUS.ACTIVE,
+        vendorId: user.vendorId ?? null,
+        emailVerified,
+        mustChangePassword,
+        hasPassword: Boolean(passwordHash),
+        emailMarketingConsent: Boolean(user.emailMarketingConsent),
+        createdBy: user.createdBy ?? actorId,
+        createdAt: user.createdAt,
+        creation: { outcome: isRestore ? ('RESTORED' as const) : ('CREATED' as const), notification },
+      },
+    };
+  };
 
-  if (!isPasswordMode) {
-    const token = signPasswordResetToken({ id: created.id, passwordHash: null, inviteRevokedAt: null });
-    const actionUrl = `${env.CLIENT_URL}/reset-password?token=${encodeURIComponent(token)}`;
-    void notificationsService.sendAdminUserInvite(created.id, { actionUrl, name: created.name });
-  } else if (!emailVerified) {
-    void notificationsService.sendEmailVerification(created.id, {
-      actionUrl: emailVerifyActionUrl(created.id),
-    });
-  } else {
-    void notifyWelcome(created.id, created.name);
-  }
-
-  return created.id;
+  return transaction ? create(transaction) : sequelize.transaction(create);
 }
 
-export async function resendUserInviteByAdmin(userId: string, actorId: string) {
-  const user = await usersRepository.findById(userId);
-  if (!user) throw new NotFoundError('User');
-  if (user.status === USER_STATUS.BLOCKED) {
-    throw new ValidationError('Cannot send setup or verification email to a blocked user');
-  }
-
-  let kind: 'SETUP' | 'VERIFICATION';
-  if (!user.passwordHash && !user.googleId) {
-    if (user.inviteRevokedAt) {
-      await user.update({ inviteRevokedAt: null, updatedBy: actorId });
-    }
-    const token = signPasswordResetToken({ id: user.id, passwordHash: null, inviteRevokedAt: null });
-    const actionUrl = `${env.CLIENT_URL}/reset-password?token=${encodeURIComponent(token)}`;
-    if (user.vendorId) {
-      const vendor = await Vendor.findByPk(user.vendorId, { attributes: ['id', 'businessName'] });
-      await notificationsService.sendAdminVendorOwnerInvite(
-        user.id,
-        user.vendorId,
-        { actionUrl, name: user.name, businessName: vendor?.businessName ?? 'your store' },
-        { strict: true },
-      );
-    } else {
-      await notificationsService.sendAdminUserInvite(user.id, { actionUrl, name: user.name }, { strict: true });
-    }
-    kind = 'SETUP';
-  } else if (!user.emailVerified) {
-    await notificationsService.sendEmailVerification(
-      user.id,
-      { actionUrl: emailVerifyActionUrl(user.id) },
-      { strict: true, resend: true },
-    );
-    kind = 'VERIFICATION';
-  } else {
-    throw new ValidationError('User already has a password and verified email');
-  }
-
-  await logAudit({
-    actorId,
-    action: 'USER_INVITE_RESENT',
-    entityType: 'User',
-    entityId: user.id,
-    metadata: {
-      email: user.email,
-      kind,
-      ...(user.vendorId ? { vendorId: user.vendorId } : {}),
-    },
-  });
-
-  return { kind };
+/** Compatibility entry point for internal callers that only need the ID. */
+export async function createUserByAdmin(actorId: string, data: AdminCreateUserRequest): Promise<string> {
+  return (await createUserByAdminWithOutcome(actorId, data)).id;
 }
 
-export async function revokeUserInviteByAdmin(userId: string, actorId: string) {
-  const user = await usersRepository.findById(userId);
-  if (!user) throw new NotFoundError('User');
-  if (user.passwordHash) {
-    throw new ValidationError('User has already set a password; there is no pending setup invite to revoke');
-  }
-
-  const revokedAt = new Date();
-  await user.update({ inviteRevokedAt: revokedAt, updatedBy: actorId });
-  await logAudit({
-    actorId,
-    action: 'USER_INVITE_REVOKED',
-    entityType: 'User',
-    entityId: user.id,
-    metadata: {
-      email: user.email,
-      revokedAt: revokedAt.toISOString(),
-      ...(user.vendorId ? { vendorId: user.vendorId } : {}),
-    },
-  });
-
-  return { revokedAt };
-}
+export { resendUserInviteByAdmin, revokeUserInviteByAdmin } from './usersAdminInvites';

@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { DocumentRequirement } from '@database/models/documentRequirement.model';
 import { Category } from '@database/models/category.model';
 import { VendorDocument } from '@database/models/vendorDocument.model';
@@ -22,9 +22,7 @@ const UNIVERSAL_BASE_TYPES: VendorDocumentType[] = [
 ];
 
 /** Walk parentId chain so child categories inherit food/regulated requirements. */
-export async function expandCategoryIdsWithAncestors(
-  categoryIds: string[],
-): Promise<string[]> {
+export async function expandCategoryIdsWithAncestors(categoryIds: string[], transaction?: Transaction): Promise<string[]> {
   const ids = new Set(categoryIds.filter(Boolean));
   if (ids.size === 0) return [];
 
@@ -33,6 +31,7 @@ export async function expandCategoryIdsWithAncestors(
     const parents = await Category.findAll({
       where: { id: { [Op.in]: frontier } },
       attributes: ['id', 'parentId'],
+      transaction,
     });
     frontier = [];
     for (const row of parents) {
@@ -53,12 +52,11 @@ export async function expandCategoryIdsWithAncestors(
 export async function resolveRequiredDocuments(
   entityType: VendorEntityType | null | undefined,
   selectedCategoryIds: string[] = [],
+  transaction?: Transaction,
 ): Promise<VendorDocumentType[]> {
-  const categoryIds = await expandCategoryIdsWithAncestors(selectedCategoryIds);
+  const categoryIds = await expandCategoryIdsWithAncestors(selectedCategoryIds, transaction);
 
-  const orClauses: Record<string, unknown>[] = [
-    { entityType: null, categoryId: null },
-  ];
+  const orClauses: Record<string, unknown>[] = [{ entityType: null, categoryId: null }];
   if (entityType) {
     orClauses.push({ entityType, categoryId: null });
   }
@@ -72,6 +70,7 @@ export async function resolveRequiredDocuments(
       [Op.or]: orClauses,
     },
     attributes: ['documentType'],
+    transaction,
   });
 
   const types = new Set<VendorDocumentType>(rows.map((row) => row.documentType));
@@ -98,6 +97,7 @@ export async function buildKycChecklist(
   vendorId: string,
   entityType: VendorEntityType | null | undefined,
   categoryIds?: string[],
+  transaction?: Transaction,
 ): Promise<{
   requiredDocumentTypes: VendorDocumentType[];
   items: KycChecklistItem[];
@@ -108,12 +108,13 @@ export async function buildKycChecklist(
     const links = await VendorCategory.findAll({
       where: { vendorId },
       attributes: ['categoryId'],
+      transaction,
     });
     selectedCategoryIds = links.map((link) => link.categoryId);
   }
 
-  const requiredDocumentTypes = await resolveRequiredDocuments(entityType, selectedCategoryIds);
-  const documents = await VendorDocument.findAll({ where: { vendorId } });
+  const requiredDocumentTypes = await resolveRequiredDocuments(entityType, selectedCategoryIds, transaction);
+  const documents = await VendorDocument.findAll({ where: { vendorId }, transaction });
   const byType = new Map(documents.map((doc) => [doc.type, doc]));
 
   const items: KycChecklistItem[] = requiredDocumentTypes.map((documentType) => {

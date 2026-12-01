@@ -65,6 +65,10 @@ export class OrdersRepository extends BaseRepository<Order> {
   async findSummaryWithFilters(filters: {
     userId?: string;
     status?: string;
+    paymentStatus?: string;
+    paymentMethod?: string;
+    createdFrom?: Date;
+    createdTo?: Date;
     search?: string;
     limit: number;
     offset: number;
@@ -77,6 +81,21 @@ export class OrdersRepository extends BaseRepository<Order> {
 
     if (filters.status) {
       where.status = filters.status;
+    }
+
+    if (filters.paymentStatus) {
+      where.paymentStatus = filters.paymentStatus;
+    }
+
+    if (filters.paymentMethod) {
+      where.paymentMethod = filters.paymentMethod;
+    }
+
+    if (filters.createdFrom || filters.createdTo) {
+      const createdAt: Record<symbol, Date> = {};
+      if (filters.createdFrom) createdAt[Op.gte] = filters.createdFrom;
+      if (filters.createdTo) createdAt[Op.lte] = filters.createdTo;
+      where.createdAt = createdAt;
     }
 
     if (filters.search?.trim()) {

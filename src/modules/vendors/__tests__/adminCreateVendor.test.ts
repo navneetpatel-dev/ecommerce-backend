@@ -1,5 +1,6 @@
+import { NotificationLog } from '@database/models/notificationLog.model';
 import assert from 'node:assert/strict';
-import { afterEach, describe, it, mock } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { sequelize } from '@database/models';
 import { Role } from '@database/models/role.model';
 import { User } from '@database/models/user.model';
@@ -27,6 +28,9 @@ const CAT_ID = '11111111-1111-4111-8111-111111111111';
 const USER_ID = '22222222-2222-4222-8222-222222222222';
 
 describe('AdminCreateVendor', () => {
+  beforeEach(() => {
+    mock.method(NotificationLog, 'create', async (values: Record<string, unknown>) => values as unknown as NotificationLog);
+  });
   afterEach(() => {
     mock.restoreAll();
   });
@@ -53,9 +57,11 @@ describe('AdminCreateVendor', () => {
   });
 
   it('links EXISTING_USER customer, sets createdBy, and logs VENDOR_CREATED_ON_BEHALF', async () => {
-    mock.method(sequelize, 'transaction', async (cb: (t: unknown) => Promise<unknown>) => cb({}));
+    mock.method(sequelize, 'transaction', async (cb: (t: unknown) => Promise<unknown>) =>
+      cb({ LOCK: { UPDATE: 'UPDATE' }, afterCommit: (callback: () => void) => callback() }),
+    );
     mock.method(vendorsRepository, 'findBySlug', async () => null);
-    mock.method(Category, 'findAll', async () => [{ id: CAT_ID }] as unknown as Category[]);
+    mock.method(Category, 'findAll', async () => [{ id: CAT_ID, parentId: null, status: 'ACTIVE' }] as unknown as Category[]);
     mock.method(Category, 'findByPk', async () => ({ id: CAT_ID, parentId: null }) as unknown as Category);
     mock.method(sequelize, 'query', async () => []);
     mock.method(Role, 'findOne', async () => ({ id: 'role-owner', name: ROLES.VENDOR_OWNER }) as unknown as Role);
@@ -71,34 +77,49 @@ describe('AdminCreateVendor', () => {
         status: values.status,
       } as never;
     });
-    mock.method(Vendor, 'findByPk', async () => ({
-      id: 'vendor-999',
-      entityType: VENDOR_ENTITY_TYPE.SOLE_PROPRIETORSHIP,
-      kycVerified: false,
-      update: async () => undefined,
-    }) as never);
-    mock.method(vendorsRepository, 'findById', async () => ({
-      id: 'vendor-999',
-      entityType: VENDOR_ENTITY_TYPE.SOLE_PROPRIETORSHIP,
-      kycVerified: false,
-      update: async () => undefined,
-    }) as never);
+    mock.method(
+      Vendor,
+      'findByPk',
+      async () =>
+        ({
+          id: 'vendor-999',
+          entityType: VENDOR_ENTITY_TYPE.SOLE_PROPRIETORSHIP,
+          kycVerified: false,
+          update: async () => undefined,
+        }) as never,
+    );
+    mock.method(
+      vendorsRepository,
+      'findById',
+      async () =>
+        ({
+          id: 'vendor-999',
+          entityType: VENDOR_ENTITY_TYPE.SOLE_PROPRIETORSHIP,
+          kycVerified: false,
+          update: async () => undefined,
+        }) as never,
+    );
     mock.method(vendorsRepository, 'update', async () => [1] as never);
     mock.method(VendorCategory, 'destroy', async () => 0);
     mock.method(VendorCategory, 'bulkCreate', async () => []);
 
     let userUpdated: Record<string, unknown> | undefined;
-    mock.method(User, 'findByPk', async () => ({
-      id: USER_ID,
-      email: 'aarav@example.com',
-      name: 'Aarav Mehta',
-      status: USER_STATUS.ACTIVE,
-      vendorId: null,
-      role: { name: ROLES.CUSTOMER },
-      update: async (vals: Record<string, unknown>) => {
-        userUpdated = vals;
-      },
-    }) as unknown as User);
+    mock.method(
+      User,
+      'findByPk',
+      async () =>
+        ({
+          id: USER_ID,
+          email: 'aarav@example.com',
+          name: 'Aarav Mehta',
+          status: USER_STATUS.ACTIVE,
+          vendorId: null,
+          role: { name: ROLES.CUSTOMER },
+          update: async (vals: Record<string, unknown>) => {
+            userUpdated = vals;
+          },
+        }) as unknown as User,
+    );
 
     const audits: Array<Record<string, unknown>> = [];
     mock.method(AuditLog, 'create', async (values: Record<string, unknown>) => {
@@ -131,21 +152,28 @@ describe('AdminCreateVendor', () => {
   });
 
   it('rejects linking a SUPER_ADMIN or already-linked user', async () => {
-    mock.method(sequelize, 'transaction', async (cb: (t: unknown) => Promise<unknown>) => cb({}));
+    mock.method(sequelize, 'transaction', async (cb: (t: unknown) => Promise<unknown>) =>
+      cb({ LOCK: { UPDATE: 'UPDATE' }, afterCommit: (callback: () => void) => callback() }),
+    );
     mock.method(vendorsRepository, 'findBySlug', async () => null);
-    mock.method(Category, 'findAll', async () => [{ id: CAT_ID }] as unknown as Category[]);
+    mock.method(Category, 'findAll', async () => [{ id: CAT_ID, parentId: null, status: 'ACTIVE' }] as unknown as Category[]);
     mock.method(Category, 'findByPk', async () => ({ id: CAT_ID, parentId: null }) as unknown as Category);
     mock.method(sequelize, 'query', async () => []);
     mock.method(Role, 'findOne', async () => ({ id: 'role-owner', name: ROLES.VENDOR_OWNER }) as unknown as Role);
     mock.method(vendorsRepository, 'create', async () => ({ id: 'vendor-999' }) as never);
     mock.method(VendorCategory, 'destroy', async () => 0);
     mock.method(VendorCategory, 'bulkCreate', async () => []);
-    mock.method(User, 'findByPk', async () => ({
-      id: USER_ID,
-      status: USER_STATUS.ACTIVE,
-      vendorId: null,
-      role: { name: ROLES.SUPER_ADMIN },
-    }) as unknown as User);
+    mock.method(
+      User,
+      'findByPk',
+      async () =>
+        ({
+          id: USER_ID,
+          status: USER_STATUS.ACTIVE,
+          vendorId: null,
+          role: { name: ROLES.SUPER_ADMIN },
+        }) as unknown as User,
+    );
 
     await assert.rejects(
       () =>

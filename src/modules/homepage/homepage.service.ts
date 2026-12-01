@@ -1,4 +1,7 @@
-import { Op } from 'sequelize';
+import { Op, type WhereOptions } from 'sequelize';
+import { sequelize } from '@database/models';
+import { escapeLikePattern } from '@modules/search/search.utils';
+import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { PromoBanner } from '@database/models/promoBanner.model';
 import { Category } from '@database/models/category.model';
 import { Product } from '@database/models/product.model';
@@ -15,7 +18,11 @@ import {
   deleteS3ObjectIfReplaced,
   S3_ENTITY_TYPES,
 } from '@core/s3';
-import type { CreatePromoBannerRequest, UpdatePromoBannerRequest } from './homepage.dto';
+import type {
+  CreatePromoBannerRequest,
+  PromoBannerListQuery,
+  UpdatePromoBannerRequest,
+} from './homepage.dto';
 import { categoriesService } from '@modules/categories/categories.service';
 
 type SerializedPromoBanner = {
@@ -154,11 +161,51 @@ export async function getActiveBanners() {
   return visible;
 }
 
-export async function listBanners() {
-  const banners = await PromoBanner.findAll({
+export async function listBanners(query: PromoBannerListQuery) {
+  const offset = paginationOffset(query.page, query.limit);
+  const andConditions: Record<string | symbol, unknown>[] = [];
+  if (query.status) andConditions.push({ status: query.status });
+  if (query.linkType) andConditions.push({ linkType: query.linkType });
+  if (query.hasImage === 'WITH_IMAGE') {
+    andConditions.push({ imageUrl: { [Op.and]: [{ [Op.ne]: null }, { [Op.ne]: '' }] } });
+  } else if (query.hasImage === 'NO_IMAGE') {
+    andConditions.push({ [Op.or]: [{ imageUrl: null }, { imageUrl: '' }] });
+  }
+  if (query.startFrom) {
+    andConditions.push({
+      [Op.or]: [{ startDate: null }, { startDate: { [Op.gte]: query.startFrom } }],
+    });
+  }
+  if (query.endTo) {
+    andConditions.push({
+      [Op.or]: [{ endDate: null }, { endDate: { [Op.lte]: query.endTo } }],
+    });
+  }
+  if (query.search) {
+    const pattern = `%${escapeLikePattern(query.search)}%`;
+    andConditions.push({
+      [Op.or]: [
+        { title: { [Op.iLike]: pattern } },
+        { linkUrl: { [Op.iLike]: pattern } },
+        sequelize.where(sequelize.cast(sequelize.col('PromoBanner.linkTargetId'), 'text'), {
+          [Op.iLike]: pattern,
+        }),
+      ],
+    });
+  }
+  const where = andConditions.length > 0 ? { [Op.and]: andConditions } : undefined;
+  const { rows, count } = await PromoBanner.findAndCountAll({
+    where: where as WhereOptions<PromoBanner> | undefined,
     order: [['priority', 'DESC'], ['createdAt', 'DESC']],
+    limit: query.limit,
+    offset,
+    distinct: true,
+    col: 'id',
   });
-  return banners.map((banner) => serializeBanner(banner));
+  return {
+    banners: rows.map((banner) => serializeBanner(banner)),
+    pagination: buildPaginationMeta(count, query.page, query.limit),
+  };
 }
 
 export async function getBannerById(id: string) {

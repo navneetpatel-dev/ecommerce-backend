@@ -1,3 +1,4 @@
+import { escapeLikePattern } from '@modules/search/search.utils';
 import { Op, type Transaction } from 'sequelize';
 import { sequelize } from '@database/models';
 import { CashbackOffer } from '@database/models/cashbackOffer.model';
@@ -95,7 +96,48 @@ async function liveRows(transaction?: Transaction) {
 
 export const cashbackOffersService = {
   async list(query: CashbackOfferListQuery) {
+    const where: Record<string | symbol, unknown> = {};
+    const andClauses: Record<string | symbol, unknown>[] = [];
+    const now = new Date();
+
+    if (query.search) {
+      where.name = { [Op.iLike]: `%${escapeLikePattern(query.search)}%` };
+    }
+    if (query.isActive !== undefined) {
+      where.isActive = query.isActive;
+    }
+    if (query.paymentMethod) {
+      where.paymentMethods = { [Op.contains]: [query.paymentMethod] };
+    }
+    if (query.startsFrom) {
+      where.startsAt = { [Op.gte]: query.startsFrom };
+    }
+    if (query.endsTo) {
+      where.endsAt = { [Op.lte]: query.endsTo };
+    }
+
+    if (query.state === 'OFF') {
+      where.isActive = false;
+    } else if (query.state === 'SCHEDULED') {
+      where.isActive = true;
+      andClauses.push({ startsAt: { [Op.gt]: now } });
+    } else if (query.state === 'ENDED') {
+      where.isActive = true;
+      andClauses.push({ endsAt: { [Op.ne]: null, [Op.lte]: now } });
+    } else if (query.state === 'LIVE') {
+      where.isActive = true;
+      andClauses.push({ startsAt: { [Op.lte]: now } });
+      andClauses.push({
+        [Op.or]: [{ endsAt: null }, { endsAt: { [Op.gt]: now } }],
+      });
+    }
+
+    if (andClauses.length > 0) {
+      where[Op.and] = andClauses;
+    }
+
     const { rows, count } = await CashbackOffer.findAndCountAll({
+      where,
       order: [['createdAt', 'DESC']],
       limit: query.limit,
       offset: paginationOffset(query.page, query.limit),

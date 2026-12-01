@@ -1,3 +1,4 @@
+import { scheduleCredentialMail } from './credentialMail';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import { Op, type Transaction } from 'sequelize';
@@ -8,7 +9,7 @@ import { USER_STATUS } from '@core/constants/statuses';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { ValidationError } from '@core/errors';
 import { notificationsService } from '@modules/notifications/notifications.service';
-import { emailVerifyActionUrl } from './emailVerifyLink';
+
 import { authRepository } from './auth.repository';
 import { otpCooldown } from './otpCooldown';
 
@@ -16,9 +17,7 @@ export const OTP_CODE_LENGTH = 6;
 const OTP_TTL_MINUTES = 5;
 export const OTP_MAX_ATTEMPTS = 5;
 
-export type OtpVerificationResult =
-  | { valid: true }
-  | { valid: false; message: string };
+export type OtpVerificationResult = { valid: true } | { valid: false; message: string };
 
 function generateNumericCode(): string {
   const upperBound = 10 ** OTP_CODE_LENGTH;
@@ -27,31 +26,16 @@ function generateNumericCode(): string {
 
 export class OtpService {
   /** Issues a code, voiding the user's earlier unused one for the same purpose. */
-  async issueCodeForUser(
-    userId: string,
-    purpose: OtpPurpose,
-    transaction?: Transaction,
-  ): Promise<{ id: string; code: string }> {
+  async issueCodeForUser(userId: string, purpose: OtpPurpose, transaction?: Transaction): Promise<{ id: string; code: string }> {
     const code = generateNumericCode();
     const codeHash = await bcrypt.hash(code, 10);
     const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60_000);
-    await OtpCode.update(
-      { consumedAt: new Date() },
-      { where: { userId, purpose, consumedAt: { [Op.is]: null } }, transaction },
-    );
-    const otp = await OtpCode.create(
-      { userId, purpose, codeHash, expiresAt, attempts: 0 },
-      { transaction },
-    );
+    await OtpCode.update({ consumedAt: new Date() }, { where: { userId, purpose, consumedAt: { [Op.is]: null } }, transaction });
+    const otp = await OtpCode.create({ userId, purpose, codeHash, expiresAt, attempts: 0 }, { transaction });
     return { id: otp.id, code };
   }
 
-  async verifyCodeForUser(
-    userId: string,
-    purpose: OtpPurpose,
-    code: string,
-    transaction: Transaction,
-  ): Promise<OtpVerificationResult> {
+  async verifyCodeForUser(userId: string, purpose: OtpPurpose, code: string, transaction: Transaction): Promise<OtpVerificationResult> {
     const otp = await OtpCode.findOne({
       where: { userId, purpose, consumedAt: { [Op.is]: null } },
       order: [['createdAt', 'DESC']],
@@ -83,16 +67,19 @@ export class OtpService {
     // of cooldown is given back) instead of telling the shopper a code is on its way.
     try {
       if (!user.emailVerified) {
-        await notificationsService.sendEmailVerification(user.id, { actionUrl: emailVerifyActionUrl(user.id) }, { strict: true, resend: true });
+        await scheduleCredentialMail(user.id, 'verification');
         return;
       }
-      const otp = await sequelize.transaction((transaction) =>
-        this.issueCodeForUser(user.id, 'LOGIN', transaction),
+      const otp = await sequelize.transaction((transaction) => this.issueCodeForUser(user.id, 'LOGIN', transaction));
+      await notificationsService.sendLoginOtp(
+        user.id,
+        otp.id,
+        {
+          code: otp.code,
+          expiresInMinutes: OTP_TTL_MINUTES,
+        },
+        { strict: true },
       );
-      await notificationsService.sendLoginOtp(user.id, otp.id, {
-        code: otp.code,
-        expiresInMinutes: OTP_TTL_MINUTES,
-      }, { strict: true });
     } catch (error) {
       await otpCooldown.release(email);
       throw error;
@@ -112,12 +99,7 @@ export class OtpService {
         };
       }
 
-      const verification = await this.verifyCodeForUser(
-        user.id,
-        'LOGIN',
-        code,
-        transaction,
-      );
+      const verification = await this.verifyCodeForUser(user.id, 'LOGIN', code, transaction);
       return { user, verification };
     });
 

@@ -470,12 +470,33 @@ export class ReturnsService {
     return { returns, pagination: buildPaginationMeta(count, query.page, query.limit) };
   }
 
-  async listAll(query: { page: number; limit: number; status?: string; search?: string }) {
+  async listAll(query: {
+    page: number;
+    limit: number;
+    status?: string;
+    type?: string;
+    reasonCode?: string;
+    createdFrom?: Date;
+    createdTo?: Date;
+    search?: string;
+  }) {
     const slaDays = await refundSlaDays();
     const offset = paginationOffset(query.page, query.limit);
     const where: Record<string | symbol, unknown> = {};
     if (query.status) {
       where.status = query.status;
+    }
+    if (query.type) {
+      where.type = query.type;
+    }
+    if (query.reasonCode) {
+      where.reasonCode = query.reasonCode;
+    }
+    if (query.createdFrom || query.createdTo) {
+      const createdAt: Record<symbol, Date> = {};
+      if (query.createdFrom) createdAt[Op.gte] = query.createdFrom;
+      if (query.createdTo) createdAt[Op.lte] = query.createdTo;
+      where.createdAt = createdAt;
     }
     if (query.search?.trim()) {
       const q = `%${query.search.trim()}%`;
@@ -662,12 +683,36 @@ export class ReturnsService {
     return resolvedRow!;
   }
 
-  async listForVendor(vendorId: string, query: { page: number; limit: number; status?: string; search?: string }) {
+  async listForVendor(
+    vendorId: string,
+    query: {
+      page: number;
+      limit: number;
+      status?: string;
+      type?: string;
+      reasonCode?: string;
+      createdFrom?: Date;
+      createdTo?: Date;
+      search?: string;
+    },
+  ) {
     const slaDays = await refundSlaDays();
     const offset = paginationOffset(query.page, query.limit);
     const where: Record<string | symbol, unknown> = {};
     if (query.status) {
       where.status = query.status;
+    }
+    if (query.type) {
+      where.type = query.type;
+    }
+    if (query.reasonCode) {
+      where.reasonCode = query.reasonCode;
+    }
+    if (query.createdFrom || query.createdTo) {
+      const createdAt: Record<symbol, Date> = {};
+      if (query.createdFrom) createdAt[Op.gte] = query.createdFrom;
+      if (query.createdTo) createdAt[Op.lte] = query.createdTo;
+      where.createdAt = createdAt;
     }
     if (query.search?.trim()) {
       const q = `%${query.search.trim()}%`;

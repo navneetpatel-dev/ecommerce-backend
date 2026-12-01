@@ -1,12 +1,15 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
-import { pageLimitQuerySchema } from '@core/http/pagination';
 import { sendPdfDownload } from '@core/http/sendDownload';
+import {
+  CommissionInvoiceListQuerySchema,
+  CommissionListQuerySchema,
+} from './commissions.dto';
 import { commissionsService } from './commissions.service';
 
 export const list = asyncHandler(async (req: Request, res: Response) => {
-  const query = pageLimitQuerySchema.parse(req.query);
+  const query = CommissionListQuerySchema.parse(req.query);
   const result = await commissionsService.list(query, req.user!.vendorId);
   res.json(ok(result.commissions, { pagination: result.pagination }));
 });
@@ -18,7 +21,7 @@ export const listByVendor = asyncHandler(async (req: Request, res: Response) => 
 });
 
 export const listInvoices = asyncHandler(async (req: Request, res: Response) => {
-  const query = pageLimitQuerySchema.parse(req.query);
+  const query = CommissionInvoiceListQuerySchema.parse(req.query);
   const result = await commissionsService.listInvoices(query, req.user!.vendorId);
   res.json(ok(result.invoices, { pagination: result.pagination }));
 });

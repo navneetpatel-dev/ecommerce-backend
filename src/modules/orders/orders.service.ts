@@ -99,6 +99,10 @@ export class OrdersService {
     const { rows, count } = await ordersRepository.findSummaryWithFilters({
       userId: userId ?? undefined,
       status: query.status,
+      paymentStatus: query.paymentStatus,
+      paymentMethod: query.paymentMethod,
+      createdFrom: query.createdFrom,
+      createdTo: query.createdTo,
       search: query.search,
       limit: query.limit,
       offset,

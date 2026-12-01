@@ -1,4 +1,7 @@
-import { Op } from 'sequelize';
+import { Op, type WhereOptions } from 'sequelize';
+import { sequelize } from '@database/models';
+import { escapeLikePattern } from '@modules/search/search.utils';
+import type { CommissionInvoiceListQuery, CommissionListQuery } from './commissions.dto';
 import { fromPaise } from '@modules/pricing/money';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { CommissionInvoice } from '@database/models/commissionInvoice.model';
@@ -82,16 +85,36 @@ const vendorInclude = {
 };
 
 export class CommissionsService {
-  async list(query: { page: number; limit: number }, vendorId?: string | null) {
+  async list(query: CommissionListQuery, requesterVendorId?: string | null) {
     const offset = paginationOffset(query.page, query.limit);
+    const where: Record<string | symbol, unknown> = {};
+    const effectiveVendorId = requesterVendorId ?? query.vendorId;
+    if (effectiveVendorId) where.vendorId = effectiveVendorId;
+    if (query.status) where.status = query.status;
+    if (query.from || query.to) {
+      where.createdAt = {
+        ...(query.from ? { [Op.gte]: query.from } : {}),
+        ...(query.to ? { [Op.lte]: query.to } : {}),
+      };
+    }
+    if (query.search) {
+      const pattern = `%${escapeLikePattern(query.search)}%`;
+      where[Op.or] = [
+        { '$Vendor.businessName$': { [Op.iLike]: pattern } },
+        sequelize.where(sequelize.cast(sequelize.col('CommissionLedger.subOrderId'), 'text'), {
+          [Op.iLike]: pattern,
+        }),
+      ];
+    }
     const { rows, count } = await CommissionLedger.findAndCountAll({
-      where: vendorId ? { vendorId } : undefined,
+      where: where as WhereOptions<CommissionLedger>,
       include: [vendorInclude],
       order: [['createdAt', 'DESC']],
       limit: query.limit,
       offset,
       distinct: true,
       col: 'id',
+      subQuery: false,
     });
     const subOrderIds = [...new Set(rows.map((row) => row.subOrderId))];
     const [tdsBySubOrder, gstBySubOrder] = await Promise.all([
@@ -148,12 +171,28 @@ export class CommissionsService {
   }
 
   async listInvoices(
-    query: { page: number; limit: number },
-    vendorId?: string | null,
+    query: CommissionInvoiceListQuery,
+    requesterVendorId?: string | null,
   ) {
     const offset = paginationOffset(query.page, query.limit);
+    const where: Record<string | symbol, unknown> = {};
+    const effectiveVendorId = requesterVendorId ?? query.vendorId;
+    if (effectiveVendorId) where.vendorId = effectiveVendorId;
+    if (query.from || query.to) {
+      where.issuedAt = {
+        ...(query.from ? { [Op.gte]: query.from } : {}),
+        ...(query.to ? { [Op.lte]: query.to } : {}),
+      };
+    }
+    if (query.search) {
+      const pattern = `%${escapeLikePattern(query.search)}%`;
+      where[Op.or] = [
+        { number: { [Op.iLike]: pattern } },
+        { '$vendor.businessName$': { [Op.iLike]: pattern } },
+      ];
+    }
     const { rows, count } = await CommissionInvoice.findAndCountAll({
-      where: vendorId ? { vendorId } : undefined,
+      where: where as WhereOptions<CommissionInvoice>,
       include: [
         {
           model: Vendor,
@@ -166,6 +205,7 @@ export class CommissionsService {
       offset,
       distinct: true,
       col: 'id',
+      subQuery: false,
     });
     return {
       invoices: rows.map((row) => {

@@ -1,9 +1,19 @@
+import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
+import { newPassword } from '@core/validation/creationFields';
 import { z } from 'zod';
 import { USER_STATUS_VALUES } from '@core/constants/statuses';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { PINCODE_PATTERN } from '@core/constants/pincode';
 import { optionalPhoneSchema } from '@core/validation/phone';
 import { ERROR_MESSAGES } from '@core/constants/errors';
+
+const optionalQueryBoolean = z.preprocess(
+  (value) => (typeof value === 'boolean' ? String(value) : value),
+  z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+);
 
 export const UpdateUserProfileSchema = z.object({
   name: z.string().min(1).max(120).optional(),
@@ -22,8 +32,19 @@ export const GetUsersQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(20),
   roleId: z.string().uuid().optional(),
   status: z.enum(USER_STATUS_VALUES).optional(),
-  search: z.string().optional(),
-  unlinkedOnly: z.coerce.boolean().optional(),
+  search: z.string().trim().max(120).optional(),
+  unlinkedOnly: optionalQueryBoolean,
+  accountType: z.enum(['unlinked', 'vendor_linked']).optional(),
+  emailVerified: optionalQueryBoolean,
+  emailMarketingConsent: optionalQueryBoolean,
+  createdFrom: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportFrom(value) : undefined)),
+  createdTo: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
 });
 
 export const CreateAddressSchema = z.object({
@@ -56,15 +77,15 @@ export const UpdateAddressSchema = CreateAddressSchema.partial();
 export const AdminCreateUserSchema = z
   .object({
     name: z.string().trim().min(1, 'Name is required').max(120),
-    email: z.string().trim().email('Valid email is required'),
+    email: z.string().trim().max(255).email('Valid email is required').toLowerCase(),
     phone: optionalPhoneSchema.optional().nullable(),
     onboardingMode: z.enum(['INVITE', 'PASSWORD']).default('INVITE'),
-    password: z.string().min(8, 'Password must be at least 8 characters').max(128).optional(),
+    password: newPassword.optional(),
     emailVerified: z.boolean().optional().default(false),
     mustChangePassword: z.boolean().optional(),
     restoreIfDeleted: z.boolean().optional().default(false),
     initialAddress: CreateAddressSchema.optional(),
-    emailMarketingConsent: z.boolean().optional().default(false),
+    emailMarketingConsent: z.boolean().optional(),
   })
   .superRefine((data, ctx) => {
     if (data.onboardingMode === 'PASSWORD' && !data.password) {
@@ -93,3 +114,7 @@ export type AdminCreateUserRequest = z.infer<typeof AdminCreateUserSchema>;
 export type ListAssigneesQuery = z.infer<typeof ListAssigneesQuerySchema>;
 export type CreateAddressRequest = z.infer<typeof CreateAddressSchema>;
 export type UpdateAddressRequest = z.infer<typeof UpdateAddressSchema>;
+
+export const VendorOwnerCandidatesQuerySchema = GetUsersQuerySchema.pick({ page: true, limit: true, search: true }).extend({
+  id: z.string().uuid().optional(),
+});

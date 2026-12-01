@@ -17,11 +17,7 @@ export const BankDetailsSchema = z
   .object({
     accountHolderName: optionalText(120),
     bankName: optionalText(120),
-    accountNumber: z
-      .string()
-      .trim()
-      .regex(ACCOUNT_NUMBER, 'Account number must be 9 to 18 digits')
-      .optional(),
+    accountNumber: z.string().trim().regex(ACCOUNT_NUMBER, 'Account number must be 9 to 18 digits').optional(),
     ifscCode: z
       .string()
       .trim()
@@ -31,6 +27,18 @@ export const BankDetailsSchema = z
   })
   .passthrough();
 
+/** New stores and explicit account replacement require a complete payout account. */
+export const CompleteBankDetailsSchema = BankDetailsSchema.extend({
+  accountHolderName: z.string().trim().min(1).max(120),
+  bankName: z.string().trim().min(1).max(120),
+  accountNumber: z.string().trim().regex(ACCOUNT_NUMBER, 'Account number must be 9 to 18 digits'),
+  ifscCode: z
+    .string()
+    .trim()
+    .transform((value) => value.toUpperCase())
+    .refine((value) => IFSC.test(value), 'Enter a valid 11-character IFSC code'),
+});
+
 const sameDetails = (a: unknown, b: unknown) => JSON.stringify(a ?? {}) === JSON.stringify(b ?? {});
 
 /** Returns the normalised details, or throws a validation error when a changed account is malformed. */
@@ -38,10 +46,20 @@ export function validateBankDetailsChange(
   next: Record<string, unknown>,
   stored: Record<string, unknown> | null | undefined,
 ): Record<string, unknown> {
-  if (sameDetails(next, stored)) return next;
-  const parsed = BankDetailsSchema.safeParse(next);
+  if (stored && sameDetails(next, stored)) return next;
+  const merged = { ...stored, ...next };
+  const accountFields = ['accountHolderName', 'bankName', 'accountNumber', 'ifscCode'];
+  const accountChanged = !stored || accountFields.some((key) => key in next && next[key] !== stored[key]);
+  // Soft-check metadata may change without forcing repairs to untouched legacy accounts.
+  if (!accountChanged) return merged;
+  return assertBankAccountReady(merged);
+}
+
+/** Readiness is enforced separately from unrelated edits, before approval or payout. */
+export function assertBankAccountReady(details: unknown): Record<string, unknown> {
+  const parsed = CompleteBankDetailsSchema.safeParse(details);
   if (!parsed.success) throw new ValidationError(parsed.error.flatten());
-  return parsed.data as Record<string, unknown>;
+  return parsed.data;
 }
 
 /** The account number with all but its last four digits hidden, for staff who may not see it. */

@@ -20,6 +20,9 @@ export type CategoryPickerItem = Gst & {
   /** Nesting level in the tree (0 = top level); 0 for search results, which are listed flat. */
   depth: number;
   imageUrl: string | null;
+  parentId: string | null;
+  childCount: number;
+  ancestors: Array<{ id: string; name: string }>;
   /** "Home & Kitchen › Cookware": where a search result sits in the tree. */
   path: string | null;
 };
@@ -35,35 +38,54 @@ const byOrderThenName = (a: PickerCategory, b: PickerCategory) =>
 export function buildPickerList(
   all: PickerCategory[],
   rates: Map<string, Gst>,
-  query: { search?: string; id?: string },
+  query: { search?: string; id?: string; parentId?: string },
 ): CategoryPickerItem[] {
-  const active = all.filter((category) => category.status === CATEGORY_STATUS.ACTIVE);
   const byId = new Map(all.map((category) => [category.id, category]));
+  const eligible = (category: PickerCategory) => {
+    const seen = new Set<string>();
+    let cursor: PickerCategory | undefined = category;
+    while (cursor) {
+      if (seen.has(cursor.id) || cursor.status !== CATEGORY_STATUS.ACTIVE) return false;
+      seen.add(cursor.id);
+      if (!cursor.parentId) return true;
+      cursor = byId.get(cursor.parentId);
+    }
+    return false;
+  };
+  const active = all.filter(eligible);
   const activeIds = new Set(active.map((category) => category.id));
   const children = new Map<string | null, PickerCategory[]>();
   for (const category of active) {
-    // A category whose parent is not active is shown at the top level so it is not lost.
+    // Only reachable active branches are selectable, matching catalog publication.
     const key = category.parentId && activeIds.has(category.parentId) ? category.parentId : null;
     children.set(key, [...(children.get(key) ?? []), category]);
   }
   for (const list of children.values()) list.sort(byOrderThenName);
 
-  const pathOf = (category: PickerCategory): string | null => {
-    const names: string[] = [];
+  const ancestorsOf = (category: PickerCategory, activeOnly = false): Array<{ id: string; name: string }> => {
+    const ancestors: Array<{ id: string; name: string }> = [];
     const seen = new Set<string>([category.id]);
     let parent = category.parentId ? byId.get(category.parentId) : undefined;
     while (parent && !seen.has(parent.id)) {
+      if (activeOnly && !activeIds.has(parent.id)) break;
       seen.add(parent.id);
-      names.unshift(parent.name);
+      ancestors.unshift({ id: parent.id, name: parent.name });
       parent = parent.parentId ? byId.get(parent.parentId) : undefined;
     }
-    return names.length ? names.join(' › ') : null;
+    return ancestors;
   };
+  const pathOf = (category: PickerCategory): string | null =>
+    ancestorsOf(category)
+      .map((node) => node.name)
+      .join(' › ') || null;
   const toItem = (category: PickerCategory, depth: number, path: string | null): CategoryPickerItem => ({
     id: category.id,
     name: category.name,
     depth,
     imageUrl: category.imageUrl,
+    parentId: category.parentId && activeIds.has(category.parentId) ? category.parentId : null,
+    childCount: children.get(category.id)?.length ?? 0,
+    ancestors: ancestorsOf(category, true),
     path,
     ...(rates.get(category.id) ?? { gstPercentage: 18, priceBandThreshold: null, gstPercentageAbove: null }),
   });
@@ -84,6 +106,16 @@ export function buildPickerList(
     const found = ordered.find((row) => row.category.id === query.id);
     return found ? [toItem(found.category, found.depth, pathOf(found.category))] : [];
   }
+  if (query.parentId !== undefined) {
+    const parent = query.parentId === 'root' ? null : query.parentId;
+    const siblings = ordered.filter(
+      ({ category }) => (category.parentId && activeIds.has(category.parentId) ? category.parentId : null) === parent,
+    );
+    const term = query.search?.trim().toLowerCase();
+    return siblings
+      .filter(({ category }) => !term || category.name.toLowerCase().includes(term))
+      .map(({ category, depth }) => toItem(category, depth, pathOf(category)));
+  }
   const term = query.search?.trim().toLowerCase();
   if (term) {
     return ordered
@@ -94,7 +126,7 @@ export function buildPickerList(
 }
 
 /** One page of the picker list. Three small queries; the ordering and paging are done in memory. */
-export async function listCategoriesForPicker(query: { page: number; limit: number; search?: string; id?: string }) {
+export async function listCategoriesForPicker(query: { page: number; limit: number; search?: string; id?: string; parentId?: string }) {
   const all = (await Category.findAll({
     attributes: ['id', 'name', 'parentId', 'imageUrl', 'displayOrder', 'status'],
     raw: true,

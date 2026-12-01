@@ -11,7 +11,13 @@ import { issueWelcomeCoupon, notifyAccountStatusChange, notifyPasswordChanged, n
 
 type Row = Record<string, any>;
 
-const OFFER = { welcomeOfferEnabled: true, welcomeOfferPercent: 10, welcomeOfferMaxDiscount: 200, welcomeOfferMinOrder: 0, welcomeOfferValidDays: 30 };
+const OFFER = {
+  welcomeOfferEnabled: true,
+  welcomeOfferPercent: 10,
+  welcomeOfferMaxDiscount: 200,
+  welcomeOfferMinOrder: 0,
+  welcomeOfferValidDays: 30,
+};
 
 function captureEmails() {
   const sent: Row[] = [];
@@ -54,7 +60,7 @@ describe('welcome offer', () => {
 
   it('gives the same coupon back when asked again, and none when the offer is off', async () => {
     mock.method(settingsService, 'getPlatformSettings', async () => OFFER as never);
-    mock.method(Coupon, 'findOne', async () => ({ code: 'WELCOME-AAAAAA', endDate: new Date() }) as never);
+    mock.method(Coupon, 'findOne', async () => ({ code: 'WELCOME-AAAAAA', endDate: new Date(Date.now() + 86400_000) }) as never);
     const create = mock.method(Coupon, 'create', async () => ({}) as never);
     assert.equal((await issueWelcomeCoupon('user-1'))!.code, 'WELCOME-AAAAAA');
     assert.equal(create.mock.callCount(), 0);
@@ -66,7 +72,9 @@ describe('welcome offer', () => {
 
   it('still welcomes the shopper (without a code) if the coupon cannot be issued', async () => {
     const sent = captureEmails();
-    mock.method(settingsService, 'getPlatformSettings', async () => { throw new Error('db down'); });
+    mock.method(settingsService, 'getPlatformSettings', async () => {
+      throw new Error('db down');
+    });
 
     await notifyWelcome('user-1', 'Karan');
 
@@ -77,7 +85,7 @@ describe('welcome offer', () => {
   it('puts the code in the welcome email when the offer is on', async () => {
     const sent = captureEmails();
     mock.method(settingsService, 'getPlatformSettings', async () => OFFER as never);
-    mock.method(Coupon, 'findOne', async () => ({ code: 'WELCOME-QQQQQQ', endDate: new Date('2026-12-01') }) as never);
+    mock.method(Coupon, 'findOne', async () => ({ code: 'WELCOME-QQQQQQ', endDate: new Date(Date.now() + 86400_000) }) as never);
 
     await notifyWelcome('user-1', 'Karan');
 
@@ -103,7 +111,10 @@ describe('account security emails', () => {
     await notifyAccountStatusChange('u', 'ACTIVE', 'BLOCKED', 'Fraud review');
     await notifyAccountStatusChange('u', 'BLOCKED', 'ACTIVE');
     await notifyAccountStatusChange('u', 'ACTIVE', 'ACTIVE');
-    assert.deepEqual(sent.map((mail) => mail.type), ['ACCOUNT_DEACTIVATED', 'ACCOUNT_REACTIVATED']);
+    assert.deepEqual(
+      sent.map((mail) => mail.type),
+      ['ACCOUNT_DEACTIVATED', 'ACCOUNT_REACTIVATED'],
+    );
   });
 });
 
@@ -122,7 +133,11 @@ describe('login devices', () => {
   });
 
   function stubDevices(existing: number, created: boolean) {
-    mock.method(UserDevice, 'findOrCreate', async () => [{ id: 'dev-1', ipAddress: null, update: async () => undefined }, created] as never);
+    mock.method(
+      UserDevice,
+      'findOrCreate',
+      async () => [{ id: 'dev-1', ipAddress: null, update: async () => undefined }, created] as never,
+    );
     mock.method(UserDevice, 'count', async () => existing as never);
     return captureEmails();
   }

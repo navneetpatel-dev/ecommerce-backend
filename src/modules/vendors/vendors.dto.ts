@@ -1,3 +1,7 @@
+import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
+import { CompleteBankDetailsSchema } from './vendorBankDetails';
+import { optionalGstin, optionalPincode } from '@core/validation/creationFields';
+import { newPassword } from '@core/validation/creationFields';
 import { z } from 'zod';
 import {
   PAYOUT_FREQUENCY_VALUES,
@@ -8,13 +12,24 @@ import {
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '@core/constants/http';
 import { optionalPhoneSchema } from '@core/validation/phone';
 
+const optionalQueryBoolean = z.preprocess(
+  (value) => (typeof value === 'boolean' ? String(value) : value),
+  z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+);
+
 export const RegisterVendorSchema = z.object({
-  businessName: z.string().min(1),
+  businessName: z.string().trim().min(1).max(255),
   entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES),
-  categoryIds: z.array(z.string().uuid()).min(1),
-  gstNumber: z.string().optional(),
-  state: z.string().min(2).optional(),
-  bankDetails: z.record(z.string(), z.unknown()).default({}),
+  categoryIds: z
+    .array(z.string().uuid())
+    .min(1)
+    .transform((ids) => [...new Set(ids)].sort()),
+  gstNumber: optionalGstin,
+  state: z.string().trim().min(2).max(100).optional(),
+  bankDetails: CompleteBankDetailsSchema,
   description: z.string().optional(),
   /** Optional soft-check fields (not stored separately; mirrored into bankDetails when present). */
   panHolderName: z.string().optional(),
@@ -22,14 +37,14 @@ export const RegisterVendorSchema = z.object({
 });
 
 export const UpdateVendorSchema = z.object({
-  businessName: z.string().min(1).optional(),
+  businessName: z.string().trim().min(1).max(255).optional(),
   entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES).optional(),
   categoryIds: z.array(z.string().uuid()).min(1).optional(),
-  gstNumber: z.string().optional(),
-  state: z.string().min(2).optional(),
+  gstNumber: optionalGstin,
+  state: z.string().trim().min(2).max(100).optional(),
   addressLine1: z.string().max(255).optional().nullable(),
   city: z.string().max(100).optional().nullable(),
-  pincode: z.string().max(12).optional().nullable(),
+  pincode: optionalPincode.nullable(),
   bankDetails: z.record(z.string(), z.unknown()).optional(),
   description: z.string().optional(),
   logoUrl: z.string().url().optional(),
@@ -38,7 +53,13 @@ export const UpdateVendorSchema = z.object({
   returnShippingFee: z.number().min(0).nullable().optional(),
   codEnabled: z.boolean().optional(),
   /** Per-vendor commission rate override (%). Lets an admin change an already-approved vendor's rate later. */
-  commissionRate: z.number().min(0).max(100).nullable().optional(),
+  commissionRate: z
+    .number()
+    .min(0)
+    .max(100)
+    .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, 'Commission rate must have at most two decimal places')
+    .nullable()
+    .optional(),
   /**
    * Vendor's preferred payout cadence. A payout run (POST /payouts/process) settles only
    * deliveries before the later-ending of the platform cycle and this preference, so a
@@ -48,7 +69,12 @@ export const UpdateVendorSchema = z.object({
 });
 
 export const ApproveVendorSchema = z.object({
-  commissionRate: z.number().min(0).max(100).optional(),
+  commissionRate: z
+    .number()
+    .min(0)
+    .max(100)
+    .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, 'Commission rate must have at most two decimal places')
+    .optional(),
 });
 
 export const RejectVendorSchema = z.object({
@@ -64,7 +90,20 @@ export const GetVendorsQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(MAX_PAGE_LIMIT).default(DEFAULT_PAGE_LIMIT),
   status: z.enum(VENDOR_STATUS_VALUES).optional(),
-  search: z.string().optional(),
+  entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES).optional(),
+  kycVerified: optionalQueryBoolean,
+  codEnabled: optionalQueryBoolean,
+  payoutFrequency: z.enum(PAYOUT_FREQUENCY_VALUES).optional(),
+  state: z.string().trim().max(100).optional(),
+  createdFrom: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportFrom(value) : undefined)),
+  createdTo: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
+  search: z.string().trim().max(120).optional(),
 });
 
 export const VendorDirectoryQuerySchema = z.object({
@@ -99,10 +138,10 @@ export const ResolveDocumentsQuerySchema = z.object({
 export const AdminCreateVendorOwnerSchema = z
   .object({
     name: z.string().trim().min(1, 'Owner name is required').max(120),
-    email: z.string().trim().email('Valid owner email is required'),
+    email: z.string().trim().max(255).email('Valid owner email is required').toLowerCase(),
     phone: optionalPhoneSchema.optional().nullable(),
     onboardingMode: z.enum(['INVITE', 'PASSWORD']).default('INVITE'),
-    password: z.string().min(8, 'Password must be at least 8 characters').max(128).optional(),
+    password: newPassword.optional(),
     emailVerified: z.boolean().optional().default(false),
     mustChangePassword: z.boolean().optional(),
   })
@@ -117,15 +156,22 @@ export const AdminCreateVendorOwnerSchema = z
   });
 
 export const AdminCreateVendorSchema = RegisterVendorSchema.extend({
+  bankDetails: CompleteBankDetailsSchema,
   ownerMode: z.enum(['NEW_USER', 'EXISTING_USER']),
   existingUserId: z.string().uuid().optional(),
   owner: AdminCreateVendorOwnerSchema.optional(),
   addressLine1: z.string().max(255).optional().nullable(),
   city: z.string().max(100).optional().nullable(),
-  pincode: z.string().max(12).optional().nullable(),
+  pincode: optionalPincode.nullable(),
   returnShippingFee: z.number().min(0).nullable().optional(),
   codEnabled: z.boolean().optional(),
-  commissionRate: z.number().min(0).max(100).nullable().optional(),
+  commissionRate: z
+    .number()
+    .min(0)
+    .max(100)
+    .refine((value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-8, 'Commission rate must have at most two decimal places')
+    .nullable()
+    .optional(),
   payoutFrequency: z.enum(PAYOUT_FREQUENCY_VALUES).nullable().optional(),
 }).superRefine((data, ctx) => {
   if (data.ownerMode === 'EXISTING_USER' && !data.existingUserId) {

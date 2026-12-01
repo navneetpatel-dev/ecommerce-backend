@@ -2,7 +2,7 @@ import { User } from '@database/models/user.model';
 import { Role } from '@database/models/role.model';
 import { RefreshToken } from '@database/models/refreshToken.model';
 import { BaseRepository } from '@core/repository/BaseRepository';
-import { Op } from 'sequelize';
+import { Op, type Transaction, type FindOptions } from 'sequelize';
 
 export type RefreshTokenMeta = {
   userId: string;
@@ -42,11 +42,12 @@ export class AuthRepository extends BaseRepository<User> {
   }
 
   /** Includes soft-deleted rows (for register-time reactivation). */
-  async findByEmailIncludingDeleted(email: string) {
+  async findByEmailIncludingDeleted(email: string, options?: FindOptions<User>) {
     return User.findOne({
       where: { email: email.trim().toLowerCase() },
       include: [{ model: Role, as: 'role' }],
       paranoid: false,
+      ...options,
     });
   }
 
@@ -84,8 +85,8 @@ export class AuthRepository extends BaseRepository<User> {
     return RefreshToken.destroy({ where: { tokenHash: hash } });
   }
 
-  async deleteRefreshTokensByUser(userId: string) {
-    return RefreshToken.destroy({ where: { userId } });
+  async deleteRefreshTokensByUser(userId: string, options?: { transaction?: Transaction }) {
+    return RefreshToken.destroy({ where: { userId }, ...options });
   }
 
   async deleteRefreshTokensByFamily(userId: string, family: string) {
@@ -104,7 +105,10 @@ export class AuthRepository extends BaseRepository<User> {
   async listRefreshTokensByUser(userId: string) {
     return RefreshToken.findAll({
       where: { userId },
-      order: [['lastUsedAt', 'DESC'], ['createdAt', 'DESC']],
+      order: [
+        ['lastUsedAt', 'DESC'],
+        ['createdAt', 'DESC'],
+      ],
     });
   }
 }

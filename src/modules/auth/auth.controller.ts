@@ -3,12 +3,7 @@ import { OTP_RESEND_COOLDOWN_SECONDS } from './otpCooldown';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
 import { authService, type SessionDeviceMeta } from './auth.service';
-import {
-  buildGoogleAuthUrl,
-  completeGoogleOAuth,
-  createOAuthState,
-  isGoogleOAuthConfigured,
-} from './googleOAuth.service';
+import { buildGoogleAuthUrl, completeGoogleOAuth, createOAuthState, isGoogleOAuthConfigured } from './googleOAuth.service';
 import { COOKIES, REFRESH_TOKEN_TTL_MS } from '@core/constants/http';
 import { AUTH_COOKIE_PATH } from '@core/constants/apiPaths';
 import { AppError } from '@core/errors';
@@ -117,10 +112,7 @@ export const googleCallback = asyncHandler(async (req: Request, res: Response) =
     const result = await completeGoogleOAuth(code, deviceMeta(req));
     res.cookie(COOKIES.REFRESH_TOKEN, result.refreshToken, COOKIE_OPTIONS);
 
-    const redirect =
-      typeof req.cookies?.[OAUTH_REDIRECT_COOKIE] === 'string'
-        ? req.cookies[OAUTH_REDIRECT_COOKIE]
-        : '';
+    const redirect = typeof req.cookies?.[OAUTH_REDIRECT_COOKIE] === 'string' ? req.cookies[OAUTH_REDIRECT_COOKIE] : '';
     clearOAuthCookies();
 
     const params: Record<string, string> = {
@@ -161,7 +153,9 @@ export const login = asyncHandler(async (req: Request, res: Response) => {
 export const requestOtp = asyncHandler(async (req: Request, res: Response) => {
   await authService.requestLoginOtp(req.body.email);
   // resendAfterSeconds is the same for every email, so it reveals nothing (C-07).
-  res.status(200).json(ok({ message: 'If an account uses this email, a sign-in code is on its way.', resendAfterSeconds: OTP_RESEND_COOLDOWN_SECONDS }));
+  res
+    .status(200)
+    .json(ok({ message: 'If an account uses this email, a sign-in code is on its way.', resendAfterSeconds: OTP_RESEND_COOLDOWN_SECONDS }));
 });
 
 export const verifyOtp = asyncHandler(async (req: Request, res: Response) => {
@@ -173,10 +167,7 @@ export const verifyOtp = asyncHandler(async (req: Request, res: Response) => {
 export const refresh = asyncHandler(async (req: Request, res: Response) => {
   const token = req.cookies?.[COOKIES.REFRESH_TOKEN] || req.body?.refreshToken;
   if (!token) {
-    sendApiError(
-      res,
-      new AppError(ERROR_MESSAGES.REFRESH_REQUIRED, 401, ERROR_CODES.REFRESH_REQUIRED),
-    );
+    sendApiError(res, new AppError(ERROR_MESSAGES.REFRESH_REQUIRED, 401, ERROR_CODES.REFRESH_REQUIRED));
     return;
   }
   const result = await authService.refreshToken(token, deviceMeta(req));
@@ -219,8 +210,11 @@ export const resendVerification = asyncHandler(async (req: Request, res: Respons
 });
 
 export const changePassword = asyncHandler(async (req: Request, res: Response) => {
-  await authService.changePassword(req.user!.id, req.body.currentPassword, req.body.newPassword);
-  res.status(200).json(ok({ message: 'Password changed' }));
+  const result = await authService.changePassword(req.user!.id, req.body.currentPassword, req.body.newPassword);
+  if (result.session) res.cookie(COOKIES.REFRESH_TOKEN, result.session.refreshToken, COOKIE_OPTIONS);
+  else res.clearCookie(COOKIES.REFRESH_TOKEN, { path: AUTH_COOKIE_PATH });
+  const session = result.session ? { accessToken: result.session.accessToken, user: result.session.user } : null;
+  res.status(200).json(ok({ message: 'Password changed', session, signInRequired: result.signInRequired }));
 });
 
 export const listSessions = asyncHandler(async (req: Request, res: Response) => {
@@ -240,10 +234,7 @@ export const revokeSession = asyncHandler(async (req: Request, res: Response) =>
 export const revokeOtherSessions = asyncHandler(async (req: Request, res: Response) => {
   const current = req.cookies?.[COOKIES.REFRESH_TOKEN];
   if (!current) {
-    sendApiError(
-      res,
-      new AppError(ERROR_MESSAGES.SESSION_REQUIRED, 400, ERROR_CODES.SESSION_REQUIRED),
-    );
+    sendApiError(res, new AppError(ERROR_MESSAGES.SESSION_REQUIRED, 400, ERROR_CODES.SESSION_REQUIRED));
     return;
   }
   await authService.revokeOtherSessions(req.user!.id, current);

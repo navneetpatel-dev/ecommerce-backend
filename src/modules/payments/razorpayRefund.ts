@@ -1,5 +1,6 @@
 import { razorpay } from '@config/razorpay';
 
+type RefundClient = { payments: Pick<typeof razorpay.payments, 'fetchMultipleRefund' | 'refund'> };
 type RefundNotes = Record<string, string>;
 
 /** Whether an existing refund is the one these notes and this amount describe. */
@@ -25,12 +26,12 @@ export async function createIdempotentRazorpayRefund(
   paymentId: string,
   amountPaise: number,
   notes: RefundNotes,
+  client: RefundClient = razorpay,
 ): Promise<string> {
-  const existing = await razorpay.payments.fetchMultipleRefund(paymentId, { count: 100 });
-  const match = (existing.items ?? []).find((refund) =>
-    isSameRefund(refund as Parameters<typeof isSameRefund>[0], amountPaise, notes),
-  );
+  if (!client) throw new Error('Refund provider is not configured');
+  const existing = await client.payments.fetchMultipleRefund(paymentId, { count: 100 });
+  const match = (existing.items ?? []).find((refund) => isSameRefund(refund as Parameters<typeof isSameRefund>[0], amountPaise, notes));
   if (match) return String(match.id);
-  const refund = await razorpay.payments.refund(paymentId, { amount: amountPaise, notes });
+  const refund = await client.payments.refund(paymentId, { amount: amountPaise, notes });
   return String(refund.id);
 }

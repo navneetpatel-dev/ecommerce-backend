@@ -20,6 +20,7 @@ import {
 } from './vendors.dto';
 
 const router = Router();
+router.get('/creation-operations/:key', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.getVendorCreationOperation);
 
 const vendorDashAuth = authorize(
   PERMISSIONS.PRODUCT_UPDATE,
@@ -35,38 +36,19 @@ const vendorOwnerAuth = authorize(PERMISSIONS.PAYOUT_VIEW);
 router.get('/slug/:slug', vendorsController.getPublicVendorBySlug);
 
 // Public vendor directory for /vendors index
-router.get(
-  '/storefront',
-  validate(VendorDirectoryQuerySchema, 'query'),
-  vendorsController.listStorefrontVendors,
-);
+router.get('/storefront', validate(VendorDirectoryQuerySchema, 'query'), vendorsController.listStorefrontVendors);
 
 // Preview required docs before / during onboarding
-router.get(
-  '/document-requirements',
-  validate(ResolveDocumentsQuerySchema, 'query'),
-  vendorsController.previewRequiredDocuments,
-);
+router.get('/document-requirements', validate(ResolveDocumentsQuerySchema, 'query'), vendorsController.previewRequiredDocuments);
 
 // Approved vendor directory for support ticket vendor picker
-router.get(
-  '/directory',
-  authenticate,
-  validate(VendorDirectoryQuerySchema, 'query'),
-  vendorsController.listApprovedDirectory,
-);
+router.get('/directory', authenticate, validate(VendorDirectoryQuerySchema, 'query'), vendorsController.listApprovedDirectory);
 
 // Public vendor registration
 router.post('/register', authenticate, validate(RegisterVendorSchema), vendorsController.registerVendor);
 
 // Vendor dashboard
-router.get(
-  '/dashboard/summary',
-  authenticate,
-  vendorDashAuth,
-  requireVendorContext,
-  vendorsController.getDashboardSummary,
-);
+router.get('/dashboard/summary', authenticate, vendorDashAuth, requireVendorContext, vendorsController.getDashboardSummary);
 // authenticate only — service scopes strictly to req.user.vendorId (mirrors payouts'
 // /me-style vendor scoping) and 404s when the caller has no vendor context.
 router.get(
@@ -77,14 +59,7 @@ router.get(
   vendorsController.getDashboardAnalytics,
 );
 router.get('/me', authenticate, vendorDashAuth, requireVendorContext, vendorsController.getMyVendor);
-router.patch(
-  '/me',
-  authenticate,
-  vendorOwnerAuth,
-  requireVendorContext,
-  validate(UpdateVendorSchema),
-  vendorsController.updateMyVendor,
-);
+router.patch('/me', authenticate, vendorOwnerAuth, requireVendorContext, validate(UpdateVendorSchema), vendorsController.updateMyVendor);
 router.get('/me/documents', authenticate, vendorOwnerAuth, requireVendorContext, vendorsController.getMyDocuments);
 router.post(
   '/me/documents',
@@ -94,13 +69,7 @@ router.post(
   validate(UploadDocumentSchema),
   vendorsController.uploadMyDocument,
 );
-router.get(
-  '/me/kyc-checklist',
-  authenticate,
-  vendorOwnerAuth,
-  requireVendorContext,
-  vendorsController.getMyKycChecklist,
-);
+router.get('/me/kyc-checklist', authenticate, vendorOwnerAuth, requireVendorContext, vendorsController.getMyKycChecklist);
 
 // Admin vendor management (static admin document routes before /:id)
 router.get(
@@ -110,19 +79,8 @@ router.get(
   validate(GetVendorsQuerySchema, 'query'),
   vendorsController.getVendors,
 );
-router.post(
-  '/',
-  authenticate,
-  authorize(PERMISSIONS.VENDOR_MANAGE),
-  validate(AdminCreateVendorSchema),
-  vendorsController.createVendor,
-);
-router.patch(
-  '/documents/:documentId/verify',
-  authenticate,
-  authorize(PERMISSIONS.VENDOR_MANAGE),
-  vendorsController.verifyDocument,
-);
+router.post('/', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), validate(AdminCreateVendorSchema), vendorsController.createVendor);
+router.patch('/documents/:documentId/verify', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.verifyDocument);
 router.patch(
   '/documents/:documentId/reject',
   authenticate,
@@ -133,27 +91,12 @@ router.patch(
 router.get(
   '/documents/:documentId/view-url',
   authenticate,
-  authorize(
-    PERMISSIONS.VENDOR_MANAGE,
-    PERMISSIONS.VENDOR_APPROVE,
-    PERMISSIONS.PAYOUT_VIEW,
-  ),
+  authorize(PERMISSIONS.VENDOR_MANAGE, PERMISSIONS.VENDOR_APPROVE, PERMISSIONS.PAYOUT_VIEW),
   vendorsController.getDocumentViewUrl,
 );
 
-router.get(
-  '/:id',
-  authenticate,
-  authorize(PERMISSIONS.VENDOR_MANAGE, PERMISSIONS.VENDOR_APPROVE),
-  vendorsController.getVendorById,
-);
-router.patch(
-  '/:id',
-  authenticate,
-  authorize(PERMISSIONS.VENDOR_MANAGE),
-  validate(UpdateVendorSchema),
-  vendorsController.updateVendor,
-);
+router.get('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE, PERMISSIONS.VENDOR_APPROVE), vendorsController.getVendorById);
+router.patch('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), validate(UpdateVendorSchema), vendorsController.updateVendor);
 router.delete('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.deleteVendor);
 router.patch(
   '/:id/approve',
@@ -176,12 +119,7 @@ router.patch(
   validate(SuspendVendorSchema),
   vendorsController.suspendVendor,
 );
-router.patch(
-  '/:id/unsuspend',
-  authenticate,
-  authorize(PERMISSIONS.VENDOR_MANAGE),
-  vendorsController.unsuspendVendor,
-);
+router.patch('/:id/unsuspend', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.unsuspendVendor);
 
 router.post(
   '/:id/documents',
@@ -190,12 +128,7 @@ router.post(
   validate(UploadDocumentSchema),
   vendorsController.uploadDocument,
 );
-router.get(
-  '/:id/documents',
-  authenticate,
-  authorize(PERMISSIONS.VENDOR_MANAGE),
-  vendorsController.getVendorDocuments,
-);
+router.get('/:id/documents', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.getVendorDocuments);
 router.get(
   '/:id/kyc-checklist',
   authenticate,

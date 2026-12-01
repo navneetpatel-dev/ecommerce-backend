@@ -1,3 +1,4 @@
+import { SKIP_ON_DEV_DB } from '../../../testHelpers/catalogFixtures';
 /**
  * Seeded verification of consolidated_refund_prompt scenarios against real DB + services.
  * Skips the whole suite if Postgres is unreachable within 2s.
@@ -29,11 +30,7 @@ import { PlatformSetting } from '@database/models/platformSetting.model';
 import { walletService } from '@modules/wallet/wallet.service';
 import { returnsService } from '@modules/returns/returns.service';
 import { paymentsService } from '@modules/payments/payments.service';
-import {
-  creditPendingCashbackForOrder,
-  clawbackCashbackForReturn,
-  ordersDueForCashbackCredit,
-} from '@modules/wallet/cashback.service';
+import { creditPendingCashbackForOrder, clawbackCashbackForReturn, ordersDueForCashbackCredit } from '@modules/wallet/cashback.service';
 import { env } from '@config/env';
 import { Coupon } from '@database/models/coupon.model';
 import { CouponUsage } from '@database/models/couponUsage.model';
@@ -58,10 +55,7 @@ import {
   WALLET_LEDGER_TYPE,
 } from '@core/constants/statuses';
 import { toPaise } from '@modules/pricing/money';
-import {
-  rollbackOrderWalletIfNeeded,
-  hasWalletRollbackCredit,
-} from '@modules/wallet/walletOrderRollback';
+import { rollbackOrderWalletIfNeeded, hasWalletRollbackCredit } from '@modules/wallet/walletOrderRollback';
 import { cancelPaidOrder } from '@modules/orders/ordersCancel.service';
 import { subordersService } from '@modules/suborders/suborders.service';
 import { shippingService } from '@modules/shipping/shipping.service';
@@ -196,7 +190,7 @@ async function seedFullOrder(opts: SeedOrderOpts) {
     state: 'KA',
     country: 'IN',
     pincode: '560001',
-    isDefault: true,
+    isDefault: false,
     createdBy: opts.userId,
     updatedBy: opts.userId,
     deletedBy: null,
@@ -206,9 +200,7 @@ async function seedFullOrder(opts: SeedOrderOpts) {
   const tax = opts.lineTax ?? 18;
   const shipping = opts.shippingCharged ?? 49;
   const walletUsed = opts.walletAmountUsed ?? 0;
-  const razorpayPaid =
-    opts.razorpayAmountPaid ??
-    (opts.paymentMethod === 'COD' ? 0 : Math.max(0, opts.totalAmount - walletUsed));
+  const razorpayPaid = opts.razorpayAmountPaid ?? (opts.paymentMethod === 'COD' ? 0 : Math.max(0, opts.totalAmount - walletUsed));
 
   const order = await Order.create({
     userId: opts.userId,
@@ -334,10 +326,7 @@ async function issueShippingInvoice(sub: SubOrder, chargedRupees: number) {
 
 /** A second part (sub-order) on the seeded order, copied from the first. */
 async function addSiblingPart(sub: SubOrder, fields: Record<string, unknown>): Promise<SubOrder> {
-  const { id: _id, createdAt: _c, updatedAt: _u, ...plain } = sub.get({ plain: true }) as Record<
-    string,
-    unknown
-  >;
+  const { id: _id, createdAt: _c, updatedAt: _u, ...plain } = sub.get({ plain: true }) as Record<string, unknown>;
   return SubOrder.create({
     ...plain,
     taxInvoiceNumber: null,
@@ -388,7 +377,7 @@ async function approveAndPickUp(returnId: string, actorId: string) {
   return returnsService.transition(returnId, RETURN_STATUS.RECEIVED, actorId);
 }
 
-describe('consolidated refund scenarios (seeded)', () => {
+describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () => {
   before(async () => {
     try {
       await withTimeout(sequelize.authenticate(), 2000);
@@ -726,28 +715,16 @@ describe('consolidated refund scenarios (seeded)', () => {
   it('4–5. Wallet full vs partial remainder math with debit in same txn', async (t) => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
-    await walletService.credit(
-      customer.id,
-      500,
-      { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() },
-      'seed',
-    );
+    await walletService.credit(customer.id, 500, { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() }, 'seed');
 
     // Mirrors checkout.service.ts: razorpayRemainder = orderTotal − walletAmountUsed
-    const remainder = (orderTotal: number, walletUsed: number) =>
-      Math.round((orderTotal - walletUsed) * 100) / 100;
+    const remainder = (orderTotal: number, walletUsed: number) => Math.round((orderTotal - walletUsed) * 100) / 100;
     assert.equal(remainder(200, 200), 0); // full cover → skip Razorpay order/modal
     assert.equal(remainder(200, 50), 150); // partial → Razorpay for remainder only
 
     // Full cover debit in same txn pattern as checkout
     await sequelize.transaction(async (txn) => {
-      await walletService.debit(
-        customer.id,
-        200,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() },
-        'full',
-        txn,
-      );
+      await walletService.debit(customer.id, 200, { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() }, 'full', txn);
     });
     assert.equal(await walletService.getBalance(customer.id), 300);
 
@@ -755,13 +732,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     const before = await walletService.getBalance(customer.id);
     await assert.rejects(async () => {
       await sequelize.transaction(async (txn) => {
-        await walletService.debit(
-          customer.id,
-          100,
-          { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() },
-          'partial',
-          txn,
-        );
+        await walletService.debit(customer.id, 100, { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() }, 'partial', txn);
         throw new Error('force-rollback');
       });
     });
@@ -843,12 +814,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     assert.equal(cost!.status, COMMISSION_STATUS.PENDING);
 
     // Spend most of wallet so clawback is partial
-    await walletService.debit(
-      customer.id,
-      40,
-      { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() },
-      'spend',
-    );
+    await walletService.debit(customer.id, 40, { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() }, 'spend');
     assert.equal(await walletService.getBalance(customer.id), 10);
 
     await sequelize.transaction(async (txn) => {
@@ -947,12 +913,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     });
     assert.equal(cost, null);
 
-    await walletService.debit(
-      customer.id,
-      25,
-      { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() },
-      'spend',
-    );
+    await walletService.debit(customer.id, 25, { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() }, 'spend');
 
     await sequelize.transaction(async (txn) => {
       const locked = await Order.findByPk(order.id, { transaction: txn, lock: txn.LOCK.UPDATE });
@@ -983,27 +944,11 @@ describe('consolidated refund scenarios (seeded)', () => {
   it('10. Concurrent debit + clawback never overdraw', async (t) => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
-    await walletService.credit(
-      customer.id,
-      50,
-      { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() },
-      'seed',
-    );
+    await walletService.credit(customer.id, 50, { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() }, 'seed');
 
     const results = await Promise.allSettled([
-      walletService.debit(
-        customer.id,
-        40,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() },
-        'a',
-      ),
-      walletService.clawback(
-        customer.id,
-        40,
-        { type: WALLET_REFERENCE_TYPE.CLAWBACK, id: randomUUID() },
-        'b',
-        DISCOUNT_BEARER.PLATFORM,
-      ),
+      walletService.debit(customer.id, 40, { type: WALLET_REFERENCE_TYPE.ORDER, id: randomUUID() }, 'a'),
+      walletService.clawback(customer.id, 40, { type: WALLET_REFERENCE_TYPE.CLAWBACK, id: randomUUID() }, 'b', DISCOUNT_BEARER.PLATFORM),
     ]);
 
     const bal = await walletService.getBalance(customer.id);
@@ -1023,22 +968,12 @@ describe('consolidated refund scenarios (seeded)', () => {
   it('11. clawback writes pointSourceBreakdown on partial recover', async (t) => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
-    await walletService.credit(
-      customer.id,
-      60,
-      { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() },
-      'promo',
-      undefined,
-      { pointSource: 'PROMOTIONAL' as const },
-    );
-    await walletService.credit(
-      customer.id,
-      40,
-      { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
-      'purchased',
-      undefined,
-      { pointSource: 'PURCHASED' as const },
-    );
+    await walletService.credit(customer.id, 60, { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() }, 'promo', undefined, {
+      pointSource: 'PROMOTIONAL' as const,
+    });
+    await walletService.credit(customer.id, 40, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() }, 'purchased', undefined, {
+      pointSource: 'PURCHASED' as const,
+    });
 
     const result = await walletService.clawback(
       customer.id,
@@ -1147,22 +1082,12 @@ describe('consolidated refund scenarios (seeded)', () => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
-    await walletService.credit(
-      customer.id,
-      40,
-      { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() },
-      'promo seed',
-      undefined,
-      { pointSource: 'PROMOTIONAL' as const },
-    );
-    await walletService.credit(
-      customer.id,
-      60,
-      { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
-      'purchased seed',
-      undefined,
-      { pointSource: 'PURCHASED' as const },
-    );
+    await walletService.credit(customer.id, 40, { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() }, 'promo seed', undefined, {
+      pointSource: 'PROMOTIONAL' as const,
+    });
+    await walletService.credit(customer.id, 60, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() }, 'purchased seed', undefined, {
+      pointSource: 'PURCHASED' as const,
+    });
 
     const { order } = await seedFullOrder({
       userId: customer.id,
@@ -1177,13 +1102,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     });
 
     await sequelize.transaction(async (txn) => {
-      await walletService.debit(
-        customer.id,
-        100,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id },
-        'checkout spend',
-        txn,
-      );
+      await walletService.debit(customer.id, 100, { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id }, 'checkout spend', txn);
     });
     assert.equal(await walletService.getBalance(customer.id), 0);
 
@@ -1214,14 +1133,9 @@ describe('consolidated refund scenarios (seeded)', () => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
-    await walletService.credit(
-      customer.id,
-      80,
-      { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
-      'seed',
-      undefined,
-      { pointSource: 'PURCHASED' as const },
-    );
+    await walletService.credit(customer.id, 80, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() }, 'seed', undefined, {
+      pointSource: 'PURCHASED' as const,
+    });
 
     const { order } = await seedFullOrder({
       userId: customer.id,
@@ -1236,20 +1150,11 @@ describe('consolidated refund scenarios (seeded)', () => {
     });
 
     await sequelize.transaction(async (txn) => {
-      await walletService.debit(
-        customer.id,
-        80,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id },
-        'checkout spend',
-        txn,
-      );
+      await walletService.debit(customer.id, 80, { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id }, 'checkout spend', txn);
     });
     assert.equal(await walletService.getBalance(customer.id), 0);
 
-    await Order.update(
-      { status: ORDER_STATUS.CANCELLED, walletAmountUsed: 80 },
-      { where: { id: order.id } },
-    );
+    await Order.update({ status: ORDER_STATUS.CANCELLED, walletAmountUsed: 80 }, { where: { id: order.id } });
 
     await cancelPaidOrder(order.id, customer.id, false);
     assert.equal(await walletService.getBalance(customer.id), 80);
@@ -1264,14 +1169,9 @@ describe('consolidated refund scenarios (seeded)', () => {
     const vendor = await createVendor();
     const razorpayOrderId = `order_${randomUUID().slice(0, 10)}`;
 
-    await walletService.credit(
-      customer.id,
-      60,
-      { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() },
-      'seed',
-      undefined,
-      { pointSource: 'PROMOTIONAL' as const },
-    );
+    await walletService.credit(customer.id, 60, { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() }, 'seed', undefined, {
+      pointSource: 'PROMOTIONAL' as const,
+    });
 
     const address = await Address.create({
       userId: customer.id,
@@ -1313,13 +1213,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     cleanupIds.orders.push(order.id);
 
     await sequelize.transaction(async (txn) => {
-      await walletService.debit(
-        customer.id,
-        60,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id },
-        'checkout spend',
-        txn,
-      );
+      await walletService.debit(customer.id, 60, { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id }, 'checkout spend', txn);
     });
     assert.equal(await walletService.getBalance(customer.id), 0);
 
@@ -1348,14 +1242,9 @@ describe('consolidated refund scenarios (seeded)', () => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
-    await walletService.credit(
-      customer.id,
-      300,
-      { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
-      'seed',
-      undefined,
-      { pointSource: 'PURCHASED' as const },
-    );
+    await walletService.credit(customer.id, 300, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() }, 'seed', undefined, {
+      pointSource: 'PURCHASED' as const,
+    });
 
     const paymentId = `pay_${randomUUID().slice(0, 10)}`;
     const { order, sub } = await seedFullOrder({
@@ -1374,22 +1263,12 @@ describe('consolidated refund scenarios (seeded)', () => {
     await sub.update({ status: ORDER_STATUS.CONFIRMED, customerTotal: 1000, subtotal: 1000 });
 
     await sequelize.transaction(async (txn) => {
-      await walletService.debit(
-        customer.id,
-        300,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id },
-        'checkout spend',
-        txn,
-      );
+      await walletService.debit(customer.id, 300, { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id }, 'checkout spend', txn);
     });
     assert.equal(await walletService.getBalance(customer.id), 0);
     const before = await walletService.getBalance(customer.id);
 
-    const createRefund = mock.method(
-      paymentsService,
-      'createRazorpayRefund',
-      async () => `rfnd_${randomUUID().slice(0, 8)}`,
-    );
+    const createRefund = mock.method(paymentsService, 'createRazorpayRefund', async () => `rfnd_${randomUUID().slice(0, 8)}`);
 
     await subordersService.updateStatus(sub.id, ORDER_STATUS.CANCELLED, undefined, customer.id);
 
@@ -1406,14 +1285,9 @@ describe('consolidated refund scenarios (seeded)', () => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
-    await walletService.credit(
-      customer.id,
-      300,
-      { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
-      'seed',
-      undefined,
-      { pointSource: 'PURCHASED' as const },
-    );
+    await walletService.credit(customer.id, 300, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() }, 'seed', undefined, {
+      pointSource: 'PURCHASED' as const,
+    });
     const paymentId = `pay_${randomUUID().slice(0, 10)}`;
     // ₹1,000 order, two ₹500 parts: ₹300 from the wallet, ₹700 by Razorpay.
     const { order, sub } = await seedFullOrder({
@@ -1430,10 +1304,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     });
     await order.update({ status: ORDER_STATUS.CONFIRMED });
     await sub.update({ status: ORDER_STATUS.CONFIRMED, customerTotal: 500 });
-    const { id: _id, createdAt: _c, updatedAt: _u, ...fields } = sub.get({ plain: true }) as Record<
-      string,
-      unknown
-    >;
+    const { id: _id, createdAt: _c, updatedAt: _u, ...fields } = sub.get({ plain: true }) as Record<string, unknown>;
     const sibling = await SubOrder.create({
       ...fields,
       taxInvoiceNumber: null,
@@ -1442,21 +1313,11 @@ describe('consolidated refund scenarios (seeded)', () => {
       customerTotal: 500,
     } as never);
     await sequelize.transaction(async (txn) => {
-      await walletService.debit(
-        customer.id,
-        300,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id },
-        'checkout spend',
-        txn,
-      );
+      await walletService.debit(customer.id, 300, { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id }, 'checkout spend', txn);
     });
     assert.equal(await walletService.getBalance(customer.id), 0);
 
-    const createRefund = mock.method(
-      paymentsService,
-      'createRazorpayRefund',
-      async () => `rfnd_${randomUUID().slice(0, 8)}`,
-    );
+    const createRefund = mock.method(paymentsService, 'createRazorpayRefund', async () => `rfnd_${randomUUID().slice(0, 8)}`);
 
     await subordersService.updateStatus(sub.id, ORDER_STATUS.CANCELLED, undefined, customer.id);
     // Half the order: ₹350 back to the card and ₹150 back to the wallet, now.
@@ -1477,14 +1338,9 @@ describe('consolidated refund scenarios (seeded)', () => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
-    await walletService.credit(
-      customer.id,
-      300,
-      { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
-      'seed',
-      undefined,
-      { pointSource: 'PURCHASED' as const },
-    );
+    await walletService.credit(customer.id, 300, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() }, 'seed', undefined, {
+      pointSource: 'PURCHASED' as const,
+    });
     const paymentId = `pay_${randomUUID().slice(0, 10)}`;
     // ₹1,000 order, two ₹500 parts: ₹300 from the wallet, ₹700 by Razorpay.
     const { order, sub } = await seedFullOrder({
@@ -1507,10 +1363,7 @@ describe('consolidated refund scenarios (seeded)', () => {
       taxInvoiceNumber: invoiceNumber,
       taxInvoiceIssuedAt: new Date(),
     });
-    const { id: _id, createdAt: _c, updatedAt: _u, ...fields } = sub.get({ plain: true }) as Record<
-      string,
-      unknown
-    >;
+    const { id: _id, createdAt: _c, updatedAt: _u, ...fields } = sub.get({ plain: true }) as Record<string, unknown>;
     await SubOrder.create({
       ...fields,
       taxInvoiceNumber: null,
@@ -1519,13 +1372,7 @@ describe('consolidated refund scenarios (seeded)', () => {
       customerTotal: 500,
     } as never);
     await sequelize.transaction(async (txn) => {
-      await walletService.debit(
-        customer.id,
-        300,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id },
-        'checkout spend',
-        txn,
-      );
+      await walletService.debit(customer.id, 300, { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id }, 'checkout spend', txn);
     });
     const shipment = await Shipment.create({
       subOrderId: sub.id,
@@ -1534,11 +1381,7 @@ describe('consolidated refund scenarios (seeded)', () => {
       status: 'RTO_INITIATED',
     } as never);
 
-    const createRefund = mock.method(
-      paymentsService,
-      'createRazorpayRefund',
-      async () => `rfnd_${randomUUID().slice(0, 8)}`,
-    );
+    const createRefund = mock.method(paymentsService, 'createRazorpayRefund', async () => `rfnd_${randomUUID().slice(0, 8)}`);
     try {
       await shippingService.applyShipmentStatus(shipment, 'RTO_DELIVERED');
 
@@ -1583,10 +1426,9 @@ describe('consolidated refund scenarios (seeded)', () => {
     await shippingService.applyShipmentStatus(shipment, 'RTO_DELIVERED');
 
     // Settled long enough ago: the job picks the order up although its last part was an RTO.
-    await sequelize.query(
-      `UPDATE sub_orders SET "updatedAt" = NOW() - make_interval(days => :days) WHERE "orderId" = :orderId`,
-      { replacements: { days: env.CASHBACK_CREDIT_DELAY_DAYS + 1, orderId: order.id } },
-    );
+    await sequelize.query(`UPDATE sub_orders SET "updatedAt" = NOW() - make_interval(days => :days) WHERE "orderId" = :orderId`, {
+      replacements: { days: env.CASHBACK_CREDIT_DELAY_DAYS + 1, orderId: order.id },
+    });
     assert.ok((await ordersDueForCashbackCredit(100_000)).includes(order.id));
 
     const before = await walletService.getBalance(customer.id);
@@ -1623,14 +1465,9 @@ describe('consolidated refund scenarios (seeded)', () => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
-    await walletService.credit(
-      customer.id,
-      36,
-      { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
-      'seed',
-      undefined,
-      { pointSource: 'PURCHASED' as const },
-    );
+    await walletService.credit(customer.id, 36, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() }, 'seed', undefined, {
+      pointSource: 'PURCHASED' as const,
+    });
     // ₹236 in two ₹118 parts: ₹36 from the wallet, ₹200 cash on delivery (₹100 a parcel).
     const { order, sub } = await seedFullOrder({
       userId: customer.id,
@@ -1644,13 +1481,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     await sub.update({ status: ORDER_STATUS.SHIPPED, customerTotal: 118 });
     const other = await addSiblingPart(sub, { status: ORDER_STATUS.SHIPPED, customerTotal: 118 });
     await sequelize.transaction(async (txn) => {
-      await walletService.debit(
-        customer.id,
-        36,
-        { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id },
-        'checkout spend',
-        txn,
-      );
+      await walletService.debit(customer.id, 36, { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id }, 'checkout spend', txn);
     });
     const delivered = await createShipment(sub.id, { status: 'OUT_FOR_DELIVERY', codAmount: 100 });
     const refused = await createShipment(other.id, { status: 'IN_TRANSIT', codAmount: 100 });
@@ -1775,7 +1606,10 @@ describe('consolidated refund scenarios (seeded)', () => {
     // The collection stays in its period; a reversal nets it out.
     const rows = await TcsLedger.findAll({ where: { subOrderId: sub.id } });
     assert.equal(rows.length, 2);
-    assert.equal(rows.reduce((sum, row) => sum + Number(row.tcsAmountPaise), 0), 0);
+    assert.equal(
+      rows.reduce((sum, row) => sum + Number(row.tcsAmountPaise), 0),
+      0,
+    );
     // The shipping invoice is reversed by a platform credit note.
     const note = await CreditNote.findOne({
       where: { orderId: order.id, vendorId: null, againstInvoiceNumber: shippingInvoice.invoiceNumber },
@@ -1802,10 +1636,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     });
     await order.update({ status: ORDER_STATUS.CONFIRMED, giftWrapFeeAmount: 49 } as never);
     await sub.update({ status: ORDER_STATUS.CONFIRMED, customerTotal: 500 });
-    const { id: _id, createdAt: _c, updatedAt: _u, ...fields } = sub.get({ plain: true }) as Record<
-      string,
-      unknown
-    >;
+    const { id: _id, createdAt: _c, updatedAt: _u, ...fields } = sub.get({ plain: true }) as Record<string, unknown>;
     const sibling = await SubOrder.create({
       ...fields,
       taxInvoiceNumber: null,
@@ -1814,11 +1645,7 @@ describe('consolidated refund scenarios (seeded)', () => {
       customerTotal: 500,
     } as never);
 
-    const createRefund = mock.method(
-      paymentsService,
-      'createRazorpayRefund',
-      async () => `rfnd_${randomUUID().slice(0, 8)}`,
-    );
+    const createRefund = mock.method(paymentsService, 'createRazorpayRefund', async () => `rfnd_${randomUUID().slice(0, 8)}`);
 
     await subordersService.updateStatus(sub.id, ORDER_STATUS.CANCELLED, undefined, customer.id);
     await subordersService.updateStatus(sibling.id, ORDER_STATUS.CANCELLED, undefined, customer.id);
@@ -1836,14 +1663,10 @@ describe('consolidated refund scenarios (seeded)', () => {
     const past = new Date(Date.now() - 86_400_000);
     const future = new Date(Date.now() + 30 * 86_400_000);
     const promo = (amount: number, expiresAt: Date) =>
-      walletService.credit(
-        customer.id,
-        amount,
-        { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() },
-        'promo',
-        undefined,
-        { pointSource: WALLET_POINT_SOURCE.PROMOTIONAL, expiresAt },
-      );
+      walletService.credit(customer.id, amount, { type: WALLET_REFERENCE_TYPE.CASHBACK, id: randomUUID() }, 'promo', undefined, {
+        pointSource: WALLET_POINT_SOURCE.PROMOTIONAL,
+        expiresAt,
+      });
 
     // ₹100 promo, ₹60 of it spent, then it expires: only the ₹40 left goes.
     await promo(100, past);
@@ -2028,10 +1851,7 @@ describe('consolidated refund scenarios (seeded)', () => {
       lineTaxable: 100,
       lineTax: 18,
     });
-    await Order.update(
-      { status: ORDER_STATUS.CONFIRMED, paymentStatus: PAYMENT_STATUS.PENDING },
-      { where: { id: order.id } },
-    );
+    await Order.update({ status: ORDER_STATUS.CONFIRMED, paymentStatus: PAYMENT_STATUS.PENDING }, { where: { id: order.id } });
     await SubOrder.update({ status: ORDER_STATUS.CONFIRMED }, { where: { id: sub.id } });
 
     await cancelPaidOrder(order.id, customer.id, false);
@@ -2055,10 +1875,7 @@ describe('consolidated refund scenarios (seeded)', () => {
       lineTaxable: 100,
       lineTax: 18,
     });
-    await Order.update(
-      { status: ORDER_STATUS.CONFIRMED, paymentStatus: PAYMENT_STATUS.PENDING },
-      { where: { id: order.id } },
-    );
+    await Order.update({ status: ORDER_STATUS.CONFIRMED, paymentStatus: PAYMENT_STATUS.PENDING }, { where: { id: order.id } });
     await SubOrder.update({ status: ORDER_STATUS.CONFIRMED }, { where: { id: sub.id } });
     const other = await addSiblingPart(sub, { status: ORDER_STATUS.CONFIRMED });
 
@@ -2149,10 +1966,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     const both = await twoReturnsAwaitingPickup();
     await Promise.all(both.ids.map((id) => returnsService.transition(id, RETURN_STATUS.RECEIVED, both.customer.id)));
 
-    assert.deepEqual(
-      await outcome(both.order.id, both.sub.id, both.ids),
-      await outcome(one.order.id, one.sub.id, one.ids),
-    );
+    assert.deepEqual(await outcome(both.order.id, both.sub.id, both.ids), await outcome(one.order.id, one.sub.id, one.ids));
   });
 
   it('24. a tracking number already on another parcel is refused at dispatch', async (t) => {
@@ -2187,7 +2001,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     assert.equal(await Shipment.count({ where: { trackingNumber: awb } }), 1);
   });
 
-  it('26. a carrier-only parcel sent back to the seller settles from the carrier\'s updates', async (t) => {
+  it("26. a carrier-only parcel sent back to the seller settles from the carrier's updates", async (t) => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
@@ -2215,7 +2029,10 @@ describe('consolidated refund scenarios (seeded)', () => {
 
   it('27. two vendors whose slugs give the same prefix never share invoice numbers', async (t) => {
     if (!dbReady) return t.skip('database unavailable');
-    const head = randomUUID().replace(/[^a-z]/g, '').padEnd(4, 'q').slice(0, 4);
+    const head = randomUUID()
+      .replace(/[^a-z]/g, '')
+      .padEnd(4, 'q')
+      .slice(0, 4);
     const alpha = await createVendor();
     const beta = await createVendor();
     await alpha.update({ slug: `${head}-alpha-gear-${randomUUID().slice(0, 4)}x-gear` });
@@ -2319,8 +2136,7 @@ describe('consolidated refund scenarios (seeded)', () => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const returnId = randomUUID();
-    const send = (status: string) =>
-      notificationsService.sendOrderReturned(customer.id, returnId, { orderNumber: 'ABC', status });
+    const send = (status: string) => notificationsService.sendOrderReturned(customer.id, returnId, { orderNumber: 'ABC', status });
 
     const approved = await send(RETURN_STATUS.APPROVED);
     const received = await send(RETURN_STATUS.RECEIVED);
@@ -2353,15 +2169,14 @@ describe('consolidated refund scenarios (seeded)', () => {
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     await sequelize.transaction(async (txn) => {
-      for (const [amount, pointSource] of [[10, 'PROMOTIONAL'], [20, 'PURCHASED'], [5, 'PURCHASED']] as const) {
-        await walletService.credit(
-          customer.id,
-          amount,
-          { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
-          'seed',
-          txn,
-          { pointSource },
-        );
+      for (const [amount, pointSource] of [
+        [10, 'PROMOTIONAL'],
+        [20, 'PURCHASED'],
+        [5, 'PURCHASED'],
+      ] as const) {
+        await walletService.credit(customer.id, amount, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() }, 'seed', txn, {
+          pointSource,
+        });
       }
     });
     const rows = await WalletLedger.findAll({ where: { userId: customer.id }, order: [['createdAt', 'ASC']] });

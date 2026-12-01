@@ -1,3 +1,4 @@
+import { newPassword } from '@core/validation/creationFields';
 import { z } from 'zod';
 import { optionalPhoneSchema } from '@core/validation/phone';
 
@@ -6,12 +7,12 @@ import { optionalPhoneSchema } from '@core/validation/phone';
  * `beforeValidate` hook) — normalize at the validation boundary too, so a
  * differently-cased login/OTP/reset request still matches the stored account.
  */
-const emailSchema = z.string().trim().email().toLowerCase();
+const emailSchema = z.string().trim().max(255).email().toLowerCase();
 
 export const RegisterSchema = z.object({
   email: emailSchema,
-  password: z.string().min(8),
-  name: z.string().min(1),
+  password: newPassword,
+  name: z.string().trim().min(1).max(120),
   phone: optionalPhoneSchema.optional(),
 });
 
@@ -38,13 +39,13 @@ export const ForgotPasswordSchema = z.object({
 
 export const ResetPasswordSchema = z.object({
   token: z.string(),
-  newPassword: z.string().min(8),
+  newPassword,
 });
 
 export const ChangePasswordSchema = z
   .object({
     currentPassword: z.string(),
-    newPassword: z.string().min(8),
+    newPassword,
   })
   // B-52: "changing" to the same password used to succeed silently.
   .refine((body) => body.newPassword !== body.currentPassword, {

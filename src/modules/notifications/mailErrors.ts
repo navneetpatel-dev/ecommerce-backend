@@ -1,4 +1,4 @@
-export type MailErrorCategory = 'TEMPORARY' | 'PERMANENT' | 'RENDER' | 'RECIPIENT' | 'CONFIG' | 'UNCERTAIN';
+export type MailErrorCategory = 'TEMPORARY' | 'PERMANENT' | 'RENDER' | 'RECIPIENT' | 'CONFIG' | 'UNCERTAIN' | 'SUPERSEDED' | 'EXPIRED';
 
 export type MailErrorInfo = {
   category: MailErrorCategory;
@@ -12,14 +12,23 @@ export type MailErrorInfo = {
 
 type MailLikeError = { code?: unknown; responseCode?: unknown; response?: unknown; message?: unknown };
 
-const HARD_BOUNCE = /5\.1\.[0-3]|user unknown|unknown user|no such user|does not exist|mailbox (unavailable|not found|does not exist)|invalid (recipient|address|mailbox)|recipient (rejected|address rejected)|address rejected/i;
-const LOGIN_THROTTLE = /too many login|too many (connections|messages)|try again later|rate limit|temporarily|daily (user )?sending limit|4\.7\.0|5\.4\.5/i;
-const BAD_CREDENTIALS = /invalid login|username and password not accepted|bad credentials|authentication (failed|unsuccessful)|5\.7\.8|5\.7\.0/i;
+const HARD_BOUNCE =
+  /5\.1\.[0-3]|user unknown|unknown user|no such user|does not exist|mailbox (unavailable|not found|does not exist)|invalid (recipient|address|mailbox)|recipient (rejected|address rejected)|address rejected/i;
+const LOGIN_THROTTLE =
+  /too many login|too many (connections|messages)|try again later|rate limit|temporarily|daily (user )?sending limit|4\.7\.0|5\.4\.5/i;
+const BAD_CREDENTIALS =
+  /invalid login|username and password not accepted|bad credentials|authentication (failed|unsuccessful)|5\.7\.8|5\.7\.0/i;
 
 /** One line, no control characters, at most 400 characters: safe to store and show an admin. */
 export function sanitizeMailError(value: unknown): string {
   const text = value instanceof Error ? value.message : String(value ?? 'Email send failed');
-  return text.replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().slice(0, 400) || 'Email send failed';
+  return (
+    text
+      .replace(/[\r\n\t]+/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .trim()
+      .slice(0, 400) || 'Email send failed'
+  );
 }
 
 /**
@@ -42,7 +51,10 @@ export function classifyMailError(error: unknown): MailErrorInfo {
   if (HARD_BOUNCE.test(text) || (code === 'EENVELOPE' && responseCode >= 550 && responseCode <= 553)) {
     return { category: 'RECIPIENT', retryable: false, suppress: true, message };
   }
-  if (['ETIMEDOUT', 'ECONNECTION', 'ESOCKET', 'ECONNRESET', 'ECONNREFUSED', 'EDNS', 'ETIMEOUT'].includes(code) || (responseCode >= 400 && responseCode < 500)) {
+  if (
+    ['ETIMEDOUT', 'ECONNECTION', 'ESOCKET', 'ECONNRESET', 'ECONNREFUSED', 'EDNS', 'ETIMEOUT'].includes(code) ||
+    (responseCode >= 400 && responseCode < 500)
+  ) {
     return { category: 'TEMPORARY', retryable: true, suppress: false, message };
   }
   if (responseCode >= 500 && responseCode < 600) return { category: 'PERMANENT', retryable: false, suppress: false, message };

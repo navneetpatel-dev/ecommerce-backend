@@ -10,8 +10,16 @@ type Row = Record<string, any>;
 
 function fakeLog(fields: Row = {}): Row {
   const row: Row = {
-    id: 'log-1', status: 'PENDING', type: 'ORDER_CONFIRMATION', userId: 'u1', recipientEmail: null, referenceType: 'Order', referenceId: 'o1',
-    sendingAt: null, payload: { templateData: { orderNumber: 'A1B2C3D4', total: 100 }, urgency: 'transactional' }, ...fields,
+    id: 'log-1',
+    status: 'PENDING',
+    type: 'ORDER_CONFIRMATION',
+    userId: 'u1',
+    recipientEmail: null,
+    referenceType: 'Order',
+    referenceId: 'o1',
+    sendingAt: null,
+    payload: { templateData: { orderNumber: 'A1B2C3D4', total: 100 }, urgency: 'transactional' },
+    ...fields,
   };
   row.update = mock.fn(async (patch: Row) => Object.assign(row, patch));
   return row;
@@ -20,7 +28,12 @@ function fakeLog(fields: Row = {}): Row {
 function arrange(log: Row, email = 'karan@gmail.com') {
   mock.method(NotificationLog, 'findByPk', async () => log as never);
   mock.method(NotificationLog, 'findOne', async () => null);
-  mock.method(User, 'findByPk', async () => ({ id: 'u1', email, name: 'Karan', emailMarketingConsent: true, emailSuppressed: false }) as never);
+  mock.method(NotificationLog, 'update', async () => [1] as never);
+  mock.method(
+    User,
+    'findByPk',
+    async () => ({ id: 'u1', email, name: 'Karan', emailMarketingConsent: true, emailSuppressed: false }) as never,
+  );
   mock.method(EmailSuppression, 'findOne', async () => null);
   mock.method(settingsService, 'getPlatformSettings', async () => ({ supportEmail: 's@shop.com', supportHours: '9-5' }) as never);
 }
@@ -55,7 +68,14 @@ describe('deliverNotification', () => {
     const log = fakeLog();
     arrange(log);
     await assert.rejects(
-      deliverNotification({ notificationLogId: 'log-1' }, { send: async () => { throw mailError({ code: 'EAUTH', responseCode: 454, message: 'Too many login attempts, try again later' }); } }),
+      deliverNotification(
+        { notificationLogId: 'log-1' },
+        {
+          send: async () => {
+            throw mailError({ code: 'EAUTH', responseCode: 454, message: 'Too many login attempts, try again later' });
+          },
+        },
+      ),
       /Too many login/,
     );
     assert.equal(log.status, 'FAILED');
@@ -70,7 +90,14 @@ describe('deliverNotification', () => {
     mock.method(EmailSuppression, 'create', async (fields: Row) => (created.push(fields), {}) as never);
 
     await assert.rejects(
-      deliverNotification({ notificationLogId: 'log-1' }, { send: async () => { throw mailError({ responseCode: 550, response: '550 5.1.1 user unknown' }); } }),
+      deliverNotification(
+        { notificationLogId: 'log-1' },
+        {
+          send: async () => {
+            throw mailError({ responseCode: 550, response: '550 5.1.1 user unknown' });
+          },
+        },
+      ),
       (error: Error) => error.name === 'UnrecoverableError',
     );
 
@@ -82,7 +109,14 @@ describe('deliverNotification', () => {
     const log = fakeLog();
     arrange(log);
     await assert.rejects(
-      deliverNotification({ notificationLogId: 'log-1' }, { send: async () => { throw mailError({ code: 'EAUTH', responseCode: 535, message: 'Username and Password not accepted' }); } }),
+      deliverNotification(
+        { notificationLogId: 'log-1' },
+        {
+          send: async () => {
+            throw mailError({ code: 'EAUTH', responseCode: 535, message: 'Username and Password not accepted' });
+          },
+        },
+      ),
       (error: Error) => error.name === 'UnrecoverableError',
     );
     assert.equal(log.errorCategory, 'CONFIG');
@@ -91,7 +125,9 @@ describe('deliverNotification', () => {
   it('fails a message it cannot build without sending or retrying', async () => {
     const log = fakeLog();
     arrange(log);
-    mock.method(settingsService, 'getPlatformSettings', async () => { throw new Error('settings unavailable'); });
+    mock.method(settingsService, 'getPlatformSettings', async () => {
+      throw new Error('settings unavailable');
+    });
     let called = false;
 
     await assert.rejects(

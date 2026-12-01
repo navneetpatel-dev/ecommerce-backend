@@ -13,6 +13,9 @@ export class User extends Model<InferAttributes<User>, InferCreationAttributes<U
   declare status: 'ACTIVE' | 'BLOCKED';
   declare roleId: string;
   declare vendorId: string | null;
+  declare credentialVersion: CreationOptional<number>;
+  declare sessionVersion: CreationOptional<number>;
+  declare emailVerificationVersion: CreationOptional<number>;
   declare emailVerified: CreationOptional<boolean>;
   declare mustChangePassword: CreationOptional<boolean>;
   declare inviteRevokedAt: CreationOptional<Date | null>;
@@ -50,6 +53,9 @@ export const initUserModel = (sequelize: Sequelize) => {
       status: { type: DataTypes.ENUM('ACTIVE', 'BLOCKED'), defaultValue: 'ACTIVE' },
       roleId: { type: DataTypes.UUID, allowNull: false },
       vendorId: { type: DataTypes.UUID, allowNull: true },
+      credentialVersion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+      sessionVersion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+      emailVerificationVersion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
       emailVerified: { type: DataTypes.BOOLEAN, defaultValue: false },
       mustChangePassword: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       inviteRevokedAt: { type: DataTypes.DATE, allowNull: true },

@@ -1,3 +1,5 @@
+import { Op } from 'sequelize';
+import { prepareCreationIntent } from './prepareCreationIntent';
 import { UnrecoverableError } from 'bullmq';
 import { NotificationLog } from '@database/models/notificationLog.model';
 import { User } from '@database/models/user.model';
@@ -34,14 +36,25 @@ async function fail(log: NotificationLog, category: MailErrorCategory, message: 
 
 /** The email has gone out; the row must say so. Never throws: a resend would mail the customer twice. */
 async function recordSent(log: NotificationLog, messageId: string): Promise<void> {
-  const fields = { status: NOTIFICATION_STATUS.SENT, providerMessageId: messageId, sentAt: new Date(), error: null, errorCategory: null, sendingAt: null };
+  const fields = {
+    status: NOTIFICATION_STATUS.SENT,
+    providerMessageId: messageId,
+    sentAt: new Date(),
+    error: null,
+    errorCategory: null,
+    sendingAt: null,
+  };
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {
       await log.update(fields);
       return;
     } catch (error) {
       if (attempt === 3) {
-        logger.error('Email was sent but its log row could not be updated', { notificationLogId: log.id, messageId, error: error instanceof Error ? error.message : String(error) });
+        logger.error('Email was sent but its log row could not be updated', {
+          notificationLogId: log.id,
+          messageId,
+          error: error instanceof Error ? error.message : String(error),
+        });
         return;
       }
       await sleep(150 * attempt);
@@ -66,23 +79,45 @@ export async function deliverNotification(job: DeliverJob, deps: DeliverDeps = {
   if (log.status === NOTIFICATION_STATUS.SENT) return;
 
   const { type, userId, referenceType, referenceId } = log;
-  const saved = (log.payload ?? {}) as { templateData?: EmailTemplateData; urgency?: 'transactional' | 'marketing'; attachments?: EmailAttachmentSpec[] };
-  const templateData = job.templateData ?? saved.templateData ?? {};
+  const saved = (log.payload ?? {}) as {
+    templateData?: EmailTemplateData;
+    urgency?: 'transactional' | 'marketing';
+    attachments?: EmailAttachmentSpec[];
+  };
+  const prepared = await prepareCreationIntent(log.id);
+  if (prepared === null) return;
+  const templateData = prepared ?? job.templateData ?? saved.templateData ?? {};
   const urgency = job.urgency ?? saved.urgency;
   const attachmentSpecs = job.attachments ?? saved.attachments;
 
   // The same email already went to this very recipient (a retry raced the first job).
   const alreadySent = await NotificationLog.findOne({
-    where: { type, referenceType, referenceId, userId, recipientEmail: log.recipientEmail, status: NOTIFICATION_STATUS.SENT },
+    where: {
+      type,
+      referenceType,
+      referenceId,
+      userId,
+      recipientEmail: log.recipientEmail,
+      status: NOTIFICATION_STATUS.SENT,
+      ...(log.payload?.creationIntent
+        ? { 'payload.creationIntent.version': (log.payload.creationIntent as { version: number }).version }
+        : {}),
+    },
   });
   if (alreadySent && alreadySent.id !== log.id) {
-    await log.update({ status: NOTIFICATION_STATUS.SENT, providerMessageId: alreadySent.providerMessageId, sentAt: alreadySent.sentAt, error: null, errorCategory: null });
+    await log.update({
+      status: NOTIFICATION_STATUS.SENT,
+      providerMessageId: alreadySent.providerMessageId,
+      sentAt: alreadySent.sentAt,
+      error: null,
+      errorCategory: null,
+    });
     return;
   }
 
   // A previous attempt started sending and never reported back: the worker died mid-send, so
   // the email may already be in the customer's inbox. Do not guess; an admin can resend it.
-  if (log.sendingAt && Date.now() - new Date(log.sendingAt).getTime() < IN_FLIGHT_WINDOW_MS) {
+  if (log.sendingAt) {
     await fail(log, 'UNCERTAIN', 'A previous attempt may have been delivered before the worker stopped; check and resend if needed');
     throw new UnrecoverableError('Possible duplicate send prevented');
   }
@@ -137,7 +172,14 @@ export async function deliverNotification(job: DeliverJob, deps: DeliverDeps = {
     throw new UnrecoverableError(sanitizeMailError(error));
   }
 
-  await log.update({ sendingAt: new Date() });
+  // A database compare-and-set chooses one sender across workers and queue retries.
+  const startedAt = new Date();
+  const [claimed] = await NotificationLog.update(
+    { sendingAt: startedAt },
+    { where: { id: log.id, sendingAt: null, status: { [Op.ne]: NOTIFICATION_STATUS.SENT } } },
+  );
+  if (!claimed) return;
+  log.sendingAt = startedAt;
   let messageId: string;
   try {
     messageId = (await deps.send(message)).messageId;
@@ -145,7 +187,13 @@ export async function deliverNotification(job: DeliverJob, deps: DeliverDeps = {
     const info = classifyMailError(error);
     await fail(log, info.category, info.message);
     if (info.suppress) await suppressAddress(to, info.message).catch(() => undefined);
-    logger.warn('Email delivery failed', { notificationLogId: log.id, type, category: info.category, retryable: info.retryable, error: info.message });
+    logger.warn('Email delivery failed', {
+      notificationLogId: log.id,
+      type,
+      category: info.category,
+      retryable: info.retryable,
+      error: info.message,
+    });
     if (!info.retryable) throw new UnrecoverableError(info.message);
     throw error;
   }

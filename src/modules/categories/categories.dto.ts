@@ -118,11 +118,21 @@ export const UpdateCategorySchema = z.object({
 
 /** The product form's category picker: one page of the tree (or of a search), or one category by id. */
 export const CategoryPickerQuerySchema = z.object({
+  /** Immediate children of a category; `root` requests top-level active choices. */
+  parentId: z.union([z.literal('root'), z.string().uuid()]).optional(),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(50).default(25),
   search: z.string().trim().max(100).optional(),
   id: z.string().uuid().optional(),
 });
+
+const optionalQueryBoolean = z.preprocess(
+  (value) => (typeof value === 'boolean' ? String(value) : value),
+  z
+    .enum(['true', 'false'])
+    .optional()
+    .transform((value) => (value === undefined ? undefined : value === 'true')),
+);
 
 /** The admin list: the whole tree in order, a page at a time, any status. */
 export const AdminCategoriesQuerySchema = z.object({
@@ -130,6 +140,10 @@ export const AdminCategoriesQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).default(25),
   search: z.string().trim().max(100).optional(),
   status: z.enum(CATEGORY_STATUS_VALUES).optional(),
+  level: z.enum(['root', 'child']).optional(),
+  codEnabled: optionalQueryBoolean,
+  hasProducts: optionalQueryBoolean,
+  gstSource: z.enum(['own', 'inherited', 'fallback']).optional(),
   /** Leave one category and its descendants out (the parent picker of that category). */
   excludeId: z.string().uuid().optional(),
 });
