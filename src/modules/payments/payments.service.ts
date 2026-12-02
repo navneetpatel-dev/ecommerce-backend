@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { razorpayWebhookEventId } from './razorpayWebhookEventId';
+import { resolveRazorpayCustomerId } from './razorpayCustomer';
 import { createIdempotentRazorpayRefund } from './razorpayRefund';
 import { razorpayOrderPayments, type GatewayPayment } from './razorpayOrderPayments';
 import { env } from '@config/env';
@@ -255,34 +256,6 @@ export class PaymentsService {
     });
   }
 
-  /**
-   * Returns the shopper's Razorpay customer id, creating one via the
-   * Razorpay SDK on first use and caching it on `User.razorpayCustomerId`.
-   * Best-effort: a failure here (e.g. sandbox quirks, duplicate-customer
-   * errors) must never block checkout, so it swallows errors and returns
-   * null — the order is then created without customer context.
-   */
-  private async getOrCreateCustomerId(userId: string): Promise<string | null> {
-    const user = await User.findByPk(userId);
-    if (!user) return null;
-    if (user.razorpayCustomerId) return user.razorpayCustomerId;
-
-    try {
-      const customer = await razorpay.customers.create({
-        name: user.name,
-        email: user.email,
-        ...(user.phone ? { contact: user.phone } : {}),
-        // Fetch the existing customer instead of throwing if Razorpay
-        // already has one for this email/contact combination.
-        fail_existing: 0,
-      });
-      await user.update({ razorpayCustomerId: customer.id });
-      return customer.id;
-    } catch {
-      return null;
-    }
-  }
-
   async createRazorpayOrderForOrder(
     order: Order,
     amountOverrideRupees?: number,
@@ -298,7 +271,7 @@ export class PaymentsService {
       throw new ValidationError(ERROR_MESSAGES.ORDER_AMOUNT_BELOW_RAZORPAY_MIN);
     }
 
-    const customerId = await this.getOrCreateCustomerId(order.userId);
+    const customerId = await resolveRazorpayCustomerId(order.userId);
 
     // `customer_id` isn't in this SDK version's Orders typings (it's
     // documented for the Authorization-order flow), but Razorpay's REST
@@ -573,6 +546,14 @@ export class PaymentsService {
 
     if (event.event === 'refund.processed') {
       await this.handleRefundWebhook(event.payload?.refund?.entity);
+    }
+    if (event.event === 'refund.failed') {
+      const refund = event.payload?.refund?.entity;
+      if (refund?.id && refund.status === 'failed') {
+        const { markReturnCardRefundFailed } = await import('@modules/returns/returnCardRefund');
+        const returnId = refund.notes?.returnRequestId;
+        await markReturnCardRefundFailed(refund.id, typeof returnId === 'string' ? returnId : undefined);
+      }
     }
   }
 

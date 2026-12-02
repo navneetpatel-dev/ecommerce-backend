@@ -14,6 +14,35 @@ import { orderReference } from '@modules/orders/orderReference';
 /** A return's card share, frozen in the refund transaction and sent to Razorpay after it. */
 export type PendingReturnCardRefund = { returnId: string; paymentId: string; amountPaise: number };
 
+/** Records a failure only for the tracked Razorpay attempt, preserving any newer retry. */
+export async function markReturnCardRefundFailed(refundId: string, returnId?: string): Promise<void> {
+  const row = returnId
+    ? await ReturnRequest.findByPk(returnId)
+    : await ReturnRequest.findOne({ where: { razorpayRefundId: refundId } });
+  if (!row) return;
+
+  if (
+    (row.refundStatus === REFUND_STATUS.INITIATED && !row.razorpayRefundId) ||
+    (row.refundStatus === REFUND_STATUS.PENDING && row.razorpayRefundId !== refundId)
+  ) {
+    // Razorpay can deliver the event before the create call returns. Let Razorpay retry
+    // after the new refund ID is saved, so we can distinguish it from an older attempt.
+    throw new Error('Return refund ID has not been recorded yet');
+  }
+
+  if (row.refundStatus !== REFUND_STATUS.INITIATED || row.razorpayRefundId !== refundId) return;
+
+  await ReturnRequest.update(
+    {
+      refundStatus: REFUND_STATUS.FAILED,
+      refundAttemptCount: Number(row.refundAttemptCount ?? 0) + 1,
+      lastRefundAttemptAt: new Date(),
+      refundFailureReason: 'Razorpay could not process the refund',
+    },
+    { where: { id: row.id, razorpayRefundId: refundId, refundStatus: REFUND_STATUS.INITIATED } },
+  );
+}
+
 /**
  * Sends a return's card share to Razorpay, after the transaction that froze it committed.
  * A failure is recorded on the return (FAILED, for the retry job) and rethrown as
@@ -24,39 +53,46 @@ export async function sendReturnCardRefund(
   orderItemId: string,
   slaDays: number,
 ): Promise<void> {
+  let refundId: string;
   try {
-    const refundId = await paymentsService.createRazorpayRefund(pending.paymentId, pending.amountPaise, {
+    refundId = await paymentsService.createRazorpayRefund(pending.paymentId, pending.amountPaise, {
       returnRequestId: pending.returnId,
     });
-    await ReturnRequest.update(
-      { razorpayRefundId: refundId, refundStatus: REFUND_STATUS.INITIATED },
-      { where: { id: pending.returnId } },
-    );
-    const orderItem = await OrderItem.findByPk(orderItemId, {
-      include: [{ model: SubOrder, as: 'subOrder', include: [{ model: Order, as: 'order' }] }],
-    });
-    const order = (orderItem as (OrderItem & { subOrder?: SubOrder & { order?: Order } }) | null)?.subOrder
-      ?.order;
-    if (order?.userId) {
-      void notificationsService.sendRefundInitiated(order.userId, pending.returnId, {
-        orderId: order.id,
-        orderNumber: orderReference(order.id),
-        amount: Number(pending.amountPaise) / 100,
-        slaDays,
-      });
-    }
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Refund failed';
     const failedRow = await ReturnRequest.findByPk(pending.returnId);
     if (failedRow) {
-      await failedRow.update({
-        refundStatus: REFUND_STATUS.FAILED,
-        refundAttemptCount: Number(failedRow.refundAttemptCount ?? 0) + 1,
-        lastRefundAttemptAt: new Date(),
-        refundFailureReason: message.slice(0, 255),
-      });
+      await ReturnRequest.update(
+        {
+          refundStatus: REFUND_STATUS.FAILED,
+          refundAttemptCount: Number(failedRow.refundAttemptCount ?? 0) + 1,
+          lastRefundAttemptAt: new Date(),
+          refundFailureReason: message.slice(0, 255),
+        },
+        { where: { id: failedRow.id, refundStatus: REFUND_STATUS.INITIATED, razorpayRefundId: null } },
+      );
     }
     throw new ValidationError(ERROR_MESSAGES.RETURN_REFUND_PENDING);
+  }
+
+  const [recorded] = await ReturnRequest.update(
+    { razorpayRefundId: refundId },
+    { where: { id: pending.returnId, refundStatus: REFUND_STATUS.INITIATED, razorpayRefundId: null } },
+  );
+  if (recorded === 0) return;
+
+  const orderItem = await OrderItem.findByPk(orderItemId, {
+    include: [{ model: SubOrder, as: 'subOrder', include: [{ model: Order, as: 'order' }] }],
+  });
+  const order = (orderItem as (OrderItem & { subOrder?: SubOrder & { order?: Order } }) | null)?.subOrder
+    ?.order;
+  if (order?.userId) {
+    void notificationsService.sendRefundInitiated(order.userId, pending.returnId, {
+      orderId: order.id,
+      orderNumber: orderReference(order.id),
+      amount: Number(pending.amountPaise) / 100,
+      slaDays,
+    });
   }
 }
 
@@ -90,25 +126,30 @@ export async function retryReturnCardRefund(returnRequestId: string, actorId: st
   if (claimed === 0) throw new ValidationError(ERROR_MESSAGES.RETURN_REFUND_RETRY_FAILED_ONLY);
 
   const amountPaise = toPaise(razorpayAmount);
+  let refundId: string;
+  const retryWhere = { id: row.id, refundStatus: REFUND_STATUS.PENDING, razorpayRefundId: row.razorpayRefundId ?? null };
+  const updatedBy = actorId === 'system' ? row.userId : actorId;
   try {
-    const refundId = await paymentsService.createRazorpayRefund(paymentId, amountPaise, {
+    refundId = await paymentsService.createRazorpayRefund(paymentId, amountPaise, {
       returnRequestId: row.id,
-    });
-    await row.update({
-      razorpayRefundId: refundId,
-      refundStatus: REFUND_STATUS.INITIATED,
-      refundFailureReason: null,
-      updatedBy: actorId === 'system' ? row.userId : actorId,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : 'Refund failed';
-    await row.update({
-      refundStatus: REFUND_STATUS.FAILED,
-      refundAttemptCount: Number(row.refundAttemptCount ?? 0) + 1,
-      lastRefundAttemptAt: new Date(),
-      refundFailureReason: message.slice(0, 255),
-      updatedBy: actorId === 'system' ? row.userId : actorId,
-    });
+    await ReturnRequest.update(
+      {
+        refundStatus: REFUND_STATUS.FAILED,
+        refundAttemptCount: Number(row.refundAttemptCount ?? 0) + 1,
+        lastRefundAttemptAt: new Date(),
+        refundFailureReason: message.slice(0, 255),
+        updatedBy,
+      },
+      { where: retryWhere },
+    );
     throw new ValidationError(ERROR_MESSAGES.RETURN_REFUND_PENDING);
   }
+
+  await ReturnRequest.update(
+    { razorpayRefundId: refundId, refundStatus: REFUND_STATUS.INITIATED, refundFailureReason: null, updatedBy },
+    { where: retryWhere },
+  );
 }

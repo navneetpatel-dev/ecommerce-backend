@@ -517,9 +517,10 @@ export class ReturnsService {
       col: 'id',
     });
     return {
-      returns: rows.map((row) =>
-        serializeReturnSummary(row as ReturnRequest & { orderItem?: OrderItem }, slaDays),
-      ),
+      returns: rows.map((row) => ({
+        ...serializeReturnSummary(row as ReturnRequest & { orderItem?: OrderItem }, slaDays),
+        razorpayRefundAmount: Number(row.razorpayRefundAmount ?? 0),
+      })),
       pagination: buildPaginationMeta(count, query.page, query.limit),
     };
   }

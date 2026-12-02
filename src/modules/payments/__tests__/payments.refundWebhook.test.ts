@@ -11,21 +11,22 @@ import { env } from '@config/env';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { WebhookEvent } from '@database/models/webhookEvent.model';
-import { ORDER_STATUS, PAYMENT_STATUS } from '@core/constants/statuses';
+import { ReturnRequest } from '@database/models/returnRequest.model';
+import { ORDER_STATUS, PAYMENT_STATUS, REFUND_STATUS } from '@core/constants/statuses';
 import { returnsService } from '@modules/returns/returns.service';
 import { paymentsService } from '../payments.service';
 
-function signedRefundEvent(notes: Record<string, string>) {
+function signedRefundEvent(notes: Record<string, string>, status: 'processed' | 'failed' = 'processed') {
   const body = JSON.stringify({
     id: `evt_refund_${crypto.randomUUID()}`,
-    event: 'refund.processed',
+    event: `refund.${status}`,
     payload: {
       refund: {
         entity: {
           id: 'rfnd_last_cancel',
           payment_id: 'pay_cancelled',
           amount: 50_000,
-          status: 'processed',
+          status,
           notes,
         },
       },
@@ -125,6 +126,34 @@ describe('PaymentsService cancellation refund webhook', () => {
 
     assert.equal(orderUpdate.mock.callCount(), 0);
     assert.equal(returnMatcher.mock.callCount(), 1);
+  });
+});
+
+describe('PaymentsService failed return refund webhook', () => {
+  afterEach(() => mock.restoreAll());
+
+  it('records the failure against the stored Razorpay refund ID', async (t) => {
+    if (!env.RAZORPAY_WEBHOOK_SECRET) return t.skip('RAZORPAY_WEBHOOK_SECRET unset');
+
+    mock.method(WebhookEvent, 'findOrCreate', async () => [{}, true] as never);
+    const findReturn = mock.method(ReturnRequest, 'findOne', async () => ({
+      id: 'return-1',
+      razorpayRefundId: 'rfnd_last_cancel',
+      refundStatus: REFUND_STATUS.INITIATED,
+      refundAttemptCount: 0,
+    }));
+    const updateReturn = mock.method(
+      ReturnRequest,
+      'update',
+      async (_values: object, _options: object) => [1],
+    );
+    const processReturn = mock.method(returnsService, 'markRazorpayRefundProcessed', async () => undefined);
+    const { body, signature } = signedRefundEvent({}, 'failed');
+
+    assert.deepEqual(await paymentsService.handleRazorpayWebhook(body, signature), { received: true, duplicate: false });
+    assert.deepEqual(findReturn.mock.calls[0]?.arguments, [{ where: { razorpayRefundId: 'rfnd_last_cancel' } }]);
+    assert.equal(updateReturn.mock.calls[0]?.arguments[0].refundStatus, REFUND_STATUS.FAILED);
+    assert.equal(processReturn.mock.callCount(), 0);
   });
 });
 
