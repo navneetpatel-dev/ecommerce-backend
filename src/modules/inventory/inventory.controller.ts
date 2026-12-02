@@ -4,7 +4,6 @@ import { ok } from '@core/http/ApiResponse';
 import { PERMISSIONS } from '@core/constants/permissions';
 import { userHasPermission } from '@middleware/rbac.middleware';
 import { inventoryService } from './inventory.service';
-import { ProductVariant } from '@database/models/productVariant.model';
 import { productActor } from '@modules/products/productActor';
 import { recordStockEdit } from '@modules/products/productAdminChanges';
 import { cancelStockAlertByToken } from './stockAlerts.service';
@@ -37,10 +36,14 @@ export const getStockHistory = asyncHandler(async (req: Request, res: Response) 
 
 export const updateStock = asyncHandler(async (req: Request, res: Response) => {
   const variantId = req.params.variantId!;
-  const before = await ProductVariant.findByPk(variantId, { attributes: ['id', 'stock'] });
-  const updated = await inventoryService.updateStock(variantId, req.body.stock, req.user!.id, req.body.expectedStock);
-  // A platform admin's change to a vendor's stock is audited and told to the vendor.
-  await recordStockEdit(await productActor(req), variantId, Number(before?.stock ?? 0), Number(updated.stock));
+  const actor = await productActor(req);
+  const updated = await inventoryService.updateStock(
+    variantId,
+    req.body.stock,
+    req.user!.id,
+    req.body.expectedStock,
+    (before, after, transaction) => recordStockEdit(actor, variantId, before, after, transaction),
+  );
   res.json(ok(updated));
 });
 

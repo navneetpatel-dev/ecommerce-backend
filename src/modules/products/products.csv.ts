@@ -44,20 +44,33 @@ const PAIR_FIELDS = new Set(['specs', 'variantOptions']);
 
 export type BulkImportCsvRow = Record<string, unknown>;
 
-const list = (raw: string) => raw.split('|').map((part) => part.trim()).filter(Boolean);
+const list = (raw: string) =>
+  raw
+    .split('|')
+    .map((part) => part.trim())
+    .filter(Boolean);
 
 /** "Name: value; Name: value"; a part without a name and a value is kept so validation can refuse it. */
 const pairs = (raw: string): Record<string, string> =>
   Object.fromEntries(
-    raw.split(';').map((part) => part.trim()).filter(Boolean).map((part) => {
-      const colon = part.indexOf(':');
-      return colon < 0 ? [part, ''] : [part.slice(0, colon).trim(), part.slice(colon + 1).trim()];
-    }),
+    raw
+      .split(';')
+      .map((part) => part.trim())
+      .filter(Boolean)
+      .map((part) => {
+        const colon = part.indexOf(':');
+        return colon < 0 ? [part, ''] : [part.slice(0, colon).trim(), part.slice(colon + 1).trim()];
+      }),
   );
 
 function cellValue(header: string, raw: string): unknown {
   if (NUMERIC_FIELDS.has(header)) return Number.isNaN(Number(raw)) ? raw : Number(raw);
-  if (BOOLEAN_FIELDS.has(header)) return raw.toLowerCase() === 'true' || raw === '1';
+  if (BOOLEAN_FIELDS.has(header)) {
+    const value = raw.toLowerCase();
+    if (value === 'true' || value === '1') return true;
+    if (value === 'false' || value === '0') return false;
+    return raw; // Invalid tokens must reach the boolean schema, rather than becoming false.
+  }
   if (LIST_FIELDS.has(header)) return list(raw);
   return PAIR_FIELDS.has(header) ? pairs(raw) : raw;
 }
@@ -69,6 +82,10 @@ function cellValue(header: string, raw: string): unknown {
 export function parseProductsCsv(text: string): BulkImportCsvRow[] {
   const [headers, ...lines] = parseCsv(text);
   if (!headers) return [];
+
+  const names = headers.map((header) => header.trim());
+  const duplicate = [...new Set(names.filter((name, index) => name && names.indexOf(name) !== index))];
+  if (duplicate.length) throw new ValidationError(`Duplicate CSV columns: ${duplicate.join(', ')}.`);
 
   const allowed = new Set<string>(BULK_IMPORT_CSV_FIELDS);
   const unknown = headers.map((header) => header.trim()).filter((header) => header && !allowed.has(header));

@@ -89,7 +89,9 @@ export async function approveProduct(
       metadata: { name: row.name, ...(ownWork ? { reason: ownWorkReason } : {}) },
       transaction: t,
     });
-    t.afterCommit(notifyOptions);
+    t.afterCommit(() => {
+      void notifyOptions();
+    });
   });
 
   const product = await service.getProductById(id);

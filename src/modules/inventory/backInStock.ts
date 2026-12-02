@@ -85,7 +85,7 @@ async function tellSavers(product: Product, told: Set<string>): Promise<void> {
  * A variant came back: email those who asked about it, and those who saved the product (marketing
  * mail, so only with consent). Nothing is sent unless the variant can actually be bought. Never throws.
  */
-export async function notifyBackInStock(productId: string, variantId: string): Promise<void> {
+export async function notifyBackInStock(productId: string, variantId: string, options: { subscribersOnly?: boolean } = {}): Promise<void> {
   try {
     const product = await Product.findByPk(productId, { include: PURCHASABLE_PRODUCT_INCLUDE });
     const variant = await ProductVariant.findByPk(variantId);
@@ -101,10 +101,28 @@ export async function notifyBackInStock(productId: string, variantId: string): P
     if (!isAvailable) return;
 
     const told = await tellSubscribers(variantId, product);
-    await tellSavers(product, told);
+    if (!options.subscribersOnly) await tellSavers(product, told);
   } catch (error) {
     logger.error('Back-in-stock notices failed', {
       variantId,
+      reason: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
+
+/** A listing returned to sale: deliver still-waiting requests without inventing marketing events. */
+export async function notifyPendingStockAlerts(productId: string, excludeVariantIds: string[] = []): Promise<void> {
+  try {
+    const waiting = await StockAlert.findAll({
+      where: { notifiedAt: null, ...(excludeVariantIds.length ? { variantId: { [Op.notIn]: excludeVariantIds } } : {}) },
+      attributes: ['variantId'],
+      include: [{ model: ProductVariant, as: 'variant', attributes: [], required: true, where: { productId, stock: { [Op.gt]: 0 } } }],
+      group: ['StockAlert.variantId'],
+    });
+    for (const alert of waiting) await notifyBackInStock(productId, alert.variantId, { subscribersOnly: true });
+  } catch (error) {
+    logger.error('Pending stock alerts could not be replayed', {
+      productId,
       reason: error instanceof Error ? error.message : String(error),
     });
   }

@@ -3,7 +3,7 @@ import { PRODUCT_STATUS } from '@core/constants/statuses';
 import { AuditLog } from '@database/models/auditLog.model';
 import type { Product } from '@database/models/product.model';
 import { ProductVariant } from '@database/models/productVariant.model';
-import { notifyBackInStock } from '@modules/inventory/backInStock';
+import { notifyBackInStock, notifyPendingStockAlerts } from '@modules/inventory/backInStock';
 import { logAudit } from '@modules/audit/audit.service';
 import { notifyAdminsOfReviewRequest } from '@modules/notifications/events/listingEvents';
 
@@ -96,13 +96,13 @@ async function recordChangeInReview(product: Product, changes: PricingChange[], 
  * Options a vendor added that have now been approved: whoever saved the product or asked for it
  * hears of those in stock. Call when approving, before the approval itself is logged.
  */
-export async function prepareNewOptions(productId: string, transaction?: Transaction): Promise<() => void> {
+export async function prepareNewOptions(productId: string, transaction?: Transaction): Promise<() => Promise<void>> {
   const previous = await AuditLog.findOne({
     where: { entityType: 'Product', entityId: productId, action: { [Op.in]: APPROVAL_ACTIONS } },
     order: [['createdAt', 'DESC']],
     transaction,
   });
-  if (!previous) return () => undefined;
+  if (!previous) return () => notifyPendingStockAlerts(productId);
   const rounds = await AuditLog.findAll({
     where: { entityType: 'Product', entityId: productId, action: { [Op.in]: CHANGE_ACTIONS }, createdAt: { [Op.gt]: previous.createdAt } },
     transaction,
@@ -112,17 +112,22 @@ export async function prepareNewOptions(productId: string, transaction?: Transac
       change.field === 'new variant' && change.sku ? [change.sku] : [],
     ),
   );
-  if (!skus.length) return () => undefined;
+  if (!skus.length) return () => notifyPendingStockAlerts(productId);
   const added = await ProductVariant.findAll({
     where: { productId, sku: { [Op.in]: skus }, stock: { [Op.gt]: 0 } },
     attributes: ['id'],
     transaction,
   });
-  return () => {
-    for (const variant of added) void notifyBackInStock(productId, variant.id).catch(() => {});
+  return async () => {
+    for (const variant of added) await notifyBackInStock(productId, variant.id);
+    await notifyPendingStockAlerts(
+      productId,
+      added.map((variant) => variant.id),
+    );
   };
 }
 
 export async function announceNewOptions(productId: string): Promise<void> {
-  (await prepareNewOptions(productId))();
+  const notify = await prepareNewOptions(productId);
+  await notify();
 }

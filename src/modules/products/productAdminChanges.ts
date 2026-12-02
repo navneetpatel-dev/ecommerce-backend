@@ -25,8 +25,8 @@ const editor = (actor: ProductActor, product: { vendorId: string | null; status:
   ownStore: actsInOwnStore(actor, product),
 });
 
-async function loadProduct(productId: string) {
-  const product = await productsRepository.findById(productId);
+async function loadProduct(productId: string, transaction?: Transaction) {
+  const product = await productsRepository.findById(productId, { transaction });
   if (!product) throw new NotFoundError('Product');
   return product;
 }
@@ -175,16 +175,21 @@ export async function productIdOfImage(imageId: string): Promise<string> {
 }
 
 /** A platform edit of stock from the inventory screen. */
-export async function recordStockEdit(actor: ProductActor, variantId: string, before: number, after: number) {
-  const variant = await ProductVariant.findByPk(variantId, { attributes: ['id', 'sku', 'productId'] });
+export async function recordStockEdit(actor: ProductActor, variantId: string, before: number, after: number, transaction: Transaction) {
+  const variant = await ProductVariant.findByPk(variantId, { attributes: ['id', 'sku', 'productId'], transaction });
   if (!variant) return;
-  const product = await loadProduct(variant.productId);
+  const product = await loadProduct(variant.productId, transaction);
   if (before === after) return;
-  await record(actor, product, {
-    action: 'PRODUCT_STOCK_UPDATED_ON_BEHALF',
-    changedFields: ['variant stock'],
-    metadata: { sku: variant.sku, before: { stock: before }, after: { stock: after } },
-  });
+  await record(
+    actor,
+    product,
+    {
+      action: 'PRODUCT_STOCK_UPDATED_ON_BEHALF',
+      changedFields: ['variant stock'],
+      metadata: { sku: variant.sku, before: { stock: before }, after: { stock: after } },
+    },
+    transaction,
+  );
 }
 
 export async function deleteVariantAs(actor: ProductActor, variantId: string) {

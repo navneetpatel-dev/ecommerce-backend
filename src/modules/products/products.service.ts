@@ -37,7 +37,7 @@ import { assertCanAddImage, assertProductMediaUrl, assertProductMediaUrls } from
 import { assertMrpCoversGstPrices, refreshProductDisplayPrice, sellingPrices, syncProductBasePrice } from './productPricingState';
 import { addVariant, deleteVariant, updateVariant } from './productVariants.service';
 import { assertNotLastOfListing, assertPriceIsEditable, deletedSlug, offSaleReason } from './listingRules';
-import { assertNameFreeForSeller, productSlugFor } from './productNames';
+import { assertNameFreeForSeller, productSlugFor, withProductSlugRetry } from './productNames';
 import { archiveProduct, pauseProduct, resumeProduct, unarchiveProduct } from './productListingState';
 import { changedPricingFields } from './productPricingRules';
 import { isApprovedListing, productPricingChanges, sendBackForReview } from './productReview';
@@ -249,38 +249,40 @@ export class ProductsService {
         vendorId,
         canManage: Boolean(by.listedByPlatform),
       });
-    const id = await sequelize.transaction(async (t) => {
-      const { secondaryCategoryIds = [], ...productFields } = data;
+    const id = await withProductSlugRetry(() =>
+      sequelize.transaction(async (t) => {
+        const { secondaryCategoryIds = [], ...productFields } = data;
 
-      await assertNameFreeForSeller(vendorId, data.name, null, t);
-      const slug = await productSlugFor(generateSlug(data.name), null, t);
+        await assertNameFreeForSeller(vendorId, data.name, null, t);
+        const slug = await productSlugFor(generateSlug(data.name), null, t);
 
-      assertProductMediaUrls(data);
-      await categoriesService.assertActiveCategory(data.categoryId, t);
-      await assertMrpCoversGstPrices(data.categoryId, [data.basePrice], data.compareAtPrice ?? null);
+        assertProductMediaUrls(data);
+        await categoriesService.assertActiveCategory(data.categoryId, t);
+        await assertMrpCoversGstPrices(data.categoryId, [data.basePrice], data.compareAtPrice ?? null);
 
-      const product = await productsRepository.create(
-        {
-          ...productFields,
-          slug,
-          vendorId,
-          status: PRODUCT_STATUS.DRAFT,
-          avgRating: 0,
-          ...(by && { createdBy: by.actorId, updatedBy: by.actorId, listedByPlatform: Boolean(by.listedByPlatform) }),
-        },
-        { transaction: t },
-      );
-
-      await syncSecondaryCategories(product.id, data.categoryId, secondaryCategoryIds, t);
-      await refreshProductDisplayPrice(product.id, t);
-
-      if (by?.listedByPlatform)
-        await auditOnBehalf(
-          { actorId: by.actorId, action: 'PRODUCT_CREATED_ON_BEHALF', productId: product.id, vendorId, name: product.name },
-          t,
+        const product = await productsRepository.create(
+          {
+            ...productFields,
+            slug,
+            vendorId,
+            status: PRODUCT_STATUS.DRAFT,
+            avgRating: 0,
+            ...(by && { createdBy: by.actorId, updatedBy: by.actorId, listedByPlatform: Boolean(by.listedByPlatform) }),
+          },
+          { transaction: t },
         );
-      return product.id;
-    });
+
+        await syncSecondaryCategories(product.id, data.categoryId, secondaryCategoryIds, t);
+        await refreshProductDisplayPrice(product.id, t);
+
+        if (by?.listedByPlatform)
+          await auditOnBehalf(
+            { actorId: by.actorId, action: 'PRODUCT_CREATED_ON_BEHALF', productId: product.id, vendorId, name: product.name },
+            t,
+          );
+        return product.id;
+      }),
+    );
     // Read after the commit: a read outside the transaction cannot see its rows.
     return this.getProductById(id);
   }
@@ -472,90 +474,92 @@ export class ProductsService {
     data: UpdateProductRequest,
     opts: { actorId?: string; audit?: ProductWriteAudit } = {},
   ) {
-    const afterCommit = await sequelize.transaction(async (t) => {
-      const product = await productsRepository.findById(id, { transaction: t, lock: t.LOCK?.UPDATE });
-      if (!product) throw new NotFoundError('Product');
+    const afterCommit = await withProductSlugRetry(() =>
+      sequelize.transaction(async (t) => {
+        const product = await productsRepository.findById(id, { transaction: t, lock: t.LOCK?.UPDATE });
+        if (!product) throw new NotFoundError('Product');
 
-      if (vendorId && product.vendorId !== vendorId) {
-        throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_PRODUCT);
-      }
-
-      await opts.audit?.(t, product);
-      const { secondaryCategoryIds, ...productFields } = data;
-      assertProductMediaUrls(productFields, product);
-      await assertPriceIsEditable(product, productFields.basePrice, t);
-      // What the vendor changes about the pricing, read before the row is written.
-      const reviewed = vendorId ? productPricingChanges(product, productFields, changedPricingFields(product, productFields)) : [];
-
-      if (productFields.categoryId) {
-        await categoriesService.assertActiveCategory(productFields.categoryId, t);
-      }
-
-      const updateData: Record<string, unknown> = { ...productFields };
-      if (opts.actorId) updateData.updatedBy = opts.actorId;
-
-      const nextBasePrice = productFields.basePrice != null ? Number(productFields.basePrice) : Number(product.basePrice);
-      const nextCompareAt =
-        productFields.compareAtPrice !== undefined
-          ? productFields.compareAtPrice == null
-            ? null
-            : Number(productFields.compareAtPrice)
-          : product.compareAtPrice == null
-            ? null
-            : Number(product.compareAtPrice);
-      if (nextCompareAt != null && nextCompareAt < nextBasePrice) {
-        throw new ValidationError(ERROR_MESSAGES.PRODUCT_COMPARE_AT_BELOW_PRICE);
-      }
-      // Checked when the price, MRP or category (its GST rate) changes.
-      if (productFields.basePrice != null || productFields.compareAtPrice !== undefined || productFields.categoryId !== undefined) {
-        await assertMrpCoversGstPrices(
-          productFields.categoryId ?? product.categoryId,
-          await sellingPrices(id, nextBasePrice, t),
-          nextCompareAt,
-        );
-      }
-
-      if (productFields.name && productFields.name !== product.name) {
-        await assertNameFreeForSeller(product.vendorId, productFields.name, id, t);
-        // A published address keeps working: only a listing nobody has seen is renamed in it.
-        const unseen = product.status === PRODUCT_STATUS.DRAFT && !product.submittedAt;
-        if (unseen) updateData.slug = await productSlugFor(generateSlug(productFields.name), id, t);
-      }
-
-      if (Object.keys(updateData).length) {
-        await productsRepository.update(id, updateData, { transaction: t });
-      }
-      // A product with variants lists its lowest variant price, whatever was sent.
-      if (updateData.basePrice !== undefined) await syncProductBasePrice(id, t);
-      // A new category can mean a different GST rate; that and a new MRP decide what may be sold.
-      else if (updateData.categoryId !== undefined || updateData.compareAtPrice !== undefined) {
-        await refreshProductDisplayPrice(id, t);
-      }
-
-      const primaryCategoryId = productFields.categoryId ?? product.categoryId;
-      if (secondaryCategoryIds !== undefined) {
-        await syncSecondaryCategories(id, primaryCategoryId, secondaryCategoryIds, t);
-      }
-
-      const nextStatus = (typeof updateData.status === 'string' ? updateData.status : null) ?? product.status;
-      const isLiveOrPending = isApprovedListing(nextStatus) || nextStatus === PRODUCT_STATUS.PENDING_APPROVAL;
-      const ownerVendorId = product.vendorId;
-      if (isLiveOrPending && ownerVendorId) {
-        let secondaryIds: string[];
-        if (secondaryCategoryIds !== undefined) {
-          secondaryIds = secondaryCategoryIds.filter((cid) => cid !== primaryCategoryId);
-        } else {
-          const secondary = await ProductCategory.findAll({
-            where: { productId: id },
-            attributes: ['categoryId'],
-            transaction: t,
-          });
-          secondaryIds = secondary.map((link) => link.categoryId);
+        if (vendorId && product.vendorId !== vendorId) {
+          throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_PRODUCT);
         }
-        await vendorsService.assertCategoriesKycSatisfied(ownerVendorId, [primaryCategoryId, ...secondaryIds]);
-      }
-      return sendBackForReview(product, reviewed, { actorId: opts.actorId ?? '' }, t);
-    });
+
+        await opts.audit?.(t, product);
+        const { secondaryCategoryIds, ...productFields } = data;
+        assertProductMediaUrls(productFields, product);
+        await assertPriceIsEditable(product, productFields.basePrice, t);
+        // What the vendor changes about the pricing, read before the row is written.
+        const reviewed = vendorId ? productPricingChanges(product, productFields, changedPricingFields(product, productFields)) : [];
+
+        if (productFields.categoryId) {
+          await categoriesService.assertActiveCategory(productFields.categoryId, t);
+        }
+
+        const updateData: Record<string, unknown> = { ...productFields };
+        if (opts.actorId) updateData.updatedBy = opts.actorId;
+
+        const nextBasePrice = productFields.basePrice != null ? Number(productFields.basePrice) : Number(product.basePrice);
+        const nextCompareAt =
+          productFields.compareAtPrice !== undefined
+            ? productFields.compareAtPrice == null
+              ? null
+              : Number(productFields.compareAtPrice)
+            : product.compareAtPrice == null
+              ? null
+              : Number(product.compareAtPrice);
+        if (nextCompareAt != null && nextCompareAt < nextBasePrice) {
+          throw new ValidationError(ERROR_MESSAGES.PRODUCT_COMPARE_AT_BELOW_PRICE);
+        }
+        // Checked when the price, MRP or category (its GST rate) changes.
+        if (productFields.basePrice != null || productFields.compareAtPrice !== undefined || productFields.categoryId !== undefined) {
+          await assertMrpCoversGstPrices(
+            productFields.categoryId ?? product.categoryId,
+            await sellingPrices(id, nextBasePrice, t),
+            nextCompareAt,
+          );
+        }
+
+        if (productFields.name && productFields.name !== product.name) {
+          await assertNameFreeForSeller(product.vendorId, productFields.name, id, t);
+          // A published address keeps working: only a listing nobody has seen is renamed in it.
+          const unseen = product.status === PRODUCT_STATUS.DRAFT && !product.submittedAt;
+          if (unseen) updateData.slug = await productSlugFor(generateSlug(productFields.name), id, t);
+        }
+
+        if (Object.keys(updateData).length) {
+          await productsRepository.update(id, updateData, { transaction: t });
+        }
+        // A product with variants lists its lowest variant price, whatever was sent.
+        if (updateData.basePrice !== undefined) await syncProductBasePrice(id, t);
+        // A new category can mean a different GST rate; that and a new MRP decide what may be sold.
+        else if (updateData.categoryId !== undefined || updateData.compareAtPrice !== undefined) {
+          await refreshProductDisplayPrice(id, t);
+        }
+
+        const primaryCategoryId = productFields.categoryId ?? product.categoryId;
+        if (secondaryCategoryIds !== undefined) {
+          await syncSecondaryCategories(id, primaryCategoryId, secondaryCategoryIds, t);
+        }
+
+        const nextStatus = (typeof updateData.status === 'string' ? updateData.status : null) ?? product.status;
+        const isLiveOrPending = isApprovedListing(nextStatus) || nextStatus === PRODUCT_STATUS.PENDING_APPROVAL;
+        const ownerVendorId = product.vendorId;
+        if (isLiveOrPending && ownerVendorId) {
+          let secondaryIds: string[];
+          if (secondaryCategoryIds !== undefined) {
+            secondaryIds = secondaryCategoryIds.filter((cid) => cid !== primaryCategoryId);
+          } else {
+            const secondary = await ProductCategory.findAll({
+              where: { productId: id },
+              attributes: ['categoryId'],
+              transaction: t,
+            });
+            secondaryIds = secondary.map((link) => link.categoryId);
+          }
+          await vendorsService.assertCategoriesKycSatisfied(ownerVendorId, [primaryCategoryId, ...secondaryIds]);
+        }
+        return sendBackForReview(product, reviewed, { actorId: opts.actorId ?? '' }, t);
+      }),
+    );
     afterCommit();
 
     return this.getProductById(id);

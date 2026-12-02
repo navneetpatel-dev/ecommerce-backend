@@ -1,4 +1,4 @@
-import { Op, col, fn, where, type Transaction } from 'sequelize';
+import { Op, col, fn, where, UniqueConstraintError, type Transaction } from 'sequelize';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { Product } from '@database/models/product.model';
@@ -27,6 +27,21 @@ export async function assertNameFreeForSeller(
 
 /** A page address of its own for a product of this name. */
 export function productSlugFor(base: string, excludeId: string | null, transaction: Transaction): Promise<string> {
-  return uniqueSlug(base, async (slug) =>
-    (await Product.count({ where: { slug, ...(excludeId ? { id: { [Op.ne]: excludeId } } : {}) }, paranoid: false, transaction })) > 0);
+  return uniqueSlug(
+    base,
+    async (slug) =>
+      (await Product.count({ where: { slug, ...(excludeId ? { id: { [Op.ne]: excludeId } } : {}) }, paranoid: false, transaction })) > 0,
+  );
+}
+
+/** A concurrent allocation may take our slug after the availability read. Retry only that conflict. */
+export async function withProductSlugRetry<T>(write: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await write();
+    } catch (error) {
+      if (!(error instanceof UniqueConstraintError) || !Object.hasOwn(error.fields, 'slug') || attempt >= 4) throw error;
+      // The managed transaction has rolled back; the next attempt reads a new free address.
+    }
+  }
 }

@@ -1,3 +1,4 @@
+import { notifyPendingStockAlerts } from '@modules/inventory/backInStock';
 import type { Transaction } from 'sequelize';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { NotFoundError } from '@core/errors/NotFoundError';
@@ -38,7 +39,14 @@ export async function pauseProduct(id: string, vendorId: string | null, actorId:
     const product = await ownListing(id, vendorId, t);
     if (product.status !== PRODUCT_STATUS.LIVE) throw new ValidationError(ERROR_MESSAGES.PRODUCT_NOT_ON_SALE);
     await productsRepository.update(id, { status: PRODUCT_STATUS.PAUSED, pausedAt: new Date(), updatedBy: actorId }, { transaction: t });
-    await logAudit({ actorId, action: 'PRODUCT_PAUSED', entityType: 'Product', entityId: id, metadata: { vendorId, name: product.name }, transaction: t });
+    await logAudit({
+      actorId,
+      action: 'PRODUCT_PAUSED',
+      entityType: 'Product',
+      entityId: id,
+      metadata: { vendorId, name: product.name },
+      transaction: t,
+    });
   });
 }
 
@@ -50,8 +58,16 @@ export async function resumeProduct(id: string, vendorId: string | null, actorId
     const secondary = await ProductCategory.findAll({ where: { productId: id }, attributes: ['categoryId'], transaction: t });
     await vendorsService.assertCategoriesKycSatisfied(vendorId!, [product.categoryId, ...secondary.map((link) => link.categoryId)]);
     await productsRepository.update(id, { status: PRODUCT_STATUS.LIVE, pausedAt: null, updatedBy: actorId }, { transaction: t });
-    await logAudit({ actorId, action: 'PRODUCT_RESUMED', entityType: 'Product', entityId: id, metadata: { vendorId, name: product.name }, transaction: t });
+    await logAudit({
+      actorId,
+      action: 'PRODUCT_RESUMED',
+      entityType: 'Product',
+      entityId: id,
+      metadata: { vendorId, name: product.name },
+      transaction: t,
+    });
   });
+  void notifyPendingStockAlerts(id);
 }
 
 /** The platform takes a listing off sale, saying why; only the platform can bring it back. */
