@@ -1,3 +1,5 @@
+import type { Transaction } from 'sequelize';
+import type { ProductWriteAudit } from './productWriteAudit';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ProductImage } from '@database/models/productImage.model';
 import { ProductVariant } from '@database/models/productVariant.model';
@@ -5,13 +7,7 @@ import { productsService } from './products.service';
 import { productsRepository } from './products.repository';
 import { changedPricingFields, variantPriceChanged } from './productPricingRules';
 import { actsInOwnStore, assertPricingChangeAllowed, isOnBehalf, type ProductActor } from './productChangePolicy';
-import {
-  auditOnBehalf,
-  beforeAfter,
-  changedFieldNames,
-  notifyUpdated,
-  type OnBehalfAction,
-} from './productChangeAudit';
+import { auditOnBehalf, beforeAfter, changedFieldNames, notifyUpdated, type OnBehalfAction } from './productChangeAudit';
 import { assertProductMediaOwnership } from './productMediaOwnership';
 import { recordVendorLiveEdit } from './vendorLiveEdits';
 import type { AddImageRequest, AddVariantRequest, UpdateProductRequest, UpdateVariantRequest } from './products.dto';
@@ -44,58 +40,84 @@ type Recorded = {
 };
 
 /** Writes the audit row and tells the vendor, only when a platform admin acted on a vendor's product. */
-async function record(actor: ProductActor, product: { id: string; name: string; vendorId: string | null; status: string; listedByPlatform?: boolean | null }, entry: Recorded) {
+async function record(
+  actor: ProductActor,
+  product: { id: string; name: string; vendorId: string | null; status: string; listedByPlatform?: boolean | null },
+  entry: Recorded,
+  transaction?: Transaction,
+) {
   if (!isOnBehalf(actor, product)) return;
-  const audit = await auditOnBehalf({
-    actorId: actor.id,
-    action: entry.action,
-    productId: product.id,
-    vendorId: product.vendorId!,
-    name: product.name,
-    metadata: { ...entry.metadata, changedFields: entry.changedFields, ...(entry.reason && { reason: entry.reason }) },
-  });
+  const audit = await auditOnBehalf(
+    {
+      actorId: actor.id,
+      action: entry.action,
+      productId: product.id,
+      vendorId: product.vendorId!,
+      name: product.name,
+      metadata: { ...entry.metadata, changedFields: entry.changedFields, ...(entry.reason && { reason: entry.reason }) },
+    },
+    transaction,
+  );
   const pricing = entry.action === 'PRODUCT_PRICING_CHANGED_ON_BEHALF' || Boolean(entry.reason);
-  void notifyUpdated(product.vendorId!, pricing ? audit.id : `${product.id}:${today()}`, {
-    productName: product.name,
-    changes: entry.changedFields.join(', ') || 'details',
-    reason: entry.reason,
-  });
+  const notify = () => {
+    void notifyUpdated(product.vendorId!, pricing ? audit.id : `${product.id}:${today()}`, {
+      productName: product.name,
+      changes: entry.changedFields.join(', ') || 'details',
+      reason: entry.reason,
+    });
+  };
+  if (transaction) transaction.afterCommit(notify);
+  else notify();
 }
 
 export async function updateProductAs(actor: ProductActor, id: string, dto: UpdateProductRequest & { changeReason?: string }) {
   const { changeReason, ...changes } = dto;
-  const before = await loadProduct(id);
-  await assertProductMediaOwnership([changes.videoUrl !== before.videoUrl ? changes.videoUrl : null, changes.sizeChartUrl !== before.sizeChartUrl ? changes.sizeChartUrl : null], actor);
-  const pricingFields = changedPricingFields(before, changes);
-  const reason = pricingFields.length ? assertPricingChangeAllowed(actor, before, changeReason) : null;
-  const snapshot = before.get({ plain: true }) as Record<string, unknown>;
-  const changedFields = changedFieldNames(snapshot, changes as Record<string, unknown>);
-
-  const updated = await productsService.updateProduct(id, actor.vendorId, changes, { actorId: actor.id });
-  if (changedFields.length) {
-    await recordVendorLiveEdit(actor, before.get({ plain: true }) as typeof before, changedFields, changes);
-    await record(actor, before, {
-      action: pricingFields.length ? 'PRODUCT_PRICING_CHANGED_ON_BEHALF' : 'PRODUCT_UPDATED_ON_BEHALF',
-      changedFields,
-      reason,
-      metadata: pricingFields.length ? beforeAfter(snapshot, changes as Record<string, unknown>, pricingFields) : undefined,
-    });
-  }
-  return updated;
+  const audit: ProductWriteAudit = async (transaction, before) => {
+    await assertProductMediaOwnership(
+      [
+        changes.videoUrl !== before.videoUrl ? changes.videoUrl : null,
+        changes.sizeChartUrl !== before.sizeChartUrl ? changes.sizeChartUrl : null,
+      ],
+      actor,
+    );
+    const pricingFields = changedPricingFields(before, changes);
+    const reason = pricingFields.length ? assertPricingChangeAllowed(actor, before, changeReason) : null;
+    const snapshot = before.get({ plain: true }) as Record<string, unknown>;
+    const changedFields = changedFieldNames(snapshot, changes as Record<string, unknown>);
+    if (!changedFields.length) return;
+    await recordVendorLiveEdit(actor, before.get({ plain: true }) as typeof before, changedFields, changes, transaction);
+    await record(
+      actor,
+      before,
+      {
+        action: pricingFields.length ? 'PRODUCT_PRICING_CHANGED_ON_BEHALF' : 'PRODUCT_UPDATED_ON_BEHALF',
+        changedFields,
+        reason,
+        metadata: pricingFields.length ? beforeAfter(snapshot, changes as Record<string, unknown>, pricingFields) : undefined,
+      },
+      transaction,
+    );
+  };
+  return productsService.updateProduct(id, actor.vendorId, changes, { actorId: actor.id, audit });
 }
 
 export async function addVariantAs(actor: ProductActor, productId: string, dto: AddVariantRequest & { changeReason?: string }) {
   const { changeReason, ...variantFields } = dto;
   const product = await loadProduct(productId);
-  const reason = assertPricingChangeAllowed(actor, product, changeReason);
-  const variant = await productsService.addVariant(productId, variantFields, editor(actor, product));
-  await record(actor, product, {
-    action: 'PRODUCT_VARIANT_ADDED_ON_BEHALF',
-    changedFields: ['variant'],
-    reason,
-    metadata: { sku: variantFields.sku, price: variantFields.price, stock: variantFields.stock ?? null },
+  return productsService.addVariant(productId, variantFields, editor(actor, product), async (transaction, before) => {
+    const reason = assertPricingChangeAllowed(actor, before, changeReason);
+    await record(
+      actor,
+      before,
+      {
+        action: 'PRODUCT_VARIANT_ADDED_ON_BEHALF',
+        changedFields: ['variant'],
+        reason,
+        metadata: { sku: variantFields.sku, price: variantFields.price, stock: variantFields.stock ?? null },
+      },
+      transaction,
+    );
   });
-  return variant;
 }
 
 export async function updateVariantAs(actor: ProductActor, variantId: string, dto: UpdateVariantRequest & { changeReason?: string }) {
@@ -103,41 +125,46 @@ export async function updateVariantAs(actor: ProductActor, variantId: string, dt
   const row = await ProductVariant.findByPk(variantId);
   if (!row) throw new NotFoundError('ProductVariant');
   const product = await loadProduct(row.productId);
-  const priceChanged = variantPriceChanged(row.price, changes.price);
-  const reason = priceChanged ? assertPricingChangeAllowed(actor, product, changeReason) : null;
-  const snapshot = row.get({ plain: true }) as Record<string, unknown>;
-  const changedFields = changedFieldNames(snapshot, changes as Record<string, unknown>);
-
-  const variant = await productsService.updateVariant(variantId, changes, editor(actor, product));
-  if (changedFields.includes('attributes')) {
-    await recordVendorLiveEdit(actor, product.get({ plain: true }) as typeof product, ['variant options']);
-  }
-  if (changedFields.length) {
-    await record(actor, product, {
-      action: 'PRODUCT_VARIANT_UPDATED_ON_BEHALF',
-      changedFields: changedFields.map((field) => `variant ${field}`),
-      reason,
-      metadata: { sku: row.sku, ...(priceChanged && beforeAfter(snapshot, changes as Record<string, unknown>, ['price'])) },
-    });
-  }
-  return variant;
+  return productsService.updateVariant(variantId, changes, editor(actor, product), async (transaction, before, variant) => {
+    if (!variant) throw new NotFoundError('ProductVariant');
+    const priceChanged = variantPriceChanged(variant.price, changes.price);
+    const reason = priceChanged ? assertPricingChangeAllowed(actor, before, changeReason) : null;
+    const snapshot = variant.get({ plain: true }) as Record<string, unknown>;
+    const changedFields = changedFieldNames(snapshot, changes as Record<string, unknown>);
+    if (changedFields.includes('attributes'))
+      await recordVendorLiveEdit(actor, before.get({ plain: true }) as typeof before, ['variant options'], {}, transaction);
+    if (changedFields.length)
+      await record(
+        actor,
+        before,
+        {
+          action: 'PRODUCT_VARIANT_UPDATED_ON_BEHALF',
+          changedFields: changedFields.map((field) => `variant ${field}`),
+          reason,
+          metadata: { sku: variant.sku, ...(priceChanged && beforeAfter(snapshot, changes as Record<string, unknown>, ['price'])) },
+        },
+        transaction,
+      );
+  });
 }
 
-/**
- * Image changes are content: a platform admin's is told to the vendor, a vendor's on a live listing
- * is told to the admins.
- */
-export async function changeImageAs<T>(actor: ProductActor, productId: string, what: string, run: () => Promise<T>, mediaUrl?: string) {
-  const product = await loadProduct(productId);
+/** Media edits share the mutation's lock and transaction with their provenance. */
+export async function changeImageAs<T>(
+  actor: ProductActor,
+  productId: string,
+  what: string,
+  run: (audit: ProductWriteAudit) => Promise<T>,
+  mediaUrl?: string,
+) {
   await assertProductMediaOwnership([mediaUrl], actor);
-  const result = await run();
-  await recordVendorLiveEdit(actor, product.get({ plain: true }) as typeof product, [what]);
-  await record(actor, product, { action: 'PRODUCT_IMAGE_CHANGED_ON_BEHALF', changedFields: [what] });
-  return result;
+  return run(async (transaction, product) => {
+    await recordVendorLiveEdit(actor, product.get({ plain: true }) as typeof product, [what], {}, transaction);
+    await record(actor, product, { action: 'PRODUCT_IMAGE_CHANGED_ON_BEHALF', changedFields: [what] }, transaction);
+  });
 }
 
 export async function addImageAs(actor: ProductActor, productId: string, dto: AddImageRequest) {
-  return changeImageAs(actor, productId, 'images', () => productsService.addImage(productId, dto), dto.url);
+  return changeImageAs(actor, productId, 'images', (audit) => productsService.addImage(productId, dto, audit), dto.url);
 }
 
 /** The product an image belongs to (for the image routes, which carry only the image id). */
@@ -161,20 +188,24 @@ export async function recordStockEdit(actor: ProductActor, variantId: string, be
 }
 
 export async function deleteVariantAs(actor: ProductActor, variantId: string) {
-  const variant = await ProductVariant.findByPk(variantId);
-  if (!variant) throw new NotFoundError('ProductVariant');
-  const product = await loadProduct(variant.productId);
-  await productsService.deleteVariant(variantId);
-  await recordVendorLiveEdit(actor, product.get({ plain: true }) as typeof product, ['variant removed']);
-  await record(actor, product, {
-    action: 'PRODUCT_VARIANT_DELETED_ON_BEHALF',
-    changedFields: ['variant removed'],
-    metadata: { sku: variant.sku, price: Number(variant.price), stock: Number(variant.stock) },
+  await productsService.deleteVariant(variantId, async (transaction, product, variant) => {
+    if (!variant) throw new NotFoundError('ProductVariant');
+    await recordVendorLiveEdit(actor, product.get({ plain: true }) as typeof product, ['variant removed'], {}, transaction);
+    await record(
+      actor,
+      product,
+      {
+        action: 'PRODUCT_VARIANT_DELETED_ON_BEHALF',
+        changedFields: ['variant removed'],
+        metadata: { sku: variant.sku, price: Number(variant.price), stock: Number(variant.stock) },
+      },
+      transaction,
+    );
   });
 }
 
 export async function deleteProductAs(actor: ProductActor, id: string) {
-  const product = await loadProduct(id);
-  await productsService.deleteProduct(id, actor.vendorId);
-  await record(actor, product, { action: 'PRODUCT_DELETED_ON_BEHALF', changedFields: ['listing deleted'] });
+  await productsService.deleteProduct(id, actor.vendorId, async (transaction, product) => {
+    await record(actor, product, { action: 'PRODUCT_DELETED_ON_BEHALF', changedFields: ['listing deleted'] }, transaction);
+  });
 }

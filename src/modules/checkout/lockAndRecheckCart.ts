@@ -31,14 +31,24 @@ export async function lockAndRecheckCart(cart: Cart, transaction: Transaction): 
       quantity: Number(item.quantity),
       aboveMrp: variant.aboveMrp,
     });
-    if (isAvailable) return [];
-    return [{
-      cartItemId: item.id,
-      variantId: item.variantId,
-      productName: product?.name ?? null,
-      unavailableReason,
-      availableQuantity: Math.max(0, Number(variant.stock)),
-    }];
+    if (isAvailable) {
+      // Replace both association properties and Sequelize's serialized association values.
+      const fresh = Object.assign(variant, { product });
+      if (typeof variant.setDataValue === 'function') variant.setDataValue('product' as never, product as never);
+      item.variant = fresh;
+      if ('setDataValue' in item)
+        (item as import('@database/models/cartItem.model').CartItem).setDataValue('variant' as never, fresh as never);
+      return [];
+    }
+    return [
+      {
+        cartItemId: item.id,
+        variantId: item.variantId,
+        productName: product?.name ?? null,
+        unavailableReason,
+        availableQuantity: Math.max(0, Number(variant.stock)),
+      },
+    ];
   });
   if (unavailable.length > 0) {
     throw new AppError(ERROR_MESSAGES.ITEMS_UNAVAILABLE, 422, ERROR_CODES.ITEMS_UNAVAILABLE, { items: unavailable });

@@ -7,7 +7,7 @@ import { getCategoryImpact, listCategoriesForAdmin } from './categoryAdmin';
 import { moveCategory } from './categoryMove';
 import { assertMaySetCommission, guardCategoryEdit, guardRateChange } from './categoryChange.controller';
 import { listCategoriesForPicker } from './categoryPicker';
-import { isReservedFilterName } from './attributeFilterKey';
+import { readAttributeFilters } from './readAttributeFilters';
 import { variantOptionChoices } from './attributeKeys';
 import {
   AdminCategoriesQuerySchema,
@@ -31,7 +31,9 @@ function auditCategory(req: Request, action: string, entityId: string, metadata:
 /** The values an edit replaced and the ones it set, for the audit trail. */
 function categoryChanges(previous: object, next: object, fields: string[]) {
   const value = (row: object, field: string) => (row as Record<string, unknown>)[field] ?? null;
-  const changed = fields.filter((field) => field in previous && JSON.stringify(value(previous, field)) !== JSON.stringify(value(next, field)));
+  const changed = fields.filter(
+    (field) => field in previous && JSON.stringify(value(previous, field)) !== JSON.stringify(value(next, field)),
+  );
   return {
     before: Object.fromEntries(changed.map((field) => [field, value(previous, field)])),
     after: Object.fromEntries(changed.map((field) => [field, value(next, field)])),
@@ -97,9 +99,10 @@ export const getCategoryImpactHandler = asyncHandler(async (req: Request, res: R
 
 export const moveCategoryHandler = asyncHandler(async (req: Request, res: Response) => {
   const { changeReason, ...dto } = MoveCategorySchema.parse(req.body);
-  const gate = dto.parentId === undefined
-    ? null
-    : await guardRateChange(req, { kind: 'reparent', categoryId: req.params.id!, parentId: dto.parentId }, changeReason);
+  const gate =
+    dto.parentId === undefined
+      ? null
+      : await guardRateChange(req, { kind: 'reparent', categoryId: req.params.id!, parentId: dto.parentId }, changeReason);
   const result = await moveCategory(req.params.id!, dto);
   await gate?.record();
   await auditCategory(req, 'CATEGORY_MOVED', req.params.id!, { parentId: result.parentId, reparented: result.reparented, ...dto });
@@ -117,16 +120,8 @@ export const getVariantOptions = asyncHandler(async (req: Request, res: Response
 });
 
 export const getCategoryFacets = asyncHandler(async (req: Request, res: Response) => {
-  const selected: Record<string, string[]> = {};
+  const selected = readAttributeFilters(req.query);
   const narrowing = FacetNarrowingSchema.parse(req.query);
-  for (const [key, value] of Object.entries(req.query)) {
-    if (isReservedFilterName(key)) continue;
-    if (typeof value === 'string' && value.length) {
-      selected[key] = value.split(',').map((part) => part.trim()).filter(Boolean);
-    } else if (Array.isArray(value)) {
-      selected[key] = value.flatMap((part) => String(part).split(',')).map((p) => p.trim()).filter(Boolean);
-    }
-  }
   const result = await categoriesService.getFacets(req.params.idOrSlug!, selected, narrowing);
   res.json(ok(result));
 });
@@ -147,7 +142,12 @@ export const updateCategory = asyncHandler(async (req: Request, res: Response) =
   // A moved category can fall under another ancestor's tax rule.
   if (dto.parentId !== undefined) refreshDisplayPricesAfterCategoryChange('category moved');
   const { status, cascade, regenerateSlug: _regenerate, ...rest } = dto;
-  const action = status === 'ARCHIVED' ? 'CATEGORY_ARCHIVED' : status === 'ACTIVE' && !Object.keys(rest).length ? 'CATEGORY_REACTIVATED' : 'CATEGORY_UPDATED';
+  const action =
+    status === 'ARCHIVED'
+      ? 'CATEGORY_ARCHIVED'
+      : status === 'ACTIVE' && !Object.keys(rest).length
+        ? 'CATEGORY_REACTIVATED'
+        : 'CATEGORY_UPDATED';
   await auditCategory(req, action, req.params.id!, {
     changedFields: Object.keys(dto),
     cascade: Boolean(cascade),
@@ -184,11 +184,7 @@ export const createAttribute = asyncHandler(async (req: Request, res: Response) 
 
 export const updateAttribute = asyncHandler(async (req: Request, res: Response) => {
   const dto = UpdateCategoryAttributeSchema.parse(req.body);
-  const row = await categoriesService.updateAttribute(
-    req.params.categoryId!,
-    req.params.attributeId!,
-    dto,
-  );
+  const row = await categoriesService.updateAttribute(req.params.categoryId!, req.params.attributeId!, dto);
   await auditCategory(req, 'CATEGORY_ATTRIBUTE_UPDATED', req.params.categoryId!, { attributeId: row.id, name: row.name, changes: dto });
   res.json(ok(row));
 });

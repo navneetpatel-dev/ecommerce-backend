@@ -52,21 +52,21 @@ describe('createProductOnBehalf', () => {
     assert.equal(audits.length, 0);
   });
 
-  it('creates a platform-listed draft for an approved vendor, audits it under that vendor and tells the vendor’s users', async () => {
+  it('creates a platform-listed draft for an approved vendor and tells the vendor’s users', async () => {
     vendorIs('APPROVED');
     const create = mock.method(productsService, 'createProduct', (async () => ({ id: 'p1', name: 'Lamp' })) as never);
     const product = await createProductOnBehalf('admin-1', dto);
     await flush();
 
     assert.equal(product.id, 'p1');
-    const [vendorId, , by] = create.mock.calls[0]!.arguments as unknown as [string, unknown, { actorId: string; listedByPlatform: boolean }];
+    const [vendorId, , by] = create.mock.calls[0]!.arguments as unknown as [
+      string,
+      unknown,
+      { actorId: string; listedByPlatform: boolean },
+    ];
     assert.equal(vendorId, VENDOR_ID);
     assert.deepEqual(by, { actorId: 'admin-1', listedByPlatform: true });
-    assert.equal(audits.length, 1);
-    assert.equal(audits[0]!.action, 'PRODUCT_CREATED_ON_BEHALF');
-    assert.equal(audits[0]!.actorId, 'admin-1');
-    assert.equal(audits[0]!.entityId, 'p1');
-    assert.equal(audits[0]!.metadata.vendorId, VENDOR_ID, 'the audit page filters a vendor’s history by this');
+    // Creation auditing is owned by the service transaction (covered by HTTP regressions).
     assert.deepEqual(listed.sort(), ['vu1', 'vu2']);
   });
 
@@ -89,10 +89,19 @@ describe('submitProductOnBehalf', () => {
   beforeEach(() => {
     updates = [];
     audits = [];
-    stored = { id: 'p1', vendorId: VENDOR_ID, status: PRODUCT_STATUS.DRAFT, categoryId: 'c1', name: 'Lamp', listedByPlatform: true };
+    stored = {
+      id: 'p1',
+      vendorId: VENDOR_ID,
+      status: PRODUCT_STATUS.DRAFT,
+      categoryId: 'c1',
+      basePrice: '100.00',
+      name: 'Lamp',
+      listedByPlatform: true,
+    };
     mock.method(sequelize, 'transaction', async (callback: (t: object) => Promise<unknown>) => callback({}));
     mock.method(productsRepository, 'findById', async () => stored as never);
     mock.method(ProductVariant, 'count', async () => 1 as never);
+    mock.method(ProductVariant, 'findAll', async () => [{ price: '100.00' }] as never);
     mock.method(ProductImage, 'count', async () => 1 as never);
     mock.method(ProductCategory, 'findAll', async () => [] as never);
     mock.method(vendorsService, 'assertCategoriesKycSatisfied', async () => undefined);
@@ -111,7 +120,8 @@ describe('submitProductOnBehalf', () => {
   });
   afterEach(() => mock.restoreAll());
 
-  const autoApprove = (on: boolean) => mock.method(settingsService, 'getPlatformSettings', async () => ({ autoApproveProducts: on }) as never);
+  const autoApprove = (on: boolean) =>
+    mock.method(settingsService, 'getPlatformSettings', async () => ({ autoApproveProducts: on }) as never);
   const note = 'Vendor agreed by phone on 26 Nov, ticket 4521';
 
   it('queues it for a different admin to approve, records the consent, and audits it', async () => {
@@ -158,6 +168,7 @@ describe('submitProductOnBehalf', () => {
     mock.method(ProductVariant, 'count', async () => 0 as never);
     await assert.rejects(submitProductOnBehalf('admin-1', 'p1', note), (e) => /variant/i.test((e as Error).message));
     mock.method(ProductVariant, 'count', async () => 1 as never);
+    mock.method(ProductVariant, 'findAll', async () => [{ price: '100.00' }] as never);
     mock.method(ProductImage, 'count', async () => 0 as never);
     await assert.rejects(submitProductOnBehalf('admin-1', 'p1', note), (e) => /image/i.test((e as Error).message));
     assert.equal(updates.length, 0);

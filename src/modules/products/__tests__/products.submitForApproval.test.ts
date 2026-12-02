@@ -21,8 +21,14 @@ describe('ProductsService.submitForApproval', () => {
     updates = [];
     audits = [];
     mock.method(sequelize, 'transaction', async (callback: (t: object) => Promise<unknown>) => callback({}));
-    mock.method(productsRepository, 'findById', async () => ({ id: 'p1', vendorId: 'v1', status: PRODUCT_STATUS.DRAFT, categoryId: 'c1', name: 'Lamp' }) as never);
+    mock.method(
+      productsRepository,
+      'findById',
+      async () =>
+        ({ id: 'p1', vendorId: 'v1', status: PRODUCT_STATUS.DRAFT, categoryId: 'c1', basePrice: '100.00', name: 'Lamp' }) as never,
+    );
     mock.method(ProductVariant, 'count', async () => 1 as never);
+    mock.method(ProductVariant, 'findAll', async () => [{ price: '100.00' }] as never);
     mock.method(ProductImage, 'count', async () => 1 as never);
     mock.method(ProductCategory, 'findAll', async () => [] as never);
     mock.method(vendorsService, 'assertCategoriesKycSatisfied', async () => undefined);

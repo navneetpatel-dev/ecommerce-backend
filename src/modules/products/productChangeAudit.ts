@@ -1,3 +1,4 @@
+import type { Transaction } from 'sequelize';
 import { logAudit } from '@modules/audit/audit.service';
 import { User } from '@database/models/user.model';
 import { notificationsService } from '@modules/notifications/notifications.service';
@@ -18,12 +19,10 @@ export const ON_BEHALF_ACTIONS = [
  * Also recorded and told to the vendor, but not "preparing the listing": a stock correction or a
  * deletion does not stop the same admin approving it later.
  */
-export type OnBehalfAction =
-  | (typeof ON_BEHALF_ACTIONS)[number]
-  | 'PRODUCT_STOCK_UPDATED_ON_BEHALF'
-  | 'PRODUCT_DELETED_ON_BEHALF';
+export type OnBehalfAction = (typeof ON_BEHALF_ACTIONS)[number] | 'PRODUCT_STOCK_UPDATED_ON_BEHALF' | 'PRODUCT_DELETED_ON_BEHALF';
 
-const isNumeric = (value: unknown) => typeof value === 'number' || (typeof value === 'string' && value.trim() !== '' && !Number.isNaN(Number(value)));
+const isNumeric = (value: unknown) =>
+  typeof value === 'number' || (typeof value === 'string' && value.trim() !== '' && !Number.isNaN(Number(value)));
 
 /** Equal as the database would see it: DECIMALs come back as strings ("100.00"), the form sends 100. */
 const same = (a: unknown, b: unknown) =>
@@ -54,8 +53,9 @@ type OnBehalfEntry = {
 };
 
 /** Writes the audit row. `vendorId` is always included: the audit page filters a vendor's history by it. */
-export async function auditOnBehalf(entry: OnBehalfEntry) {
+export async function auditOnBehalf(entry: OnBehalfEntry, transaction?: Transaction) {
   return logAudit({
+    transaction,
     actorId: entry.actorId,
     action: entry.action,
     entityType: 'Product',
@@ -93,5 +93,7 @@ export function notifyUpdated(
 }
 
 export function notifySubmitted(vendorId: string, productId: string, productName: string, consentNote: string) {
-  return notifyVendorUsers(vendorId, (userId) => notificationsService.sendProductSubmittedByPlatform(userId, productId, { productName, consentNote }));
+  return notifyVendorUsers(vendorId, (userId) =>
+    notificationsService.sendProductSubmittedByPlatform(userId, productId, { productName, consentNote }),
+  );
 }

@@ -26,8 +26,7 @@ const FIELD_LABELS: Record<string, string> = {
 export type VendorEdit = { actorId: string };
 
 /** A listing that has passed review: on sale, or paused by its vendor. */
-export const isApprovedListing = (status: string): boolean =>
-  status === PRODUCT_STATUS.LIVE || status === PRODUCT_STATUS.PAUSED;
+export const isApprovedListing = (status: string): boolean => status === PRODUCT_STATUS.LIVE || status === PRODUCT_STATUS.PAUSED;
 
 /** The changed pricing fields of a product, with the values they had and have. */
 export function productPricingChanges(product: object, update: object, fields: string[]): PricingChange[] {
@@ -97,20 +96,33 @@ async function recordChangeInReview(product: Product, changes: PricingChange[], 
  * Options a vendor added that have now been approved: whoever saved the product or asked for it
  * hears of those in stock. Call when approving, before the approval itself is logged.
  */
-export async function announceNewOptions(productId: string): Promise<void> {
+export async function prepareNewOptions(productId: string, transaction?: Transaction): Promise<() => void> {
   const previous = await AuditLog.findOne({
     where: { entityType: 'Product', entityId: productId, action: { [Op.in]: APPROVAL_ACTIONS } },
     order: [['createdAt', 'DESC']],
+    transaction,
   });
-  if (!previous) return;
+  if (!previous) return () => undefined;
   const rounds = await AuditLog.findAll({
     where: { entityType: 'Product', entityId: productId, action: { [Op.in]: CHANGE_ACTIONS }, createdAt: { [Op.gt]: previous.createdAt } },
+    transaction,
   });
   const skus = rounds.flatMap((round) =>
     ((round.metadata as { changes?: PricingChange[] } | null)?.changes ?? []).flatMap((change) =>
-      change.field === 'new variant' && change.sku ? [change.sku] : []),
+      change.field === 'new variant' && change.sku ? [change.sku] : [],
+    ),
   );
-  if (!skus.length) return;
-  const added = await ProductVariant.findAll({ where: { productId, sku: { [Op.in]: skus }, stock: { [Op.gt]: 0 } }, attributes: ['id'] });
-  for (const variant of added) void notifyBackInStock(productId, variant.id);
+  if (!skus.length) return () => undefined;
+  const added = await ProductVariant.findAll({
+    where: { productId, sku: { [Op.in]: skus }, stock: { [Op.gt]: 0 } },
+    attributes: ['id'],
+    transaction,
+  });
+  return () => {
+    for (const variant of added) void notifyBackInStock(productId, variant.id).catch(() => {});
+  };
+}
+
+export async function announceNewOptions(productId: string): Promise<void> {
+  (await prepareNewOptions(productId))();
 }

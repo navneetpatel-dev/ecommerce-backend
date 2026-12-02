@@ -1,3 +1,5 @@
+import { assertPublishablePrices } from './productMoney';
+import { auditOnBehalf } from './productChangeAudit';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
@@ -60,6 +62,7 @@ export async function submitProductForApproval(
       throw new ValidationError('Cannot submit product for approval without at least one variant.');
     }
 
+    await assertPublishablePrices(product, t);
     const imageCount = await ProductImage.count({ where: { productId: id }, transaction: t });
     if (imageCount === 0) {
       throw new ValidationError('Cannot submit product for approval without at least one image.');
@@ -70,10 +73,7 @@ export async function submitProductForApproval(
       attributes: ['categoryId'],
       transaction: t,
     });
-    const categoryIds = [
-      product.categoryId,
-      ...secondary.map((row) => row.categoryId),
-    ].filter(Boolean);
+    const categoryIds = [product.categoryId, ...secondary.map((row) => row.categoryId)].filter(Boolean);
     if (ownerVendorId) {
       await vendorsService.assertNotSuspended(ownerVendorId);
       await vendorsService.assertCategoriesKycSatisfied(ownerVendorId, categoryIds);
@@ -93,32 +93,59 @@ export async function submitProductForApproval(
           },
       { transaction: t },
     );
+    if (actorId) {
+      if (onBehalf)
+        await auditOnBehalf(
+          {
+            actorId,
+            action: 'PRODUCT_SUBMITTED_ON_BEHALF',
+            productId: id,
+            vendorId: ownerVendorId!,
+            name: product.name,
+            metadata: { consentNote: onBehalf.consentNote },
+          },
+          t,
+        );
+      else
+        await logAudit({
+          actorId,
+          action: autoApprove ? 'PRODUCT_AUTO_APPROVED' : 'PRODUCT_SUBMITTED',
+          entityType: 'Product',
+          entityId: id,
+          metadata: { name: product.name, vendorId: ownerVendorId },
+          transaction: t,
+        });
+    }
   });
 
   const submitted = await service.getProductById(id);
   if (!autoApprove && actorId) {
-    if (!onBehalf) await logAudit({ actorId, action: 'PRODUCT_SUBMITTED', entityType: 'Product', entityId: id, metadata: { name: submitted.name, vendorId: ownerVendorId } });
-    if (ownerVendorId) void notifyAdminsOfReviewRequest({ productId: id, productName: submitted.name, vendorId: ownerVendorId, changes: 'Listing submitted for review', submittedAt });
+    if (ownerVendorId)
+      void notifyAdminsOfReviewRequest({
+        productId: id,
+        productName: submitted.name,
+        vendorId: ownerVendorId,
+        changes: 'Listing submitted for review',
+        submittedAt,
+      });
   }
   if (autoApprove) {
-    if (actorId) {
-      await logAudit({
-        actorId,
-        action: 'PRODUCT_AUTO_APPROVED',
-        entityType: 'Product',
-        entityId: id,
-        metadata: { name: submitted.name },
-      });
-    }
-    if (ownerVendorId) void User.findAll({ where: { vendorId: ownerVendorId }, attributes: ['id'] })
-      .then((vendorUsers) => {
-        for (const vendorUser of vendorUsers) {
-          void notificationsService.sendProductApproved(vendorUser.id, { ...submitted, reviewedAt: submittedAt }, {
-            productName: submitted.name,
-          });
-        }
-      })
-      .catch(() => {});
+    if (ownerVendorId)
+      void User.findAll({ where: { vendorId: ownerVendorId }, attributes: ['id'] })
+        .then((vendorUsers) => {
+          for (const vendorUser of vendorUsers) {
+            void notificationsService
+              .sendProductApproved(
+                vendorUser.id,
+                { ...submitted, reviewedAt: submittedAt },
+                {
+                  productName: submitted.name,
+                },
+              )
+              .catch(() => {});
+          }
+        })
+        .catch(() => {});
   }
   return submitted;
 }

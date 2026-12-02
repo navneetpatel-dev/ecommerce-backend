@@ -1,7 +1,7 @@
 import { AppError } from '@core/errors/AppError';
 import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
 import { AuditLog } from '@database/models/auditLog.model';
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { ADMIN_NOTE_LIMITS } from '@core/constants/product';
 import { ON_BEHALF_ACTIONS } from './productChangeAudit';
 
@@ -17,6 +17,7 @@ export async function assertApproverIndependent(
   product: { id: string; createdBy?: string | null; listedByPlatform?: boolean | null },
   approverId: string,
   ownWorkReason?: string,
+  transaction?: Transaction,
 ): Promise<boolean> {
   const refuse = () => {
     if (ownWorkReason && ownWorkReason.trim().length >= ADMIN_NOTE_LIMITS.MIN) return true;
@@ -24,6 +25,7 @@ export async function assertApproverIndependent(
   };
   if (product.listedByPlatform && product.createdBy === approverId) return refuse();
   const touched = await AuditLog.count({
+    transaction,
     where: {
       entityType: 'Product',
       entityId: product.id,

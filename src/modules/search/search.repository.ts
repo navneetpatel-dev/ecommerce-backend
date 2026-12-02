@@ -11,9 +11,7 @@ import {
 } from '@core/constants/search';
 import type { SearchSuggestionDto } from './search.dto';
 import { buildAutocompleteLikePatterns } from './search.utils';
-import {
-  displayPriceSql, liveProductFilters, productSearchWhere, searchOrderSql, skuMatchExists, type SearchSort,
-} from './searchSql';
+import { displayPriceSql, liveProductFilters, productSearchWhere, searchOrderSql, skuMatchExists, type SearchSort } from './searchSql';
 
 export interface SearchParams {
   term: string;
@@ -23,7 +21,8 @@ export interface SearchParams {
   productIds?: string[];
   categoryId?: string;
   vendorId?: string;
-  minPrice?: number; maxPrice?: number;
+  minPrice?: number;
+  maxPrice?: number;
   inStock?: boolean;
   limit: number;
   offset: number;
@@ -46,7 +45,7 @@ export interface SearchResultRow {
   avgRating: string;
   reviewCount: number;
   stock: number;
-  defaultVariant: { id: string; stock: number } | null;
+  variants: Array<{ id: string; stock: number; aboveMrp: boolean }>;
   vendor: {
     id: string;
     businessName: string;
@@ -91,20 +90,13 @@ const primaryImageLateral = `
   ) img ON true
 `;
 
-/**
- * One deterministic "default" variant per product, matching the first entry the regular listing
- * endpoint's unfiltered `variants` association effectively returns — search results need at
- * least this much to enable the product card's quick-add-to-cart action, which otherwise stays
- * disabled for every card because the search response carried no variant data at all.
- */
-const defaultVariantLateral = `
+/** Same choices as browsing: never hide options behind an arbitrary default SKU. */
+const variantsLateral = `
   LEFT JOIN LATERAL (
-    SELECT json_build_object('id', sv.id, 'stock', sv.stock) AS variant
+    SELECT COALESCE(json_agg(json_build_object('id', sv.id, 'stock', sv.stock, 'aboveMrp', sv."aboveMrp")
+      ORDER BY sv."createdAt" ASC, sv.id ASC), '[]'::json) AS variants
     FROM product_variants sv
-    WHERE sv."productId" = p.id
-      AND sv."deletedAt" IS NULL AND sv."aboveMrp" = false
-    ORDER BY sv."createdAt" ASC
-    LIMIT 1
+    WHERE sv."productId" = p.id AND sv."deletedAt" IS NULL
   ) dv ON true
 `;
 
@@ -163,7 +155,7 @@ export class SearchRepository {
           WHERE sv."productId" = p.id
             AND sv."deletedAt" IS NULL AND sv."aboveMrp" = false
         ) AS "stock",
-        dv.variant AS "defaultVariant",
+        dv.variants AS variants,
         json_build_object(
           'id', v.id,
           'businessName', v."businessName",
@@ -177,7 +169,7 @@ export class SearchRepository {
       FROM products p
       JOIN vendors v ON v.id = p."vendorId" AND v."deletedAt" IS NULL
       ${primaryImageLateral}
-      ${defaultVariantLateral}
+      ${variantsLateral}
       , websearch_to_tsquery('english', :term) query
       WHERE ${productSearchWhere}
       ORDER BY ${searchOrderSql(params.sort)}
@@ -463,7 +455,8 @@ export class SearchRepository {
       approvedStatus: VENDOR_STATUS.APPROVED,
       categoryId: params.categoryId ?? null,
       vendorId: params.vendorId ?? null,
-      minPrice: params.minPrice ?? null, maxPrice: params.maxPrice ?? null,
+      minPrice: params.minPrice ?? null,
+      maxPrice: params.maxPrice ?? null,
       inStock: params.inStock ?? false,
       rating: params.rating ?? null,
       anyProduct: params.productIds === undefined,

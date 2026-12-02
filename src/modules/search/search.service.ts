@@ -16,10 +16,14 @@ export class SearchService {
       return { items: [], pagination: buildPaginationMeta(0, query.page, query.limit) };
     }
     const offset = paginationOffset(query.page, query.limit);
-    const chosen = query.categoryId && Object.keys(attributeFilters).length
-      ? await categoriesService.findVisibleProductIdsForFacets(
-          await categoriesRepository.findDescendantIds(query.categoryId), query.categoryId, attributeFilters)
-      : null;
+    const chosen =
+      query.categoryId && Object.keys(attributeFilters).length
+        ? await categoriesService.findVisibleProductIdsForFacets(
+            await categoriesRepository.findDescendantIds(query.categoryId),
+            query.categoryId,
+            attributeFilters,
+          )
+        : null;
     const filters = {
       rating: query.rating,
       sort: query.sort,
@@ -42,10 +46,7 @@ export class SearchService {
         const basePrice = roundMoney(row.basePrice ?? 0);
         // GST-inclusive; the MRP includes GST, so "% off" compares it with this.
         const displayPrice = row.displayPrice != null ? roundMoney(row.displayPrice) : basePrice;
-        const compareAtPrice =
-          row.compareAtPrice != null && row.compareAtPrice !== ''
-            ? roundMoney(row.compareAtPrice)
-            : null;
+        const compareAtPrice = row.compareAtPrice != null && row.compareAtPrice !== '' ? roundMoney(row.compareAtPrice) : null;
 
         return {
           id: row.id,
@@ -64,11 +65,7 @@ export class SearchService {
           reviewCount: Number(row.reviewCount ?? 0),
           imageUrl: row.imageUrl ?? '',
           stock: shopperStock(row.stock),
-          // Enables the product card's quick-add action — without at least one variant id, the
-          // card has no id to add to cart and quick-add silently disables itself for every result.
-          variants: row.defaultVariant
-            ? [{ id: row.defaultVariant.id, stock: shopperStock(row.defaultVariant.stock) }]
-            : [],
+          variants: (row.variants ?? []).map((variant) => ({ ...variant, stock: shopperStock(variant.stock) })),
           vendor: row.vendor,
           categoryId: row.categoryId,
           description: row.description,

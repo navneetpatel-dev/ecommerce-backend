@@ -1,3 +1,4 @@
+import { productMoney } from './productMoney';
 import { z } from 'zod';
 import { HSN_CODE_PATTERN } from '@core/constants/tax';
 import { PRODUCT_STATUS_VALUES, WARRANTY_TYPE_VALUES } from '@core/constants/statuses';
@@ -8,16 +9,14 @@ import { ERROR_MESSAGES } from '@core/constants/errors';
 const emptyToNull = (value: unknown) =>
   typeof value === 'string' && value.trim() === '' ? null : typeof value === 'string' ? value.trim() : value;
 
-const optionalNullableText = (max: number) =>
-  z.preprocess(emptyToNull, z.string().max(max).nullable().optional());
+const optionalNullableText = (max: number) => z.preprocess(emptyToNull, z.string().max(max).nullable().optional());
 
 const optionalHsnCode = z.preprocess(
   emptyToNull,
   z.string().trim().regex(HSN_CODE_PATTERN, ERROR_MESSAGES.TAX_HSN_INVALID).nullable().optional(),
 );
 
-const optionalNullableUrl = (max: number) =>
-  z.preprocess(emptyToNull, z.string().url().max(max).nullable().optional());
+const optionalNullableUrl = (max: number) => z.preprocess(emptyToNull, z.string().url().max(max).nullable().optional());
 
 const stringList = (itemMax: number, listMax: number, required: boolean) => {
   const item = z.string().trim().min(1).max(itemMax);
@@ -26,37 +25,35 @@ const stringList = (itemMax: number, listMax: number, required: boolean) => {
 };
 
 const specsSchema = (required: boolean) => {
-  const record = z
-    .record(z.string(), z.string().trim().min(1).max(PRODUCT_FIELD_LIMITS.SPEC_VALUE_MAX))
-    .superRefine((value, ctx) => {
-      const keys = Object.keys(value);
-      if (keys.length > PRODUCT_FIELD_LIMITS.SPECS_MAX) {
+  const record = z.record(z.string(), z.string().trim().min(1).max(PRODUCT_FIELD_LIMITS.SPEC_VALUE_MAX)).superRefine((value, ctx) => {
+    const keys = Object.keys(value);
+    if (keys.length > PRODUCT_FIELD_LIMITS.SPECS_MAX) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: ERROR_MESSAGES.PRODUCT_SPECS_TOO_MANY,
+      });
+    }
+    const seen = new Set<string>();
+    for (const key of keys) {
+      const trimmed = key.trim();
+      if (!trimmed || trimmed.length > PRODUCT_FIELD_LIMITS.SPEC_KEY_MAX) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
-          message: ERROR_MESSAGES.PRODUCT_SPECS_TOO_MANY,
+          path: [key],
+          message: ERROR_MESSAGES.PRODUCT_SPEC_KEY_INVALID,
         });
       }
-      const seen = new Set<string>();
-      for (const key of keys) {
-        const trimmed = key.trim();
-        if (!trimmed || trimmed.length > PRODUCT_FIELD_LIMITS.SPEC_KEY_MAX) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [key],
-            message: ERROR_MESSAGES.PRODUCT_SPEC_KEY_INVALID,
-          });
-        }
-        const normalized = trimmed.toLowerCase();
-        if (seen.has(normalized)) {
-          ctx.addIssue({
-            code: z.ZodIssueCode.custom,
-            path: [key],
-            message: ERROR_MESSAGES.PRODUCT_SPEC_DUPLICATE_KEY,
-          });
-        }
-        seen.add(normalized);
+      const normalized = trimmed.toLowerCase();
+      if (seen.has(normalized)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: ERROR_MESSAGES.PRODUCT_SPEC_DUPLICATE_KEY,
+        });
       }
-    });
+      seen.add(normalized);
+    }
+  });
   return required ? record.default({}) : record.optional();
 };
 
@@ -81,8 +78,8 @@ export const CreateProductSchema = z
     secondaryCategoryIds: z.array(z.string().uuid()).max(20).default([]),
     name: z.string().trim().min(1).max(PRODUCT_FIELD_LIMITS.NAME_MAX),
     description: z.string().trim().min(1).max(PRODUCT_FIELD_LIMITS.DESCRIPTION_MAX),
-    basePrice: z.number().positive().max(PRODUCT_FIELD_LIMITS.PRICE_MAX),
-    compareAtPrice: z.number().positive().max(PRODUCT_FIELD_LIMITS.PRICE_MAX).nullable().optional(),
+    basePrice: productMoney,
+    compareAtPrice: productMoney.nullable().optional(),
     brand: optionalNullableText(PRODUCT_FIELD_LIMITS.BRAND_MAX),
     tags: stringList(PRODUCT_FIELD_LIMITS.TAG_MAX, PRODUCT_FIELD_LIMITS.TAGS_MAX, true),
     highlights: stringList(PRODUCT_FIELD_LIMITS.HIGHLIGHT_MAX, PRODUCT_FIELD_LIMITS.HIGHLIGHTS_MAX, true),
@@ -106,8 +103,8 @@ export const UpdateProductSchema = z
     secondaryCategoryIds: z.array(z.string().uuid()).max(20).optional(),
     name: z.string().trim().min(1).max(PRODUCT_FIELD_LIMITS.NAME_MAX).optional(),
     description: z.string().trim().min(1).max(PRODUCT_FIELD_LIMITS.DESCRIPTION_MAX).optional(),
-    basePrice: z.number().positive().max(PRODUCT_FIELD_LIMITS.PRICE_MAX).optional(),
-    compareAtPrice: z.number().positive().max(PRODUCT_FIELD_LIMITS.PRICE_MAX).nullable().optional(),
+    basePrice: productMoney.optional(),
+    compareAtPrice: productMoney.nullable().optional(),
     brand: optionalNullableText(PRODUCT_FIELD_LIMITS.BRAND_MAX),
     tags: stringList(PRODUCT_FIELD_LIMITS.TAG_MAX, PRODUCT_FIELD_LIMITS.TAGS_MAX, false),
     highlights: stringList(PRODUCT_FIELD_LIMITS.HIGHLIGHT_MAX, PRODUCT_FIELD_LIMITS.HIGHLIGHTS_MAX, false),
@@ -173,7 +170,7 @@ export const GstPreviewQuerySchema = z.object({
   variantPrices: z
     .preprocess(
       (value) => (typeof value === 'string' && value.trim() ? value.split(',').map((part) => Number(part)) : value),
-      z.array(z.number().positive().max(PRODUCT_FIELD_LIMITS.PRICE_MAX)).max(20),
+      z.array(productMoney).max(20),
     )
     .optional(),
 });
@@ -184,10 +181,7 @@ export const RejectProductSchema = z.object({
 });
 
 const variantAttributes = z
-  .record(
-    z.string().trim().min(1).max(VARIANT_LIMITS.ATTRIBUTE_KEY_MAX),
-    z.string().trim().min(1).max(VARIANT_LIMITS.ATTRIBUTE_VALUE_MAX),
-  )
+  .record(z.string().trim().min(1).max(VARIANT_LIMITS.ATTRIBUTE_KEY_MAX), z.string().trim().min(1).max(VARIANT_LIMITS.ATTRIBUTE_VALUE_MAX))
   .refine((value) => Object.keys(value).length <= VARIANT_LIMITS.ATTRIBUTES_MAX, {
     message: `At most ${VARIANT_LIMITS.ATTRIBUTES_MAX} options per variant`,
   });
@@ -197,7 +191,7 @@ const variantSku = z
   .min(1)
   .max(VARIANT_LIMITS.SKU_MAX)
   .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/, 'SKU may contain letters, digits and . _ / - only');
-const variantPrice = z.number().positive().max(PRODUCT_FIELD_LIMITS.PRICE_MAX);
+const variantPrice = productMoney;
 const variantStock = z.number().int().nonnegative().max(VARIANT_LIMITS.STOCK_MAX);
 const variantLowStock = z.number().int().nonnegative().max(VARIANT_LIMITS.LOW_STOCK_MAX);
 const variantWeight = z.number().int().positive().max(VARIANT_LIMITS.WEIGHT_GRAMS_MAX);
@@ -212,19 +206,21 @@ export const AddVariantSchema = z.object({
   changeReason: changeReasonField,
 });
 
-export const UpdateVariantSchema = z.object({
-  attributes: variantAttributes.optional(),
-  price: variantPrice.optional(),
-  stock: variantStock.optional(),
-  /** Required with `stock`: the figure the editor showed (see `lockedStockEdit`). */
-  expectedStock: z.number().int().nonnegative().optional(),
-  lowStockAt: variantLowStock.optional(),
-  weightGrams: variantWeight.optional(),
-  changeReason: changeReasonField,
-}).refine((data) => data.stock === undefined || data.expectedStock !== undefined, {
-  path: ['expectedStock'],
-  message: 'Send expectedStock (the stock you saw) with a stock change',
-});
+export const UpdateVariantSchema = z
+  .object({
+    attributes: variantAttributes.optional(),
+    price: variantPrice.optional(),
+    stock: variantStock.optional(),
+    /** Required with `stock`: the figure the editor showed (see `lockedStockEdit`). */
+    expectedStock: z.number().int().nonnegative().optional(),
+    lowStockAt: variantLowStock.optional(),
+    weightGrams: variantWeight.optional(),
+    changeReason: changeReasonField,
+  })
+  .refine((data) => data.stock === undefined || data.expectedStock !== undefined, {
+    path: ['expectedStock'],
+    message: 'Send expectedStock (the stock you saw) with a stock change',
+  });
 
 export const AddImageSchema = z.object({
   url: z.string().url(),
@@ -238,13 +234,9 @@ export const ReplaceImageSchema = z
     isPrimary: z.boolean().optional(),
     variantId: z.string().uuid().nullable().optional(),
   })
-  .refine(
-    (d) =>
-      d.url !== undefined ||
-      d.isPrimary !== undefined ||
-      d.variantId !== undefined,
-    { message: 'Provide url, isPrimary, or variantId' },
-  );
+  .refine((d) => d.url !== undefined || d.isPrimary !== undefined || d.variantId !== undefined, {
+    message: 'Provide url, isPrimary, or variantId',
+  });
 
 export type TrackRecentlyViewedRequest = z.infer<typeof TrackRecentlyViewedSchema>;
 

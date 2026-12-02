@@ -6,7 +6,7 @@ import { Vendor } from '@database/models/vendor.model';
 import { productsService } from './products.service';
 import { productsRepository } from './products.repository';
 import { submitProductForApproval } from './productSubmission';
-import { auditOnBehalf, notifyListed, notifySubmitted } from './productChangeAudit';
+import { notifyListed, notifySubmitted } from './productChangeAudit';
 import type { CreateProductOnBehalfRequest } from './products.dto';
 
 /**
@@ -19,7 +19,6 @@ export async function createProductOnBehalf(actorId: string, dto: CreateProductO
     throw new AppError(ERROR_MESSAGES.VENDOR_UNAVAILABLE, 422, ERROR_CODES.VENDOR_UNAVAILABLE);
   }
   const product = await productsService.createProduct(dto.vendorId, dto.product, { actorId, listedByPlatform: true });
-  await auditOnBehalf({ actorId, action: 'PRODUCT_CREATED_ON_BEHALF', productId: product.id, vendorId: dto.vendorId, name: product.name });
   void notifyListed(dto.vendorId, product.id, product.name);
   return product;
 }
@@ -29,14 +28,6 @@ export async function submitProductOnBehalf(actorId: string, productId: string, 
   const product = await productsRepository.findById(productId);
   if (!product) throw new NotFoundError('Product');
   const submitted = await submitProductForApproval(productsService, productId, null, actorId, { consentNote });
-  await auditOnBehalf({
-    actorId,
-    action: 'PRODUCT_SUBMITTED_ON_BEHALF',
-    productId,
-    vendorId: product.vendorId!,
-    name: submitted.name,
-    metadata: { consentNote },
-  });
   void notifySubmitted(product.vendorId!, productId, submitted.name, consentNote);
   return submitted;
 }

@@ -1,3 +1,4 @@
+import type { ProductWriteAudit } from './productWriteAudit';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
@@ -49,12 +50,13 @@ async function assertUniqueVariantAttributes(
 }
 
 /** `by` says who is changing it: the vendor's own change sends an approved listing back for review. */
-export async function addVariant(productId: string, data: AddVariantRequest, by?: VariantEditor) {
+export async function addVariant(productId: string, data: AddVariantRequest, by?: VariantEditor, audit?: ProductWriteAudit) {
   const edit = by?.ownStore ? { actorId: by.actorId } : undefined;
   const { variant, afterCommit } = await sequelize.transaction(async (t) => {
     const product = await productsRepository.findById(productId, { transaction: t, lock: t.LOCK?.UPDATE });
     if (!product) throw new NotFoundError('Product');
 
+    await audit?.(t, product);
     // A SKU is the seller's own code: only theirs can clash.
     const existing = await ProductVariant.findOne({
       where: { sku: data.sku, vendorId: product.vendorId },
@@ -78,12 +80,15 @@ export async function addVariant(productId: string, data: AddVariantRequest, by?
     const canonicalAttrs = await canonicalVariantOptions(product.categoryId, data.attributes ?? {}, t);
     await assertUniqueVariantAttributes(productId, canonicalAttrs, null, t);
 
-    const variant = await ProductVariant.create({
-      productId,
-      vendorId: product.vendorId,
-      ...data,
-      attributes: canonicalAttrs,
-    }, { transaction: t });
+    const variant = await ProductVariant.create(
+      {
+        productId,
+        vendorId: product.vendorId,
+        ...data,
+        attributes: canonicalAttrs,
+      },
+      { transaction: t },
+    );
     await syncProductBasePrice(productId, t);
     await recordStockMovement(variant, 0, Number(variant.stock), { reason: 'NEW_OPTION', actorId: by?.actorId ?? null }, t);
 
@@ -98,7 +103,7 @@ export async function addVariant(productId: string, data: AddVariantRequest, by?
   return variant;
 }
 
-export async function updateVariant(variantId: string, data: UpdateVariantRequest, by?: VariantEditor) {
+export async function updateVariant(variantId: string, data: UpdateVariantRequest, by?: VariantEditor, audit?: ProductWriteAudit) {
   const vendor = by?.ownStore ? { actorId: by.actorId } : undefined;
   let shouldNotifyRestock = false;
   let notifyProductId = '';
@@ -106,16 +111,17 @@ export async function updateVariant(variantId: string, data: UpdateVariantReques
   const variant = await sequelize.transaction(async (t) => {
     const reference = await ProductVariant.findByPk(variantId, { attributes: ['productId'], transaction: t });
     if (!reference) throw new NotFoundError('ProductVariant');
-    if (!(await productsRepository.findById(reference.productId, { transaction: t, lock: t.LOCK?.UPDATE }))) throw new NotFoundError('Product');
+    const product = await productsRepository.findById(reference.productId, { transaction: t, lock: t.LOCK?.UPDATE });
+    if (!product) throw new NotFoundError('Product');
     const { expectedStock, ...fields } = data;
     // A stock change is applied to the stock as it is now, under a row lock (taken before the read).
-    const edit = fields.stock !== undefined && expectedStock !== undefined
-      ? await lockedStockEdit(variantId, fields.stock, expectedStock, t)
-      : null;
+    const edit =
+      fields.stock !== undefined && expectedStock !== undefined ? await lockedStockEdit(variantId, fields.stock, expectedStock, t) : null;
     if (edit) fields.stock = edit.next;
     const row = await ProductVariant.findByPk(variantId, { transaction: t });
     if (!row) throw new NotFoundError('ProductVariant');
 
+    await audit?.(t, product, row);
     const previousStock = edit?.previous ?? Number(row.stock ?? 0);
 
     if (data.price !== undefined) {
@@ -133,7 +139,8 @@ export async function updateVariant(variantId: string, data: UpdateVariantReques
 
     if (fields.attributes) {
       const owner = await Product.findByPk(row.productId, { attributes: ['categoryId'], transaction: t });
-      if (owner) fields.attributes = await canonicalVariantOptions(owner.categoryId, fields.attributes, t, row.attributes as Record<string, string>);
+      if (owner)
+        fields.attributes = await canonicalVariantOptions(owner.categoryId, fields.attributes, t, row.attributes as Record<string, string>);
       await assertUniqueVariantAttributes(row.productId, fields.attributes as Record<string, string>, row.id, t);
     }
     const priceBefore = Number(row.price);
@@ -166,12 +173,16 @@ export async function updateVariant(variantId: string, data: UpdateVariantReques
   return variant;
 }
 
-export async function deleteVariant(variantId: string) {
+export async function deleteVariant(variantId: string, audit?: ProductWriteAudit) {
   return sequelize.transaction(async (t) => {
-    const variant = await ProductVariant.findByPk(variantId, { transaction: t });
+    let variant = await ProductVariant.findByPk(variantId, { transaction: t });
     if (!variant) throw new NotFoundError('ProductVariant');
 
-    if (!(await productsRepository.findById(variant.productId, { transaction: t, lock: t.LOCK?.UPDATE }))) throw new NotFoundError('Product');
+    const product = await productsRepository.findById(variant.productId, { transaction: t, lock: t.LOCK?.UPDATE });
+    if (!product) throw new NotFoundError('Product');
+    variant = await ProductVariant.findByPk(variantId, { transaction: t });
+    if (!variant) throw new NotFoundError('ProductVariant');
+    await audit?.(t, product, variant);
     await assertNotLastOfListing(variant.productId, 'variant', t);
     // Soft delete: order history still names the variant.
     await variant.destroy({ transaction: t });

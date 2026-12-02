@@ -1,3 +1,4 @@
+import { readAttributeFilters } from '@modules/categories/readAttributeFilters';
 import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
@@ -103,45 +104,12 @@ export const bulkImportProducts = asyncHandler(async (req: Request, res: Respons
   res.status(200).json(ok(results));
 });
 
-const PRODUCT_LIST_QUERY_KEYS = new Set([
-  'page',
-  'limit',
-  'categoryId',
-  'vendorId',
-  'status',
-  'search',
-  'minPrice',
-  'maxPrice',
-  'inStock',
-  'rating',
-  'sort',
-  'includeDescendants',
-  'excludeProductId',
-  'view',
-]);
-
-function extractAttributeFilters(query: Request['query']): Record<string, string[]> {
-  const selected: Record<string, string[]> = {};
-  for (const [key, value] of Object.entries(query)) {
-    if (PRODUCT_LIST_QUERY_KEYS.has(key)) continue;
-    if (typeof value === 'string' && value.length) {
-      selected[key] = value.split(',').map((part) => part.trim()).filter(Boolean);
-    } else if (Array.isArray(value)) {
-      selected[key] = value
-        .flatMap((part) => String(part).split(','))
-        .map((part) => part.trim())
-        .filter(Boolean);
-    }
-  }
-  return selected;
-}
-
 export const getProducts = asyncHandler(async (req: Request, res: Response) => {
   const query = GetProductsQuerySchema.parse(req.query);
   const result = await productsService.getProducts(query, {
     customerFacing: query.view === 'shop' || !(await listsUnpublished(req.user, query.vendorId ?? undefined)),
     includeDescendants: Boolean(query.includeDescendants),
-    attributeFilters: extractAttributeFilters(req.query),
+    attributeFilters: readAttributeFilters(req.query),
   });
   res.json(ok(result.products, { pagination: result.pagination }));
 });
@@ -258,19 +226,29 @@ export const addImage = asyncHandler(async (req: Request, res: Response) => {
 
 export const deleteImage = asyncHandler(async (req: Request, res: Response) => {
   const imageId = req.params.imageId!;
-  await changeImageAs(await productActor(req), await productIdOfImage(imageId), 'images', () => productsService.deleteImage(imageId));
+  await changeImageAs(await productActor(req), await productIdOfImage(imageId), 'images', (audit) =>
+    productsService.deleteImage(imageId, audit),
+  );
   res.status(204).send();
 });
 
 export const replaceImage = asyncHandler(async (req: Request, res: Response) => {
   const dto = ReplaceImageSchema.parse(req.body);
   const imageId = req.params.imageId!;
-  const image = await changeImageAs(await productActor(req), await productIdOfImage(imageId), 'images', () => productsService.replaceImage(imageId, dto), dto.url);
+  const image = await changeImageAs(
+    await productActor(req),
+    await productIdOfImage(imageId),
+    'images',
+    (audit) => productsService.replaceImage(imageId, dto, audit),
+    dto.url,
+  );
   res.json(ok(image));
 });
 
 export const setPrimaryImage = asyncHandler(async (req: Request, res: Response) => {
   const imageId = req.params.imageId!;
-  const image = await changeImageAs(await productActor(req), await productIdOfImage(imageId), 'primary image', () => productsService.setPrimaryImage(imageId));
+  const image = await changeImageAs(await productActor(req), await productIdOfImage(imageId), 'primary image', (audit) =>
+    productsService.setPrimaryImage(imageId, audit),
+  );
   res.json(ok(image));
 });

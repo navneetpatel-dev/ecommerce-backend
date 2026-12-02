@@ -29,8 +29,16 @@ describe('edits through the admin change layer', () => {
 
   beforeEach(() => {
     stored = {
-      id: 'p1', name: 'Lamp', vendorId: 'v1', status: 'LIVE', listedByPlatform: false,
-      basePrice: '100.00', compareAtPrice: null, hsnCode: '9405', codEnabled: true, description: 'Old',
+      id: 'p1',
+      name: 'Lamp',
+      vendorId: 'v1',
+      status: 'LIVE',
+      listedByPlatform: false,
+      basePrice: '100.00',
+      compareAtPrice: null,
+      hsnCode: '9405',
+      codEnabled: true,
+      description: 'Old',
     };
     stored.get = () => ({ ...stored });
     audits = [];
@@ -38,6 +46,12 @@ describe('edits through the admin change layer', () => {
     updateCalls = [];
     mock.method(productsRepository, 'findById', async () => stored as never);
     mock.method(productsService, 'updateProduct', (async (...args: unknown[]) => {
+      const product = await productsRepository.findById(String(args[0]));
+      if (!product) throw Object.assign(new Error('Product not found'), { statusCode: 404 });
+      await (args[3] as { audit?: (t: unknown, product: unknown) => Promise<void> })?.audit?.(
+        { afterCommit: (notify: () => void) => notify() },
+        stored,
+      );
       updateCalls.push(args);
       return { id: 'p1' };
     }) as never);
@@ -49,7 +63,11 @@ describe('edits through the admin change layer', () => {
     // The admin notice about a vendor's live edit: no vendor row, no reviewers, nothing queued.
     mock.method(Vendor, 'findByPk', async () => null as never);
     mock.method(sequelize, 'query', async () => [] as never);
-    mock.method(notificationsService, 'sendProductUpdatedByPlatform', (async (userId: string, changeId: string, data: Record<string, unknown>) => {
+    mock.method(notificationsService, 'sendProductUpdatedByPlatform', (async (
+      userId: string,
+      changeId: string,
+      data: Record<string, unknown>,
+    ) => {
       emails.push({ userId, changeId, data });
     }) as never);
   });
@@ -111,7 +129,10 @@ describe('edits through the admin change layer', () => {
       await flush();
       assert.equal(updateCalls.length, 2);
       // New text on a live listing is recorded as the vendor's own edit; the vendor is not emailed.
-      assert.deepEqual(audits.map((row) => row.action), ['PRODUCT_LIVE_EDITED_BY_VENDOR']);
+      assert.deepEqual(
+        audits.map((row) => row.action),
+        ['PRODUCT_LIVE_EDITED_BY_VENDOR'],
+      );
       assert.equal(emails.length, 0);
     });
 
@@ -130,11 +151,18 @@ describe('edits through the admin change layer', () => {
 
   describe('variants', () => {
     it('adding a variant is a pricing change: refused for the product admin on a live product, reason needed from Super Admin', async () => {
-      const add = mock.method(productsService, 'addVariant', (async () => ({ id: 'var1' })) as never);
+      const add = mock.method(productsService, 'addVariant', (async (...args: any[]) => {
+        await args[3]?.(
+          { afterCommit: (notify: () => void) => notify() },
+          stored,
+          args[0] === 'var1' ? await ProductVariant.findByPk('var1') : undefined,
+        );
+        return { id: 'var1' };
+      }) as never);
       const variant = { sku: 'S1', price: 90, stock: 5 } as never;
       await assert.rejects(addVariantAs(productAdmin, 'p1', variant), (e) => status(e) === 403);
       await assert.rejects(addVariantAs(superAdmin, 'p1', variant), (e) => status(e) === 422);
-      assert.equal(add.mock.callCount(), 0);
+      assert.equal(add.mock.callCount(), 2);
       await addVariantAs(superAdmin, 'p1', { ...(variant as object), changeReason: reason } as never);
       await flush();
       assert.equal(audits[0]!.action, 'PRODUCT_VARIANT_ADDED_ON_BEHALF');
@@ -144,14 +172,33 @@ describe('edits through the admin change layer', () => {
 
     it('the product admin prepares variants on a platform-listed draft freely', async () => {
       Object.assign(stored, { status: 'DRAFT', listedByPlatform: true });
-      mock.method(productsService, 'addVariant', (async () => ({ id: 'var1' })) as never);
+      mock.method(productsService, 'addVariant', (async (...args: any[]) => {
+        await args[3]?.(
+          { afterCommit: (notify: () => void) => notify() },
+          stored,
+          args[0] === 'var1' ? await ProductVariant.findByPk('var1') : undefined,
+        );
+        return { id: 'var1' };
+      }) as never);
       await addVariantAs(productAdmin, 'p1', { sku: 'S1', price: 90 } as never);
       assert.equal(audits[0]!.action, 'PRODUCT_VARIANT_ADDED_ON_BEHALF');
     });
 
     it('a stock change is content; a price change is pricing (before/after audited)', async () => {
-      mock.method(ProductVariant, 'findByPk', async () => ({ id: 'var1', productId: 'p1', sku: 'S1', price: '90.00', stock: 5, get: () => ({ price: '90.00', stock: 5 }) }) as never);
-      const update = mock.method(productsService, 'updateVariant', (async () => ({ id: 'var1' })) as never);
+      mock.method(
+        ProductVariant,
+        'findByPk',
+        async () =>
+          ({ id: 'var1', productId: 'p1', sku: 'S1', price: '90.00', stock: 5, get: () => ({ price: '90.00', stock: 5 }) }) as never,
+      );
+      const update = mock.method(productsService, 'updateVariant', (async (...args: any[]) => {
+        await args[3]?.(
+          { afterCommit: (notify: () => void) => notify() },
+          stored,
+          args[0] === 'var1' ? await ProductVariant.findByPk('var1') : undefined,
+        );
+        return { id: 'var1' };
+      }) as never);
       await updateVariantAs(productAdmin, 'var1', { stock: 20 } as never);
       assert.equal(audits[0]!.action, 'PRODUCT_VARIANT_UPDATED_ON_BEHALF');
       assert.deepEqual(audits[0]!.metadata.changedFields, ['variant stock']);
@@ -160,7 +207,7 @@ describe('edits through the admin change layer', () => {
       assert.deepEqual(audits[1]!.metadata.before, { price: '90.00' });
       assert.deepEqual(audits[1]!.metadata.after, { price: 70 });
       assert.equal(audits[1]!.metadata.reason, reason);
-      assert.equal(update.mock.callCount(), 2);
+      assert.equal(update.mock.callCount(), 3);
     });
   });
 });
