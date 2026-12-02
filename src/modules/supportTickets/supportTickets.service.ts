@@ -468,22 +468,22 @@ export class SupportTicketsService {
     if (!isVendorActor(actor)) {
       throw new AppError(ERROR_MESSAGES.TICKET_FORBIDDEN, 403, ERROR_CODES.TICKET_FORBIDDEN);
     }
-    const filters: WhereOptions = {
-      relatedVendorId: actor.vendorId,
-    };
-    const extras: WhereOptions = {};
-    if (query.status) extras.status = query.status;
-    if (query.priority) extras.priority = query.priority;
-    if (query.category) extras.category = query.category;
+    const andClauses: WhereOptions[] = [
+      {
+        [Op.or]: [{ relatedVendorId: actor.vendorId }, { customerId: actor.id }],
+      },
+    ];
+    if (query.status) andClauses.push({ status: query.status });
+    if (query.priority) andClauses.push({ priority: query.priority });
+    if (query.category) andClauses.push({ category: query.category });
     if (query.search?.trim()) {
       const q = `%${query.search.trim()}%`;
-      (extras as Record<symbol, unknown>)[Op.or] = [
-        { subject: { [Op.iLike]: q } },
-        { ticketNumber: { [Op.iLike]: q } },
-      ];
+      andClauses.push({
+        [Op.or]: [{ subject: { [Op.iLike]: q } }, { ticketNumber: { [Op.iLike]: q } }],
+      });
     }
     const where: WhereOptions =
-      Object.keys(extras).length > 0 ? { [Op.and]: [filters, extras] } : filters;
+      andClauses.length > 1 ? { [Op.and]: andClauses } : andClauses[0]!;
     return this.listWithKeyset(where, query, actor);
   }
 
