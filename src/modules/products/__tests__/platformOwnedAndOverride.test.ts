@@ -35,7 +35,7 @@ describe('the approve and publish endpoints, by who is asking', () => {
   afterEach(() => mock.restoreAll());
 
   async function call(handler: (req: Request, res: Response, next: (e?: unknown) => void) => void, role: string, vendorId: string | null, body: unknown = {}) {
-    const req = { params: { id: 'p1' }, body, user: { id: 'u1', role: { name: role }, vendorId } } as unknown as Request;
+    const req = { params: { id: 'p1' }, body: { ...(body as object), reviewRevision: 'a'.repeat(64) }, user: { id: 'u1', role: { name: role }, vendorId } } as unknown as Request;
     const res = { json: () => res } as unknown as Response;
     await new Promise<void>((resolve) => {
       void handler(req, res, () => resolve());

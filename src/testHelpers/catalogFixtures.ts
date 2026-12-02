@@ -100,6 +100,10 @@ export async function startCatalogWorld() {
     body?: unknown,
     headers: Record<string, string> = {},
   ): Promise<Reply> {
+    if (method === 'POST' && /^\/products\/[^/]+\/(approve|reject)$/.test(path) && !(body as { reviewRevision?: string } | undefined)?.reviewRevision) {
+      const listing = await call('GET', path.replace(/\/(approve|reject)$/, ''), who);
+      body = { ...(body as object), reviewRevision: listing.data?.reviewRevision };
+    }
     const res = await fetch(base + path, {
       method,
       headers: { 'content-type': 'application/json', ...(who ? { authorization: `Bearer ${who.token}` } : {}), ...headers },

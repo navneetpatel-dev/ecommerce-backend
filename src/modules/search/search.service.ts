@@ -52,6 +52,7 @@ export class SearchService {
           name: row.name,
           slug: row.slug,
           basePrice,
+          fromPriceUnavailable: row.fromPriceUnavailable ?? false,
           displayPrice,
           compareAtPrice,
           discountPercent: productDiscountPercent(displayPrice, compareAtPrice),

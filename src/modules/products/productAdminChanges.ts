@@ -12,6 +12,7 @@ import {
   notifyUpdated,
   type OnBehalfAction,
 } from './productChangeAudit';
+import { assertProductMediaOwnership } from './productMediaOwnership';
 import { recordVendorLiveEdit } from './vendorLiveEdits';
 import type { AddImageRequest, AddVariantRequest, UpdateProductRequest, UpdateVariantRequest } from './products.dto';
 
@@ -64,6 +65,7 @@ async function record(actor: ProductActor, product: { id: string; name: string; 
 export async function updateProductAs(actor: ProductActor, id: string, dto: UpdateProductRequest & { changeReason?: string }) {
   const { changeReason, ...changes } = dto;
   const before = await loadProduct(id);
+  await assertProductMediaOwnership([changes.videoUrl !== before.videoUrl ? changes.videoUrl : null, changes.sizeChartUrl !== before.sizeChartUrl ? changes.sizeChartUrl : null], actor);
   const pricingFields = changedPricingFields(before, changes);
   const reason = pricingFields.length ? assertPricingChangeAllowed(actor, before, changeReason) : null;
   const snapshot = before.get({ plain: true }) as Record<string, unknown>;
@@ -125,8 +127,9 @@ export async function updateVariantAs(actor: ProductActor, variantId: string, dt
  * Image changes are content: a platform admin's is told to the vendor, a vendor's on a live listing
  * is told to the admins.
  */
-export async function changeImageAs<T>(actor: ProductActor, productId: string, what: string, run: () => Promise<T>) {
+export async function changeImageAs<T>(actor: ProductActor, productId: string, what: string, run: () => Promise<T>, mediaUrl?: string) {
   const product = await loadProduct(productId);
+  await assertProductMediaOwnership([mediaUrl], actor);
   const result = await run();
   await recordVendorLiveEdit(actor, product.get({ plain: true }) as typeof product, [what]);
   await record(actor, product, { action: 'PRODUCT_IMAGE_CHANGED_ON_BEHALF', changedFields: [what] });
@@ -134,7 +137,7 @@ export async function changeImageAs<T>(actor: ProductActor, productId: string, w
 }
 
 export async function addImageAs(actor: ProductActor, productId: string, dto: AddImageRequest) {
-  return changeImageAs(actor, productId, 'images', () => productsService.addImage(productId, dto));
+  return changeImageAs(actor, productId, 'images', () => productsService.addImage(productId, dto), dto.url);
 }
 
 /** The product an image belongs to (for the image routes, which carry only the image id). */

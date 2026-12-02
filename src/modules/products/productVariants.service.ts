@@ -52,7 +52,7 @@ async function assertUniqueVariantAttributes(
 export async function addVariant(productId: string, data: AddVariantRequest, by?: VariantEditor) {
   const edit = by?.ownStore ? { actorId: by.actorId } : undefined;
   const { variant, afterCommit } = await sequelize.transaction(async (t) => {
-    const product = await productsRepository.findById(productId, { transaction: t });
+    const product = await productsRepository.findById(productId, { transaction: t, lock: t.LOCK?.UPDATE });
     if (!product) throw new NotFoundError('Product');
 
     // A SKU is the seller's own code: only theirs can clash.
@@ -104,6 +104,9 @@ export async function updateVariant(variantId: string, data: UpdateVariantReques
   let notifyProductId = '';
   let afterCommit: (() => void) | null = null;
   const variant = await sequelize.transaction(async (t) => {
+    const reference = await ProductVariant.findByPk(variantId, { attributes: ['productId'], transaction: t });
+    if (!reference) throw new NotFoundError('ProductVariant');
+    if (!(await productsRepository.findById(reference.productId, { transaction: t, lock: t.LOCK?.UPDATE }))) throw new NotFoundError('Product');
     const { expectedStock, ...fields } = data;
     // A stock change is applied to the stock as it is now, under a row lock (taken before the read).
     const edit = fields.stock !== undefined && expectedStock !== undefined
@@ -168,6 +171,7 @@ export async function deleteVariant(variantId: string) {
     const variant = await ProductVariant.findByPk(variantId, { transaction: t });
     if (!variant) throw new NotFoundError('ProductVariant');
 
+    if (!(await productsRepository.findById(variant.productId, { transaction: t, lock: t.LOCK?.UPDATE }))) throw new NotFoundError('Product');
     await assertNotLastOfListing(variant.productId, 'variant', t);
     // Soft delete: order history still names the variant.
     await variant.destroy({ transaction: t });

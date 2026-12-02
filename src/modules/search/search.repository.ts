@@ -33,6 +33,7 @@ export interface SearchResultRow {
   id: string;
   name: string;
   basePrice: string;
+  fromPriceUnavailable?: boolean;
   displayPrice: string;
   priceRangeMax: string | null;
   compareAtPrice: string | null;
@@ -59,6 +60,7 @@ interface ProductAutocompleteRow {
   name: string;
   slug: string;
   basePrice: string;
+  fromPriceUnavailable?: boolean;
   displayPrice: string;
   imageUrl: string;
   sku: string | null;
@@ -134,6 +136,7 @@ export class SearchRepository {
         p.id,
         p.name,
         p."basePrice",
+        NOT EXISTS (SELECT 1 FROM product_variants fp WHERE fp."productId" = p.id AND fp."deletedAt" IS NULL AND fp.stock > 0 AND fp."aboveMrp" = false AND fp.price = p."basePrice") AS "fromPriceUnavailable",
         ${displayPriceSql} AS "displayPrice",
         (
           SELECT MAX(pv.price)
@@ -216,6 +219,7 @@ export class SearchRepository {
         p.name,
         p.slug,
         p."basePrice",
+        NOT EXISTS (SELECT 1 FROM product_variants fp WHERE fp."productId" = p.id AND fp."deletedAt" IS NULL AND fp.stock > 0 AND fp."aboveMrp" = false AND fp.price = p."basePrice") AS "fromPriceUnavailable",
         ${displayPriceSql} AS "displayPrice",
         COALESCE(img.url, '') AS "imageUrl",
         (

@@ -15,7 +15,7 @@ import { productsRepository } from './products.repository';
 /** Taking a listing off sale and putting it back: the vendor pauses, the platform archives. */
 
 async function load(id: string, transaction: Transaction) {
-  const product = await productsRepository.findById(id, { transaction });
+  const product = await productsRepository.findById(id, { transaction, lock: transaction.LOCK?.UPDATE });
   if (!product) throw new NotFoundError('Product');
   return product;
 }

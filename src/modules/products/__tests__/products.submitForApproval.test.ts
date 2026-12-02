@@ -49,7 +49,7 @@ describe('ProductsService.submitForApproval', () => {
     withSetting(false);
     await productsService.submitForApproval('p1', 'v1', 'user-1');
     assert.equal(updates[0]?.status, PRODUCT_STATUS.PENDING_APPROVAL);
-    assert.equal(audits.length, 0);
+    assert.equal(audits[0]?.action, 'PRODUCT_SUBMITTED');
   });
 
   it('publishes straight away and audits it when auto-approve is on', async () => {

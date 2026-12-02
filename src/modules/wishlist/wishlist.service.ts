@@ -18,7 +18,6 @@ import { MAX_CART_LINE_QUANTITY } from '@modules/cart/cart.constants';
 import { gstRuleResolver, priceWithRuleGst } from '@modules/products/products.service';
 import { toPlain, type PlainRow } from '@core/repository/toPlain';
 import type { PlainProduct, ProductWithRelations } from '@core/catalog/productRelations';
-import type { ProductVariant } from '@database/models/productVariant.model';
 
 function mapWishlistProduct(product: Product | null | undefined) {
   if (!product) return null;

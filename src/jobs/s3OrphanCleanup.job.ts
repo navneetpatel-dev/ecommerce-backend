@@ -54,6 +54,8 @@ async function loadReferencedKeys(): Promise<Set<string>> {
     images.map((r) => r.url),
     keys,
   );
+  const productMedia = await Product.findAll({ attributes: ['videoUrl', 'sizeChartUrl'] });
+  collectKeysFromUrls(productMedia.flatMap((product) => [product.videoUrl, product.sizeChartUrl]), keys);
   // Order emails link to the pictures of what was bought, also after the listing changes.
   collectKeysFromUrls(await orderedProductImageUrls(), keys);
   collectKeysFromUrls(

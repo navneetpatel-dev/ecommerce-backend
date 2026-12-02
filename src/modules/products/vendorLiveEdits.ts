@@ -4,7 +4,7 @@ import { actsInOwnStore, type ProductActor, type ProductFacts } from './productC
 import { isApprovedListing } from './productReview';
 
 /** What shoppers read and see; a change to a listing that is on sale is published without review. */
-const SHOWN_TO_SHOPPERS = ['name', 'description', 'images', 'primary image', 'variant options', 'variant removed'];
+const SHOWN_TO_SHOPPERS = ['name', 'description', 'images', 'primary image', 'variant options', 'variant removed', 'brand', 'specs', 'highlights', 'tags', 'warrantyMonths', 'warrantyType', 'deliveryNote', 'returnNote', 'videoUrl', 'sizeChartUrl', 'secondaryCategoryIds', 'seoTitle', 'seoDescription'];
 
 type Edited = ProductFacts & { id: string; name: string; description?: string | null };
 
@@ -17,12 +17,12 @@ export async function recordVendorLiveEdit(
   actor: ProductActor,
   product: Edited,
   changedFields: string[],
-  update: { name?: string; description?: string | null } = {},
+  update: Record<string, unknown> = {},
 ): Promise<void> {
   if (!actsInOwnStore(actor, product) || !isApprovedListing(product.status)) return;
   const shown = changedFields.filter((field) => SHOWN_TO_SHOPPERS.includes(field));
   if (!shown.length) return;
-  const text = (['name', 'description'] as const).filter((field) => shown.includes(field));
+  const text = shown.filter((field) => field in update);
   await logAudit({
     actorId: actor.id,
     action: 'PRODUCT_LIVE_EDITED_BY_VENDOR',
@@ -30,17 +30,17 @@ export async function recordVendorLiveEdit(
     entityId: product.id,
     metadata: {
       vendorId: product.vendorId,
-      name: update.name ?? product.name,
+      name: typeof update.name === 'string' ? update.name : product.name,
       changedFields: shown,
       ...(text.length && {
-        before: Object.fromEntries(text.map((field) => [field, product[field] ?? null])),
+        before: Object.fromEntries(text.map((field) => [field, (product as unknown as Record<string, unknown>)[field] ?? null])),
         after: Object.fromEntries(text.map((field) => [field, update[field] ?? null])),
       }),
     },
   });
   void notifyAdminsOfVendorEdit({
     productId: product.id,
-    productName: update.name ?? product.name,
+    productName: typeof update.name === 'string' ? update.name : product.name,
     vendorId: product.vendorId!,
     changes: shown.join(', '),
   });

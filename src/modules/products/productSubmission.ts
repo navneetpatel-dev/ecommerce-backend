@@ -12,6 +12,7 @@ import { notificationsService } from '@modules/notifications/notifications.servi
 import { vendorsService } from '@modules/vendors/vendors.service';
 import { settingsService } from '@modules/settings/settings.service';
 import { logAudit } from '@modules/audit/audit.service';
+import { notifyAdminsOfReviewRequest } from '@modules/notifications/events/listingEvents';
 import { productsRepository } from './products.repository';
 import { assertCategoryOpen } from './productListingState';
 
@@ -38,7 +39,7 @@ export async function submitProductForApproval(
   const submittedAt = new Date();
   let ownerVendorId = vendorId;
   await sequelize.transaction(async (t) => {
-    const product = await productsRepository.findById(id, { transaction: t });
+    const product = await productsRepository.findById(id, { transaction: t, lock: t.LOCK?.UPDATE });
     if (!product) throw new NotFoundError('Product');
 
     if (onBehalf) {
@@ -52,7 +53,7 @@ export async function submitProductForApproval(
     if (product.status !== PRODUCT_STATUS.DRAFT && !resubmission) {
       throw new ValidationError(ERROR_MESSAGES.PRODUCT_NOT_DRAFT);
     }
-    autoApprove = autoApproveOn && !resubmission;
+    autoApprove = autoApproveOn && !resubmission && !product.submittedAt && !product.reviewedAt;
 
     const variantCount = await ProductVariant.count({ where: { productId: id }, transaction: t });
     if (variantCount === 0) {
@@ -95,6 +96,10 @@ export async function submitProductForApproval(
   });
 
   const submitted = await service.getProductById(id);
+  if (!autoApprove && actorId) {
+    if (!onBehalf) await logAudit({ actorId, action: 'PRODUCT_SUBMITTED', entityType: 'Product', entityId: id, metadata: { name: submitted.name, vendorId: ownerVendorId } });
+    if (ownerVendorId) void notifyAdminsOfReviewRequest({ productId: id, productName: submitted.name, vendorId: ownerVendorId, changes: 'Listing submitted for review', submittedAt });
+  }
   if (autoApprove) {
     if (actorId) {
       await logAudit({

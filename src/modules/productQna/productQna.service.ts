@@ -64,6 +64,7 @@ export class ProductQnaService {
 
   /** Public PDP Q&A — PUBLISHED questions and PUBLISHED answers only. */
   async getProductQuestions(productId: string, query: ProductQuestionsQuery, viewerUserId?: string) {
+    if (!(await Product.scope('customerVisible').findByPk(productId, { attributes: ['id'] }))) throw new NotFoundError('Product');
     const offset = paginationOffset(query.page, query.limit);
     const [{ rows, count }, summary] = await Promise.all([
       productQnaRepository.findPublishedForProduct(productId, query, query.limit, offset, viewerUserId),
@@ -107,10 +108,11 @@ export class ProductQnaService {
 
   /** A published question's answers, a page at a time (threads can be very long). */
   async getQuestionAnswers(questionId: string, query: { page: number; limit: number }) {
-    const question = await ProductQuestion.findByPk(questionId, { attributes: ['id', 'status'] });
+    const question = await ProductQuestion.findByPk(questionId, { attributes: ['id', 'status', 'productId'] });
     if (!question || question.status !== PRODUCT_QUESTION_STATUS.PUBLISHED) {
       throw new NotFoundError('ProductQuestion');
     }
+    if (!(await Product.scope('customerVisible').findByPk(question.productId, { attributes: ['id'] }))) throw new NotFoundError('Product');
     const { rows, count } = await productQnaRepository.findAnswerPage(
       questionId,
       query.limit,

@@ -179,7 +179,8 @@ export const GstPreviewQuerySchema = z.object({
 });
 
 export const RejectProductSchema = z.object({
-  rejectionNote: z.string().min(1),
+  rejectionNote: z.string().trim().min(1).max(ADMIN_NOTE_LIMITS.MAX),
+  reviewRevision: z.string().regex(/^[a-f0-9]{64}$/),
 });
 
 const variantAttributes = z
@@ -274,6 +275,7 @@ export const CreateProductOnBehalfSchema = z.object({
 
 /** Approving: a Super Admin may approve their own work by saying why. */
 export const ApproveProductSchema = z.object({
+  reviewRevision: z.string().regex(/^[a-f0-9]{64}$/),
   ownWorkReason: z.string().trim().min(ADMIN_NOTE_LIMITS.MIN).max(ADMIN_NOTE_LIMITS.MAX).optional(),
 });
 

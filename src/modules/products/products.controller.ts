@@ -197,20 +197,21 @@ export const submitForApproval = asyncHandler(async (req: Request, res: Response
 });
 
 export const approveProduct = asyncHandler(async (req: Request, res: Response) => {
-  const { ownWorkReason } = ApproveProductSchema.parse(req.body ?? {});
+  const { ownWorkReason, reviewRevision } = ApproveProductSchema.parse(req.body ?? {});
   // Only a Super Admin may approve their own work (with a reason); for anyone else the reason is ignored.
   const product = await productsService.approveProduct(
     req.params.id!,
     req.user!.id,
     req.user!.vendorId,
     isSuperAdmin(req) ? ownWorkReason : undefined,
+    reviewRevision,
   );
   res.json(ok(product));
 });
 
 export const rejectProduct = asyncHandler(async (req: Request, res: Response) => {
   const dto = RejectProductSchema.parse(req.body);
-  const product = await productsService.rejectProduct(req.params.id!, dto, req.user!.id);
+  const product = await productsService.rejectProduct(req.params.id!, dto, req.user!.id, dto.reviewRevision);
   res.json(ok(product));
 });
 
@@ -264,7 +265,7 @@ export const deleteImage = asyncHandler(async (req: Request, res: Response) => {
 export const replaceImage = asyncHandler(async (req: Request, res: Response) => {
   const dto = ReplaceImageSchema.parse(req.body);
   const imageId = req.params.imageId!;
-  const image = await changeImageAs(await productActor(req), await productIdOfImage(imageId), 'images', () => productsService.replaceImage(imageId, dto));
+  const image = await changeImageAs(await productActor(req), await productIdOfImage(imageId), 'images', () => productsService.replaceImage(imageId, dto), dto.url);
   res.json(ok(image));
 });
 

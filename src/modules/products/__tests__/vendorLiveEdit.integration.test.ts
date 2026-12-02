@@ -61,7 +61,7 @@ describe("a vendor's edit of a live listing", { skip: SKIP_ON_DEV_DB }, () => {
     assert.equal((await mails(product.id)).filter((mail) => mail.userId === world.admin.id).length, 1);
   });
 
-  it('says nothing about drafts, other fields, unchanged text or platform edits', async () => {
+  it('records brand edits while drafts, unchanged text and platform edits stay silent', async () => {
     const draft = await world.draftProduct(world.a);
     await world.call('PATCH', `/products/${draft.id}`, world.a.owner, { name: `Draft ${unique()}` });
     const live = await world.liveProduct(world.a);
@@ -69,7 +69,8 @@ describe("a vendor's edit of a live listing", { skip: SKIP_ON_DEV_DB }, () => {
     assert.equal((await world.call('PATCH', `/products/${live.id}`, world.admin, { description: 'tidied by the platform' })).status, 200);
 
     assert.equal((await audits(draft.id)).length, 0);
-    assert.equal((await audits(live.id)).length, 0);
-    assert.equal((await mails(live.id)).length, 0);
+    const changed = await audits(live.id);
+    assert.equal(changed.length, 1);
+    assert.deepEqual(changed[0].metadata.changedFields, ['brand']);
   });
 });

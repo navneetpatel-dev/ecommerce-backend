@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { randomUUID } from 'node:crypto';
+import { sequelize } from '@database/models';
+import { ProductVariant } from '@database/models/productVariant.model';
 import { AuditLog } from '@database/models/auditLog.model';
 import { productsRepository } from '../products.repository';
 import { productsService } from '../products.service';
@@ -10,7 +12,11 @@ const pending = (vendorId: string | null) =>
 
 describe('approving a product', () => {
   // The independence check reads the audit trail; these products have no platform history.
-  beforeEach(() => mock.method(AuditLog, 'count', async () => 0));
+  beforeEach(() => {
+    mock.method(sequelize, 'transaction', async (fn: (t: object) => Promise<unknown>) => fn({}));
+    mock.method(AuditLog, 'count', async () => 0);
+    mock.method(ProductVariant, 'count', async () => 0);
+  });
   afterEach(() => mock.restoreAll());
 
   it('is refused when the approver belongs to the product’s own store', async () => {

@@ -11,7 +11,7 @@ export const PROMO_BANNER_TITLE_MAX_LENGTH = 200;
 export const PROMO_BANNER_LINK_URL_MAX_LENGTH = 255;
 
 export function isValidBannerLinkUrl(value: string): boolean {
-  if (!value || /[\s\u0000-\u001f]/.test(value)) return false;
+  if (!value || /\s/.test(value) || Array.from(value).some((character) => character.charCodeAt(0) < 32)) return false;
   if (value.startsWith('/')) {
     return !value.startsWith('//');
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
-import { afterEach, describe, it, mock } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { sequelize } from '@database/models';
+import { Product } from '@database/models/product.model';
 import { ProductQuestion } from '@database/models/productQuestion.model';
 import { ProductAnswer } from '@database/models/productAnswer.model';
 import { productQnaRepository } from '../productQna.repository';
@@ -17,6 +18,7 @@ import {
 const PUBLIC_QUERY = { page: 1, limit: 20, answered: 'all', sort: 'recent' } as const;
 
 describe('ProductQnaService moderation', () => {
+  beforeEach(() => { mock.method(Product, 'scope', () => Product); mock.method(Product, 'findByPk', async () => ({ id: 'p-1' }) as never); });
   afterEach(() => {
     mock.restoreAll();
   });

@@ -1,9 +1,9 @@
+import { approveProduct, rejectProduct } from './productModeration';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
-import { AppError } from '@core/errors/AppError';
 import { PRODUCT_STATUS, REVIEW_STATUS } from '@core/constants/statuses';
-import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
+import { ERROR_MESSAGES } from '@core/constants/errors';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { productsRepository } from './products.repository';
 import { Category } from '@database/models/category.model';
@@ -12,16 +12,15 @@ import { ProductVariant } from '@database/models/productVariant.model';
 import { ProductImage } from '@database/models/productImage.model';
 import { Review } from '@database/models/review.model';
 import { Product } from '@database/models/product.model';
-import { User } from '@database/models/user.model';
+import { assertProductMediaOwnership } from './productMediaOwnership';
+import { productReviewRevision } from './productRevision';
 import { ProductCategory } from '@database/models/productCategory.model';
 import { RecentlyViewedItem } from '@database/models/recentlyViewedItem.model';
 import { ProductAffinity } from '@database/models/productAffinity.model';
 import { sequelize } from '@database/models';
 import { categoriesService } from '@modules/categories/categories.service';
-import { notificationsService } from '@modules/notifications/notifications.service';
 import { vendorsService } from '@modules/vendors/vendors.service';
 import { shippingService } from '@modules/shipping/shipping.service';
-import { logAudit } from '@modules/audit/audit.service';
 import type { Transaction } from 'sequelize';
 import { resolvePdpPolicy, resolveCodEligibleAtPrice, type PdpPolicy } from './pdpPolicy';
 import { productDiscountPercent, productShowMrp, taxInclusivePrice } from '@modules/pricing/displayMoney';
@@ -32,8 +31,7 @@ import { gstRateForPieces } from '@modules/pricing/pricing.engine';
 import { importProducts } from './productImport';
 import { byCreation } from './listingRules';
 import { submitProductForApproval } from './productSubmission';
-import { assertApproverIndependent } from './productApprovalRules';
-import { assertCanAddImage, assertProductMediaUrl, assertProductMediaUrls, removeProductImageFile } from './productMediaRules';
+import { assertCanAddImage, assertProductMediaUrl, assertProductMediaUrls } from './productMediaRules';
 import {
   assertMrpCoversGstPrices,
   refreshProductDisplayPrice,
@@ -43,9 +41,9 @@ import {
 import { addVariant, deleteVariant, updateVariant } from './productVariants.service';
 import { assertNotLastOfListing, assertPriceIsEditable, deletedSlug, offSaleReason } from './listingRules';
 import { assertNameFreeForSeller, productSlugFor } from './productNames';
-import { archiveProduct, assertCategoryOpen, pauseProduct, resumeProduct, unarchiveProduct } from './productListingState';
+import { archiveProduct, pauseProduct, resumeProduct, unarchiveProduct } from './productListingState';
 import { changedPricingFields } from './productPricingRules';
-import { announceNewOptions, isApprovedListing, productPricingChanges, sendBackForReview } from './productReview';
+import { isApprovedListing, productPricingChanges, sendBackForReview } from './productReview';
 import { forViewer, toShopperProduct, TEAM_VENDOR_ATTRIBUTES } from './productPublicFields';
 import type {
   CreateProductRequest,
@@ -102,6 +100,7 @@ export function mapProductResponse(product: Product, reviewCount = 0) {
 
   return {
     ...plain,
+    reviewRevision: productReviewRevision(plain),
     variants,
     secondaryCategories,
     basePrice,
@@ -111,6 +110,7 @@ export function mapProductResponse(product: Product, reviewCount = 0) {
     showMrp: productShowMrp(displayPrice, compareAtPrice),
     priceRangeMax,
     hasPriceRange: priceRangeMax > basePrice,
+    fromPriceUnavailable: variants.length > 0 && !variants.some((variant) => Number(variant.price) === basePrice && Number(variant.stock) > 0 && !variant.aboveMrp),
     specs: plain.specs && typeof plain.specs === 'object' ? plain.specs : {},
     highlights: Array.isArray(plain.highlights) ? plain.highlights : [],
     brand: plain.brand ?? null,
@@ -255,6 +255,7 @@ export class ProductsService {
   async createProduct(vendorId: string | null, data: CreateProductRequest, by?: { actorId: string; listedByPlatform?: boolean }) {
     // Every product has a seller: orders, invoices, commission and payouts are all filed under one.
     if (!vendorId) throw new ValidationError(ERROR_MESSAGES.PRODUCT_VENDOR_REQUIRED);
+    if (by) await assertProductMediaOwnership([data.videoUrl, data.sizeChartUrl], { id: by.actorId, vendorId, canManage: Boolean(by.listedByPlatform) });
     const id = await sequelize.transaction(async (t) => {
       const { secondaryCategoryIds = [], ...productFields } = data;
 
@@ -472,7 +473,7 @@ export class ProductsService {
     opts: { actorId?: string } = {},
   ) {
     const afterCommit = await sequelize.transaction(async (t) => {
-      const product = await productsRepository.findById(id, { transaction: t });
+      const product = await productsRepository.findById(id, { transaction: t, lock: t.LOCK?.UPDATE });
       if (!product) throw new NotFoundError('Product');
 
       if (vendorId && product.vendorId !== vendorId) {
@@ -571,7 +572,7 @@ export class ProductsService {
 
   async deleteProduct(id: string, vendorId: string | null) {
     await sequelize.transaction(async (t) => {
-      const product = await productsRepository.findById(id, { transaction: t });
+      const product = await productsRepository.findById(id, { transaction: t, lock: t.LOCK?.UPDATE });
       if (!product) throw new NotFoundError('Product');
 
       if (vendorId && product.vendorId !== vendorId) {
@@ -590,131 +591,12 @@ export class ProductsService {
     return submitProductForApproval(this, id, vendorId, actorId);
   }
 
-  /**
-   * `approverVendorId` is the approving user's own store, if any: nobody approves a product that
-   * belongs to their own vendor (separation of duties for custom roles that hold product.approve).
-   */
-  async approveProduct(id: string, adminId: string, approverVendorId?: string | null, ownWorkReason?: string) {
-    let ownWork = false as boolean;
-    await sequelize.transaction(async (t) => {
-      const row = await productsRepository.findById(id, { transaction: t });
-      if (!row) throw new NotFoundError('Product');
-
-      if (approverVendorId && row.vendorId === approverVendorId) {
-        throw new ForbiddenError(ERROR_MESSAGES.PRODUCT_SELF_APPROVAL);
-      }
-      ownWork = await assertApproverIndependent(row, adminId, ownWorkReason);
-
-      if (row.status !== PRODUCT_STATUS.PENDING_APPROVAL) {
-        throw new ValidationError(ERROR_MESSAGES.PRODUCT_NOT_PENDING_APPROVAL);
-      }
-
-      const variantCount = await ProductVariant.count({ where: { productId: id }, transaction: t });
-      if (variantCount === 0) {
-        throw new ValidationError('Cannot approve product without at least one variant.');
-      }
-
-      const imageCount = await ProductImage.count({ where: { productId: id }, transaction: t });
-      if (imageCount === 0) {
-        throw new ValidationError('Cannot approve product without at least one image.');
-      }
-
-      const secondary = await ProductCategory.findAll({
-        where: { productId: id },
-        attributes: ['categoryId'],
-        transaction: t,
-      });
-      const categoryIds = [
-        row.categoryId,
-        ...secondary.map((link) => link.categoryId),
-      ].filter(Boolean);
-      if (!row.vendorId) {
-        throw new AppError(
-          ERROR_MESSAGES.VENDOR_KYC_BLOCKS_PRODUCT,
-          422,
-          ERROR_CODES.VENDOR_KYC_BLOCKS_PRODUCT,
-        );
-      }
-      await vendorsService.assertNotSuspended(row.vendorId);
-      await vendorsService.assertCategoriesKycSatisfied(row.vendorId, categoryIds);
-      await assertCategoryOpen(row.categoryId, t);
-
-      // A listing its vendor had paused stays paused: they resume it.
-      await productsRepository.update(id, {
-        status: row.pausedAt ? PRODUCT_STATUS.PAUSED : PRODUCT_STATUS.LIVE,
-        approvedById: adminId,
-        rejectionNote: null,
-        reviewedAt: new Date(),
-      }, { transaction: t });
-    });
-
-    const product = await this.getProductById(id);
-    // Before this approval is logged: what changed since the previous one.
-    await announceNewOptions(id);
-
-    await logAudit({
-      actorId: adminId,
-      action: ownWork ? 'PRODUCT_APPROVED_OWN_WORK' : 'PRODUCT_APPROVED',
-      entityType: 'Product',
-      entityId: id,
-      metadata: { name: product.name, ...(ownWork ? { reason: ownWorkReason } : {}) },
-    });
-
-    if (product.vendorId) {
-      void User.findAll({ where: { vendorId: product.vendorId }, attributes: ['id'] })
-        .then((vUsers) => {
-          for (const u of vUsers) {
-            void notificationsService.sendProductApproved(u.id, product, {
-              productName: product.name,
-            });
-          }
-        })
-        .catch(() => {});
-    }
-    return product;
+  approveProduct(id: string, adminId: string, vendorId?: string | null, reason?: string, revision?: string) {
+    return approveProduct(this, id, adminId, vendorId, reason, revision);
   }
 
-  async rejectProduct(id: string, data: RejectProductRequest, actorId?: string) {
-    await sequelize.transaction(async (t) => {
-      const row = await productsRepository.findById(id, { transaction: t });
-      if (!row) throw new NotFoundError('Product');
-
-      if (row.status !== PRODUCT_STATUS.PENDING_APPROVAL) {
-        throw new ValidationError(ERROR_MESSAGES.PRODUCT_NOT_PENDING_APPROVAL);
-      }
-
-      await productsRepository.update(id, {
-        status: PRODUCT_STATUS.REJECTED,
-        rejectionNote: data.rejectionNote,
-        reviewedAt: new Date(),
-      }, { transaction: t });
-    });
-
-    const product = await this.getProductById(id);
-
-    if (actorId) {
-      await logAudit({
-        actorId,
-        action: 'PRODUCT_REJECTED',
-        entityType: 'Product',
-        entityId: id,
-        metadata: { name: product.name, rejectionNote: data.rejectionNote },
-      });
-    }
-
-    if (product.vendorId) {
-      void User.findAll({ where: { vendorId: product.vendorId }, attributes: ['id'] })
-        .then((vUsers) => {
-          for (const u of vUsers) {
-            void notificationsService.sendProductRejected(u.id, product, {
-              productName: product.name,
-              reason: data.rejectionNote,
-            });
-          }
-        })
-        .catch(() => {});
-    }
-    return product;
+  rejectProduct(id: string, data: Pick<RejectProductRequest, 'rejectionNote'>, actorId?: string, revision?: string) {
+    return rejectProduct(this, id, data, actorId, revision);
   }
 
   // Pause, resume, archive and unarchive (see `productListingState.ts`).
@@ -746,11 +628,12 @@ export class ProductsService {
   // Image management
   async addImage(productId: string, data: AddImageRequest) {
     return sequelize.transaction(async (t) => {
-      const product = await productsRepository.findById(productId, { transaction: t });
+      const product = await productsRepository.findById(productId, { transaction: t, lock: t.LOCK?.UPDATE });
       if (!product) throw new NotFoundError('Product');
 
       await assertCanAddImage(productId, data.url, t);
-      if (data.isPrimary) {
+      const isPrimary = data.isPrimary || (await ProductImage.count({ where: { productId, isPrimary: true }, transaction: t })) === 0;
+      if (isPrimary) {
         await ProductImage.update({ isPrimary: false }, { where: { productId }, transaction: t });
       }
 
@@ -764,7 +647,7 @@ export class ProductsService {
       const image = await ProductImage.create({
         productId,
         url: data.url,
-        isPrimary: data.isPrimary,
+        isPrimary,
         variantId: data.variantId ?? null,
       }, { transaction: t });
 
@@ -773,8 +656,11 @@ export class ProductsService {
   }
 
   async deleteImage(imageId: string) {
-    const image = await sequelize.transaction(async (t) => {
-      const row = await ProductImage.findByPk(imageId, { transaction: t });
+    await sequelize.transaction(async (t) => {
+      let row = await ProductImage.findByPk(imageId, { transaction: t });
+      if (!row) throw new NotFoundError('ProductImage');
+      if (!(await productsRepository.findById(row.productId, { transaction: t, lock: t.LOCK?.UPDATE }))) throw new NotFoundError('Product');
+      row = await ProductImage.findByPk(imageId, { transaction: t });
       if (!row) throw new NotFoundError('ProductImage');
       await assertNotLastOfListing(row.productId, 'image', t);
       const wasPrimary = Boolean(row.isPrimary);
@@ -791,7 +677,7 @@ export class ProductsService {
       }
       return row;
     });
-    await removeProductImageFile(image.productId, image.url);
+    // The orphan worker reclaims files only after checking all listing and order references.
   }
 
   /** Phase 2 replace — swaps image URL, primary flag, or variant assignment. */
@@ -799,8 +685,11 @@ export class ProductsService {
     imageId: string,
     data: { url?: string; isPrimary?: boolean; variantId?: string | null },
   ) {
-    const previous = await sequelize.transaction(async (t) => {
-      const image = await ProductImage.findByPk(imageId, { transaction: t });
+    await sequelize.transaction(async (t) => {
+      let image = await ProductImage.findByPk(imageId, { transaction: t });
+      if (!image) throw new NotFoundError('ProductImage');
+      if (!(await productsRepository.findById(image.productId, { transaction: t, lock: t.LOCK?.UPDATE }))) throw new NotFoundError('Product');
+      image = await ProductImage.findByPk(imageId, { transaction: t });
       if (!image) throw new NotFoundError('ProductImage');
 
       if (data.url !== undefined) {
@@ -814,7 +703,6 @@ export class ProductsService {
           throw new ValidationError(ERROR_MESSAGES.PRODUCT_VARIANT_INVALID);
         }
       }
-      const previous = image.url;
       if (data.isPrimary) {
         await ProductImage.update(
           { isPrimary: false },
@@ -829,19 +717,22 @@ export class ProductsService {
         },
         { transaction: t },
       );
-      return { url: previous, productId: image.productId };
+      if (!(await ProductImage.count({ where: { productId: image.productId, isPrimary: true }, transaction: t }))) {
+        const next = await ProductImage.findOne({ where: { productId: image.productId }, order: [['createdAt', 'ASC'], ['id', 'ASC']], transaction: t });
+        await next?.update({ isPrimary: true }, { transaction: t });
+      }
     });
 
-    if (data.url !== undefined && previous.url !== data.url) {
-      await removeProductImageFile(previous.productId, previous.url);
-    }
     const updated = await ProductImage.findByPk(imageId);
     return updated!;
   }
 
   async setPrimaryImage(imageId: string) {
     return sequelize.transaction(async (t) => {
-      const image = await ProductImage.findByPk(imageId, { transaction: t });
+      let image = await ProductImage.findByPk(imageId, { transaction: t });
+      if (!image) throw new NotFoundError('ProductImage');
+      if (!(await productsRepository.findById(image.productId, { transaction: t, lock: t.LOCK?.UPDATE }))) throw new NotFoundError('Product');
+      image = await ProductImage.findByPk(imageId, { transaction: t });
       if (!image) throw new NotFoundError('ProductImage');
 
       await ProductImage.update({ isPrimary: false }, { where: { productId: image.productId }, transaction: t });

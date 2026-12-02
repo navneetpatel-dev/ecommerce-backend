@@ -1,8 +1,10 @@
 import { AppError } from '@core/errors/AppError';
 import { ValidationError } from '@core/errors/ValidationError';
+import { ProductVariant } from '@database/models/productVariant.model';
 import { Category } from '@database/models/category.model';
 import { categoriesService } from '@modules/categories/categories.service';
 import { AddImageSchema, AddVariantSchema, CreateProductSchema, type BulkImportRowResult } from './products.dto';
+import { assertProductMediaOwnership } from './productMediaOwnership';
 import type { productsService } from './products.service';
 
 type Service = Pick<typeof productsService, 'createProduct' | 'addVariant' | 'addImage' | 'deleteProduct'>;
@@ -42,12 +44,14 @@ async function importRow(service: Service, vendorId: string, actorId: string, ro
   if (!variant && (stock != null || variantOptions != null)) throw new ValidationError('Give the option a sku as well');
   const images = ((imageUrls as string[] | undefined) ?? []).map((url, index) => valid(AddImageSchema.safeParse({ url, isPrimary: index === 0 })));
 
+  await assertProductMediaOwnership(images.map((image) => image.url), { id: actorId, vendorId, canManage: false });
   const created = await service.createProduct(vendorId, product, { actorId });
   try {
     if (variant) await service.addVariant(created.id, variant, { actorId, ownStore: true });
     for (const image of images) await service.addImage(created.id, image);
   } catch (error) {
     await service.deleteProduct(created.id, vendorId);
+    await ProductVariant.destroy({ where: { productId: created.id } });
     throw error;
   }
   return created.id;

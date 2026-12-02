@@ -15,6 +15,7 @@ export const TEAM_VENDOR_ATTRIBUTES = [
  * the moderator's note, and how it was listed.
  */
 const INTERNAL_PRODUCT_FIELDS = [
+  'reviewRevision',
   'createdBy',
   'updatedBy',
   'deletedBy',
