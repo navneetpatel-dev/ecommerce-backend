@@ -23,6 +23,6 @@ export const removeFromWishlist = asyncHandler(async (req: Request, res: Respons
 });
 
 export const moveToCart = asyncHandler(async (req: Request, res: Response) => {
-  const cartItem = await wishlistService.moveToCart(req.user!.id, req.params.productId!);
+  const cartItem = await wishlistService.moveToCart(req.user!.id, req.params.productId!, req.body.variantId);
   res.json(ok(cartItem));
 });

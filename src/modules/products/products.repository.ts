@@ -87,15 +87,17 @@ export function buildListWhere(filters: ProductListFilters) {
   if (filters.vendorId) where.vendorId = filters.vendorId;
   if (filters.status) where.status = filters.status;
   if (filters.excludeProductId) {
-    where.id = where.id
-      ? { [Op.and]: [where.id, { [Op.ne]: filters.excludeProductId }] }
-      : { [Op.ne]: filters.excludeProductId };
+    where.id = where.id ? { [Op.and]: [where.id, { [Op.ne]: filters.excludeProductId }] } : { [Op.ne]: filters.excludeProductId };
   }
 
   if (filters.search) {
     const tag = sequelize.escape(filters.search);
+    const sku = sequelize.escape(`%${escapeLikePattern(filters.search)}%`);
     where[Op.or] = [
       { name: { [Op.iLike]: `%${escapeLikePattern(filters.search)}%` } },
+      sequelize.literal(
+        `EXISTS (SELECT 1 FROM product_variants pv WHERE pv."productId" = "Product".id AND pv."deletedAt" IS NULL AND pv.sku ILIKE ${sku})`,
+      ),
       sequelize.literal(`EXISTS (SELECT 1 FROM unnest("Product".tags) AS tag WHERE lower(tag) = lower(${tag}))`),
     ];
   }
@@ -181,12 +183,7 @@ export class ProductsRepository extends BaseRepository<Product> {
       distinct: true,
       col: 'id',
       attributes: { include: [reviewCountLiteral] },
-      include: [
-        categoryWithAncestors,
-        secondaryCategoriesInclude,
-        'variants',
-        'images',
-      ],
+      include: [categoryWithAncestors, secondaryCategoriesInclude, 'variants', 'images'],
       order: buildListOrder(filters.sort) as Order,
     });
   }
@@ -214,12 +211,7 @@ export class ProductsRepository extends BaseRepository<Product> {
   async findVisibleById(id: string) {
     return Product.scope('customerVisible').findByPk(id, {
       attributes: { include: [reviewCountLiteral] },
-      include: [
-        categoryWithAncestors,
-        secondaryCategoriesInclude,
-        'variants',
-        'images',
-      ],
+      include: [categoryWithAncestors, secondaryCategoriesInclude, 'variants', 'images'],
     });
   }
 
@@ -227,12 +219,7 @@ export class ProductsRepository extends BaseRepository<Product> {
     return Product.scope('customerVisible').findOne({
       where: { slug },
       attributes: { include: [reviewCountLiteral] },
-      include: [
-        categoryWithAncestors,
-        secondaryCategoriesInclude,
-        'variants',
-        'images',
-      ],
+      include: [categoryWithAncestors, secondaryCategoriesInclude, 'variants', 'images'],
     });
   }
 
@@ -242,12 +229,7 @@ export class ProductsRepository extends BaseRepository<Product> {
     return Product.scope('customerVisible').findAll({
       where: { id: { [Op.in]: ids } },
       attributes: { include: [reviewCountLiteral] },
-      include: [
-        categoryWithAncestors,
-        secondaryCategoriesInclude,
-        'variants',
-        'images',
-      ],
+      include: [categoryWithAncestors, secondaryCategoriesInclude, 'variants', 'images'],
     });
   }
 

@@ -1,42 +1,59 @@
-/**
- * RFC 4180 CSV: fields may be quoted, and a quoted field may hold commas, line breaks and doubled
- * quotes (""). A leading byte-order mark (Excel adds one) is ignored. Returns the rows of cells,
- * leaving out blank lines.
- */
-export function parseCsv(text: string): string[][] {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = '';
-  let quoted = false;
-  const source = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+import { ValidationError } from '@core/errors/ValidationError';
 
+export type CsvRecord = { cells: string[]; line: number };
+
+/** Strict record parsing with physical source positions, including multiline quoted fields. */
+export function parseCsvRecords(text: string): CsvRecord[] {
+  const source = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  const records: CsvRecord[] = [];
+  let cells: string[] = [],
+    cell = '',
+    quoted = false,
+    closed = false,
+    line = 1,
+    start = 1;
+  const invalid = (reason: string) => {
+    throw new ValidationError(`Invalid CSV at line ${line}: ${reason}`);
+  };
   const endCell = () => {
-    row.push(cell.trim());
+    cells.push(cell.trim());
     cell = '';
+    closed = false;
   };
-  const endRow = () => {
+  const endRecord = () => {
     endCell();
-    if (row.some((value) => value !== '')) rows.push(row);
-    row = [];
+    if (cells.some((value) => value !== '')) records.push({ cells, line: start });
+    cells = [];
   };
-
-  for (let i = 0; i < source.length; i += 1) {
-    const char = source[i]!;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i]!;
     if (quoted) {
-      if (char !== '"') cell += char;
-      else if (source[i + 1] === '"') {
-        cell += '"';
-        i += 1;
-      } else quoted = false;
-    } else if (char === '"' && cell.trim() === '') {
+      if (ch === '"') {
+        if (source[i + 1] === '"') {
+          cell += '"';
+          i++;
+        } else {
+          quoted = false;
+          closed = true;
+        }
+      } else cell += ch;
+      if (ch === '\n') line++;
+    } else if (ch === ',') endCell();
+    else if (ch === '\n') {
+      endRecord();
+      line++;
+      start = line;
+    } else if (closed) {
+      if (ch.trim()) invalid('unexpected text after a closing quote.');
+    } else if (ch === '"' && cell.trim() === '') {
       quoted = true;
       cell = '';
-    } else if (char === ',') endCell();
-    else if (char === '\n' || char === '\r') {
-      if (char === '\r' && source[i + 1] === '\n') i += 1;
-      endRow();
-    } else cell += char;
+    } else cell += ch;
   }
-  if (cell !== '' || row.length > 0) endRow();
-  return rows;
+  if (quoted) invalid('a quoted field was not closed.');
+  if (cell !== '' || cells.length || closed) endRecord();
+  return records;
 }
+
+/** Existing callers retain the array-of-cells contract. */
+export const parseCsv = (text: string): string[][] => parseCsvRecords(text).map((record) => record.cells);

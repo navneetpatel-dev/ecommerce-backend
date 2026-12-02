@@ -1,4 +1,4 @@
-import { parseCsv } from '@core/csv/parseCsv';
+import { parseCsvRecords } from '@core/csv/parseCsv';
 import { ValidationError } from '@core/errors/ValidationError';
 
 /** The columns a bulk import file may have: the product, one option of it, and its pictures. */
@@ -80,8 +80,9 @@ function cellValue(header: string, raw: string): unknown {
  * does not know is refused: dropping it would lose what the seller typed without saying so.
  */
 export function parseProductsCsv(text: string): BulkImportCsvRow[] {
-  const [headers, ...lines] = parseCsv(text);
-  if (!headers) return [];
+  const [header, ...lines] = parseCsvRecords(text);
+  if (!header) return [];
+  const headers = header.cells;
 
   const names = headers.map((header) => header.trim());
   const duplicate = [...new Set(names.filter((name, index) => name && names.indexOf(name) !== index))];
@@ -95,13 +96,16 @@ export function parseProductsCsv(text: string): BulkImportCsvRow[] {
     );
   }
 
-  return lines.map((cells) => {
+  return lines.map(({ cells, line }) => {
+    if (cells.length !== headers.length)
+      throw new ValidationError(`Invalid CSV at line ${line}: expected ${headers.length} columns, received ${cells.length}.`);
     const row: BulkImportCsvRow = {};
     headers.forEach((header, index) => {
       const raw = cells[index]?.trim() ?? '';
       const name = header.trim();
       if (name && raw !== '') row[name] = cellValue(name, raw); // blank: defaults and required-field errors apply
     });
+    Object.defineProperty(row, 'sourceLine', { value: line, enumerable: false });
     return row;
   });
 }

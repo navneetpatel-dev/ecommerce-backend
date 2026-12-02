@@ -116,7 +116,7 @@ export const getProducts = asyncHandler(async (req: Request, res: Response) => {
 
 /** Shoppers' view unless the product is the viewer's to manage (its owner's store, or a catalog admin). */
 async function customerFacingFor(req: Request, where: { id: string } | { slug: string }): Promise<boolean> {
-  return !(await canSeeUnpublished(req.user, await productsRepository.findOwnerVendorId(where)));
+  return req.query.view === 'shop' || !(await canSeeUnpublished(req.user, await productsRepository.findOwnerVendorId(where)));
 }
 
 export const getProductById = asyncHandler(async (req: Request, res: Response) => {

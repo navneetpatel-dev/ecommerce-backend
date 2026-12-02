@@ -18,7 +18,10 @@ function valid<T>(result: Parsed<T>): T {
 
 /** The category at an address like `home/cookware`, or by its own address alone. */
 async function categoryIdAt(address: string): Promise<string> {
-  const slugs = address.split('/').map((part) => part.trim()).filter(Boolean);
+  const slugs = address
+    .split('/')
+    .map((part) => part.trim())
+    .filter(Boolean);
   const refuse = () => new ValidationError(`There is no category at "${address}"`);
   const last = await Category.findOne({ where: { slug: slugs[slugs.length - 1] ?? '' }, attributes: ['id'] });
   if (!last) throw refuse();
@@ -33,18 +36,26 @@ async function categoryIdAt(address: string): Promise<string> {
 async function importRow(service: Service, vendorId: string, actorId: string, row: Row): Promise<string> {
   const { category, secondaryCategories, sku, stock, variantOptions, weightGrams, lowStockAt, imageUrls, ...fields } = row;
   const secondary = (secondaryCategories as string[] | undefined) ?? [];
-  const product = valid(CreateProductSchema.safeParse({
-    ...fields,
-    ...(category ? { categoryId: await categoryIdAt(String(category)) } : {}),
-    secondaryCategoryIds: await Promise.all(secondary.map(categoryIdAt)),
-  }));
-  const variant = sku == null
-    ? null
-    : valid(AddVariantSchema.safeParse({ sku, price: product.basePrice, stock, attributes: variantOptions, weightGrams, lowStockAt }));
+  const product = valid(
+    CreateProductSchema.safeParse({
+      ...fields,
+      ...(category ? { categoryId: await categoryIdAt(String(category)) } : {}),
+      secondaryCategoryIds: await Promise.all(secondary.map(categoryIdAt)),
+    }),
+  );
+  const variant =
+    sku == null
+      ? null
+      : valid(AddVariantSchema.safeParse({ sku, price: product.basePrice, stock, attributes: variantOptions, weightGrams, lowStockAt }));
   if (!variant && (stock != null || variantOptions != null)) throw new ValidationError('Give the option a sku as well');
-  const images = ((imageUrls as string[] | undefined) ?? []).map((url, index) => valid(AddImageSchema.safeParse({ url, isPrimary: index === 0 })));
+  const images = ((imageUrls as string[] | undefined) ?? []).map((url, index) =>
+    valid(AddImageSchema.safeParse({ url, isPrimary: index === 0 })),
+  );
 
-  await assertProductMediaOwnership(images.map((image) => image.url), { id: actorId, vendorId, canManage: false });
+  await assertProductMediaOwnership(
+    images.map((image) => image.url),
+    { id: actorId, vendorId, canManage: false },
+  );
   const created = await service.createProduct(vendorId, product, { actorId });
   try {
     if (variant) await service.addVariant(created.id, variant, { actorId, ownStore: true });
@@ -61,7 +72,7 @@ async function importRow(service: Service, vendorId: string, actorId: string, ro
 export async function importProducts(service: Service, vendorId: string, actorId: string, rows: Row[]): Promise<BulkImportRowResult[]> {
   const results: BulkImportRowResult[] = [];
   for (const [index, row] of rows.entries()) {
-    const rowNumber = index + 2; // +1 for 0-index, +1 for the header row
+    const rowNumber = Number(row.sourceLine ?? index + 2); // +1 for 0-index, +1 for the header row
     try {
       results.push({ row: rowNumber, success: true, productId: await importRow(service, vendorId, actorId, row) });
     } catch (error) {

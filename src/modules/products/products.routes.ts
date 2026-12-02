@@ -1,13 +1,10 @@
+import importRouter from './imports/import.routes';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import * as productsController from './products.controller';
 import { authenticate, optionalAuthenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
-import {
-  checkOwnership,
-  checkProductImageOwnership,
-  checkProductVariantOwnership,
-} from '@middleware/ownership.middleware';
+import { checkOwnership, checkProductImageOwnership, checkProductVariantOwnership } from '@middleware/ownership.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { BULK_IMPORT_LIMITS } from '@core/constants/product';
@@ -44,9 +41,7 @@ function bulkImportUploadMiddleware(req: Request, res: Response, next: NextFunct
       const maxMb = BULK_IMPORT_LIMITS.MAX_FILE_BYTES / (1024 * 1024);
       return next(
         new ValidationError(
-          err.code === 'LIMIT_FILE_SIZE'
-            ? `CSV file exceeds the ${maxMb}MB limit`
-            : ERROR_MESSAGES.PRODUCT_BULK_IMPORT_FILE_REQUIRED,
+          err.code === 'LIMIT_FILE_SIZE' ? `CSV file exceeds the ${maxMb}MB limit` : ERROR_MESSAGES.PRODUCT_BULK_IMPORT_FILE_REQUIRED,
         ),
       );
     }
@@ -70,6 +65,8 @@ router.get(
   validate(GstPreviewQuerySchema, 'query'),
   productsController.getGstPreview,
 );
+
+router.use('/imports', importRouter);
 
 router.get('/:id', optionalAuthenticate, productsController.getProductById);
 // Public, no auth — reads only the precomputed product_affinities table.
@@ -102,18 +99,49 @@ router.post(
   bulkImportUploadMiddleware,
   productsController.bulkImportProducts,
 );
-router.patch('/:id', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE), checkOwnership('product'), validate(UpdateProductSchema), productsController.updateProduct);
+router.patch(
+  '/:id',
+  authenticate,
+  authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
+  checkOwnership('product'),
+  validate(UpdateProductSchema),
+  productsController.updateProduct,
+);
 // Deleting takes product.delete (the vendor and the Super Admin); product.manage alone can only archive.
 router.delete('/:id', authenticate, authorize(PERMISSIONS.PRODUCT_DELETE), checkOwnership('product'), productsController.deleteProduct);
-router.post('/:id/submit', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.submitForApproval);
+router.post(
+  '/:id/submit',
+  authenticate,
+  authorize(PERMISSIONS.PRODUCT_UPDATE),
+  checkOwnership('product'),
+  productsController.submitForApproval,
+);
 // The vendor takes their own listing off sale and puts it back (the service refuses anyone else).
 router.post('/:id/pause', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.pauseProduct);
-router.post('/:id/resume', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.resumeProduct);
+router.post(
+  '/:id/resume',
+  authenticate,
+  authorize(PERMISSIONS.PRODUCT_UPDATE),
+  checkOwnership('product'),
+  productsController.resumeProduct,
+);
 
 // Admin product approval
 router.get('/:id/review-changes', authenticate, authorize(PERMISSIONS.PRODUCT_APPROVE), productsController.getReviewChanges);
-router.post('/:id/approve', authenticate, authorize(PERMISSIONS.PRODUCT_APPROVE), validate(ApproveProductSchema), productsController.approveProduct);
-router.post('/:id/reject', authenticate, authorize(PERMISSIONS.PRODUCT_APPROVE), validate(RejectProductSchema), productsController.rejectProduct);
+router.post(
+  '/:id/approve',
+  authenticate,
+  authorize(PERMISSIONS.PRODUCT_APPROVE),
+  validate(ApproveProductSchema),
+  productsController.approveProduct,
+);
+router.post(
+  '/:id/reject',
+  authenticate,
+  authorize(PERMISSIONS.PRODUCT_APPROVE),
+  validate(RejectProductSchema),
+  productsController.rejectProduct,
+);
 router.post('/:id/archive', authenticate, authorize(PERMISSIONS.PRODUCT_MANAGE), productsController.archiveProduct);
 router.post('/:id/unarchive', authenticate, authorize(PERMISSIONS.PRODUCT_MANAGE), productsController.unarchiveProduct);
 

@@ -1,3 +1,5 @@
+import { ProductVariant } from '@database/models/productVariant.model';
+import { loadAddableVariant } from '@modules/cart/assertAddable';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { wishlistRepository } from './wishlist.repository';
@@ -22,8 +24,7 @@ import type { PlainProduct, ProductWithRelations } from '@core/catalog/productRe
 function mapWishlistProduct(product: Product | null | undefined) {
   if (!product) return null;
   const plain = toPlain<PlainProduct>(product);
-  const primaryImage =
-    plain.images?.find((img) => img.isPrimary)?.url || plain.images?.[0]?.url || '';
+  const primaryImage = plain.images?.find((img) => img.isPrimary)?.url || plain.images?.[0]?.url || '';
   // Only options that may be sold (within the MRP) make a saved product available.
   const sellable = (plain.variants ?? []).filter((variant) => !(variant as { aboveMrp?: boolean }).aboveMrp);
   const stockFromVariants = sellable.reduce((sum: number, variant) => sum + Number(variant.stock ?? 0), 0);
@@ -88,12 +89,14 @@ export class WishlistService {
     // Unscoped product/vendor, deleted ones included — report availability instead of silently dropping rows.
     const items = await WishlistItem.findAll({
       where: { wishlistId: wishlist.id },
-      include: [{
-        model: Product,
-        as: 'product',
-        paranoid: false,
-        include: ['images', 'variants', ...PURCHASABLE_PRODUCT_INCLUDE],
-      }],
+      include: [
+        {
+          model: Product,
+          as: 'product',
+          paranoid: false,
+          include: ['images', 'variants', ...PURCHASABLE_PRODUCT_INCLUDE],
+        },
+      ],
     });
 
     // Whether every option of a saved product is above its MRP, by the tax rule as it is now.
@@ -101,28 +104,28 @@ export class WishlistService {
 
     const ruleFor = gstRuleResolver();
     return {
-      items: await Promise.all(items.map(async (item) => {
-        const plain = toPlain<PlainRow<WishlistItem, { product?: Product | null }>>(item);
-        const product = mapWishlistProduct(plain.product);
-        const priceAtAdd = roundMoney(plain.priceAtAdd);
-        // The saved price is before GST; the drop is shown in the GST-inclusive prices
-        // the customer sees.
-        const priceDropAmount = product && !(item as WishlistItem & { product?: Product }).product?.deletedAt
-          ? wishlistPriceDrop(
-              priceWithRuleGst(await ruleFor(product.categoryId), priceAtAdd),
-              product.displayPrice,
-            )
-          : null;
-        return {
-          id: plain.id,
-          productId: plain.productId,
-          priceAtAdd,
-          priceDropAmount,
-          isAvailable: product?.isAvailable ?? false,
-          unavailableReason: product?.unavailableReason ?? null,
-          product,
-        };
-      })),
+      items: await Promise.all(
+        items.map(async (item) => {
+          const plain = toPlain<PlainRow<WishlistItem, { product?: Product | null }>>(item);
+          const product = mapWishlistProduct(plain.product);
+          const priceAtAdd = roundMoney(plain.priceAtAdd);
+          // The saved price is before GST; the drop is shown in the GST-inclusive prices
+          // the customer sees.
+          const priceDropAmount =
+            product && !(item as WishlistItem & { product?: Product }).product?.deletedAt
+              ? wishlistPriceDrop(priceWithRuleGst(await ruleFor(product.categoryId), priceAtAdd), product.displayPrice)
+              : null;
+          return {
+            id: plain.id,
+            productId: plain.productId,
+            priceAtAdd,
+            priceDropAmount,
+            isAvailable: product?.isAvailable ?? false,
+            unavailableReason: product?.unavailableReason ?? null,
+            product,
+          };
+        }),
+      ),
     };
   }
 
@@ -157,11 +160,14 @@ export class WishlistService {
         return existing;
       }
 
-      const item = await WishlistItem.create({
-        wishlistId: wishlist.id,
-        productId,
-        priceAtAdd: Number(product.basePrice),
-      }, { transaction: t });
+      const item = await WishlistItem.create(
+        {
+          wishlistId: wishlist.id,
+          productId,
+          priceAtAdd: Number(product.basePrice),
+        },
+        { transaction: t },
+      );
 
       return item;
     });
@@ -183,18 +189,20 @@ export class WishlistService {
     });
   }
 
-  async moveToCart(userId: string, productId: string) {
+  async moveToCart(userId: string, productId: string, variantId?: string) {
     return sequelize.transaction(async (t) => {
       const wishlist = await wishlistRepository.findByUserId(userId);
       if (!wishlist) throw new NotFoundError('Wishlist');
 
       const wishlistItemResult = await WishlistItem.findOne({
         where: { wishlistId: wishlist.id, productId },
-        include: [{
-          model: Product,
-          as: 'product',
-          include: PURCHASABLE_PRODUCT_INCLUDE,
-        }],
+        include: [
+          {
+            model: Product,
+            as: 'product',
+            include: [...PURCHASABLE_PRODUCT_INCLUDE, { model: ProductVariant, as: 'variants' }],
+          },
+        ],
         transaction: t,
       });
 
@@ -208,26 +216,24 @@ export class WishlistService {
       }
       await markProductAboveMrp(product);
 
-      // The wishlist shows (and tracks price drops on) the product's listed price, its
-      // lowest variant price: add the cheapest in-stock sellable variant, oldest first on a tie,
-      // so the cart holds the price the customer saw.
+      // A multi-option product requires the customer's explicit selection.
       const variants = (product.variants ?? [])
         .slice()
-        .sort(
-          (a, b) =>
-            Number(a.price) - Number(b.price) ||
-            new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime(),
-        );
+        .sort((a, b) => Number(a.price) - Number(b.price) || new Date(a.createdAt ?? 0).getTime() - new Date(b.createdAt ?? 0).getTime());
       if (variants.length === 0) {
         throw new ValidationError(ERROR_MESSAGES.WISHLIST_NO_VARIANTS);
       }
-      const variant = variants.find((v) => !v.aboveMrp && Number(v.stock) > 0);
+      if (!variantId && variants.length > 1) throw new ValidationError('Choose a product option before moving it to your cart.');
+      let variant = variantId ? variants.find((v) => v.id === variantId) : variants[0];
       if (!variant) {
         throw new ValidationError(ERROR_MESSAGES.INSUFFICIENT_STOCK);
       }
 
       // Add to cart
       const cart = await cartRepository.findOrCreateByUser(userId, t, { lock: true });
+      const saved = await WishlistItem.findOne({ where: { wishlistId: wishlist.id, productId }, transaction: t, lock: t.LOCK.UPDATE });
+      if (!saved) throw new NotFoundError('Wishlist item');
+      variant = await loadAddableVariant(variant.id, 1, t);
 
       const existingCartItem = await CartItem.findOne({
         where: { cartId: cart.id, variantId: variant.id },
@@ -236,31 +242,31 @@ export class WishlistService {
       });
 
       if (existingCartItem) {
-        const nextQuantity = Math.max(
-          0,
-          Math.min(existingCartItem.quantity + 1, Number(variant.stock), MAX_CART_LINE_QUANTITY),
-        );
-        if (nextQuantity !== existingCartItem.quantity) {
-          await existingCartItem.update({ quantity: nextQuantity }, { transaction: t });
-        } else if (Number(variant.stock) <= existingCartItem.quantity) {
+        if (existingCartItem.quantity >= Math.min(Number(variant.stock), MAX_CART_LINE_QUANTITY))
           throw new ValidationError(ERROR_MESSAGES.INSUFFICIENT_STOCK);
-        }
+        await existingCartItem.update({ quantity: existingCartItem.quantity + 1 }, { transaction: t });
       } else {
         // Create new cart item
-        await CartItem.create({
-          cartId: cart.id,
-          variantId: variant.id,
-          quantity: 1,
-        }, { transaction: t });
+        await CartItem.create(
+          {
+            cartId: cart.id,
+            variantId: variant.id,
+            quantity: 1,
+          },
+          { transaction: t },
+        );
       }
 
       // Remove from wishlist
-      await wishlistItem.destroy({ transaction: t });
+      await saved.destroy({ transaction: t });
 
-      return existingCartItem ?? await CartItem.findOne({
-        where: { cartId: cart.id, variantId: variant.id },
-        transaction: t,
-      });
+      return (
+        existingCartItem ??
+        (await CartItem.findOne({
+          where: { cartId: cart.id, variantId: variant.id },
+          transaction: t,
+        }))
+      );
     });
   }
 }

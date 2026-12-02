@@ -1,3 +1,4 @@
+import { retainedImportImageUrls } from '@modules/products/imports/import.retention';
 import { env } from '@config/env';
 import { deleteObjects, extractS3KeyFromUrl, isS3Configured, listObjectsByPrefix } from '@config/s3';
 import { logger } from '@core/logger';
@@ -54,8 +55,12 @@ async function loadReferencedKeys(): Promise<Set<string>> {
     images.map((r) => r.url),
     keys,
   );
+  collectKeysFromUrls(await retainedImportImageUrls(), keys);
   const productMedia = await Product.findAll({ attributes: ['videoUrl', 'sizeChartUrl'] });
-  collectKeysFromUrls(productMedia.flatMap((product) => [product.videoUrl, product.sizeChartUrl]), keys);
+  collectKeysFromUrls(
+    productMedia.flatMap((product) => [product.videoUrl, product.sizeChartUrl]),
+    keys,
+  );
   // Order emails link to the pictures of what was bought, also after the listing changes.
   collectKeysFromUrls(await orderedProductImageUrls(), keys);
   collectKeysFromUrls(
@@ -101,7 +106,10 @@ async function loadReferencedKeys(): Promise<Set<string>> {
 async function pruneUploadDraftClaims(dryRun: boolean): Promise<number> {
   const cutoff = new Date(Date.now() - UPLOAD_DRAFT_RETENTION_MS);
   if (dryRun) return 0;
-  const [, affected] = await sequelize.query(`DELETE FROM upload_drafts WHERE "createdAt" < :cutoff`, { replacements: { cutoff } });
+  const [, affected] = await sequelize.query(
+    `DELETE FROM upload_drafts d WHERE d."createdAt" < :cutoff AND NOT EXISTS (SELECT 1 FROM product_import_sessions i WHERE i.id=d."entityId" AND (i.status IN ('QUEUED','RUNNING') OR i."updatedAt" > NOW() - INTERVAL '30 days'))`,
+    { replacements: { cutoff } },
+  );
   return Number((affected as { rowCount?: number } | undefined)?.rowCount ?? 0);
 }
 

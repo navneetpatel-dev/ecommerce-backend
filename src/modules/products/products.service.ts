@@ -61,6 +61,7 @@ function generateSlug(name: string): string {
 
 export function mapProductResponse(product: Product, reviewCount = 0) {
   const plain = toPlain<PlainProduct>(product);
+  plain.images = [...(plain.images ?? [])].sort(byCreation);
   const primaryImage = plain.images?.find((img) => img.isPrimary)?.url || plain.images?.[0]?.url || plain.imageUrl || '';
   // Each variant's GST-inclusive price and "% off" need its tax rule, so the product page
   // (mapDetailResponse) adds them.

@@ -1,3 +1,4 @@
+import { startProductImportWorker, stopProductImportWorker } from '@modules/products/imports/import.worker';
 import { app } from './app';
 import { connectDatabase } from '@config/db';
 import { connectRedis } from '@config/redis';
@@ -13,6 +14,8 @@ const COUPON_ALERT_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 async function bootstrap() {
   await connectDatabase();
+  // The import queue is database-backed and keeps draining even while Redis is unavailable.
+  startProductImportWorker();
   logger.info('Database connected');
 
   const redisOk = await connectRedis();
@@ -27,9 +30,7 @@ async function bootstrap() {
       if (areQueuesReady() && env.START_WORKERS_IN_API) {
         await startBackgroundWorkers();
       } else if (areQueuesReady() && !env.START_WORKERS_IN_API) {
-        logger.info(
-          'Background workers skipped in API process — run `npm run worker` separately',
-        );
+        logger.info('Background workers skipped in API process — run `npm run worker` separately');
       }
     } catch (error) {
       logger.warn('BullMQ queues unavailable — continuing without background jobs', {
@@ -66,6 +67,7 @@ async function bootstrap() {
   }
 
   const shutdown = async (signal: string) => {
+    stopProductImportWorker();
     logger.info(`${signal} received — shutting down gracefully`);
     if (couponAlertTimer) clearInterval(couponAlertTimer);
     server.close(async () => {

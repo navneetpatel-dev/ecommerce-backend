@@ -1,3 +1,4 @@
+import { ProductImage } from '@database/models/productImage.model';
 import type { ProductWriteAudit } from './productWriteAudit';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
@@ -11,7 +12,7 @@ import { productsRepository } from './products.repository';
 import { assertMrpCoversGstPrices, syncProductBasePrice } from './productPricingState';
 import { assertNotLastOfListing } from './listingRules';
 import { variantPriceChanged } from './productPricingRules';
-import { sendBackForReview } from './productReview';
+import { sendBackForReview, isApprovedListing } from './productReview';
 import { auditStockEdit, recordStockMovement } from '@modules/inventory/stockLedger';
 import { canonicalVariantOptions } from '@modules/categories/attributeKeys';
 import type { AddVariantRequest, UpdateVariantRequest } from './products.dto';
@@ -186,6 +187,24 @@ export async function deleteVariant(variantId: string, audit?: ProductWriteAudit
     await assertNotLastOfListing(variant.productId, 'variant', t);
     // Soft delete: order history still names the variant.
     await variant.destroy({ transaction: t });
+    await ProductImage.destroy({ where: { productId: variant.productId, variantId }, transaction: t });
+    const primary = await ProductImage.findOne({ where: { productId: variant.productId, isPrimary: true }, transaction: t });
+    if (!primary) {
+      const next = await ProductImage.findOne({
+        where: { productId: variant.productId },
+        order: [
+          ['createdAt', 'ASC'],
+          ['id', 'ASC'],
+        ],
+        transaction: t,
+      });
+      await next?.update({ isPrimary: true }, { transaction: t });
+    }
+    if (
+      (isApprovedListing(product.status) || product.status === 'PENDING_APPROVAL') &&
+      (await ProductImage.count({ where: { productId: product.id }, transaction: t })) === 0
+    )
+      throw new ValidationError('Add an image for the remaining options before removing this variant.');
     await syncProductBasePrice(variant.productId, t);
   });
 }

@@ -1,3 +1,4 @@
+import { startProductImportWorker, stopProductImportWorker } from '@modules/products/imports/import.worker';
 import type { Worker } from 'bullmq';
 import { areQueuesReady } from '@config/queue';
 import { logger } from '@core/logger';
@@ -7,11 +8,7 @@ import { startNotificationScheduler, stopNotificationScheduler } from './notific
 import { startProductAffinityScheduler, stopProductAffinityScheduler } from './productAffinity.processor';
 import { startReportExportWorker, stopReportExportWorker } from './reportExport.processor';
 import { startExportWorker, stopExportWorker } from './export.processor';
-import {
-  scheduleS3OrphanCleanupJob,
-  startS3OrphanCleanupWorker,
-  stopS3OrphanCleanupWorker,
-} from './s3OrphanCleanup.processor';
+import { scheduleS3OrphanCleanupJob, startS3OrphanCleanupWorker, stopS3OrphanCleanupWorker } from './s3OrphanCleanup.processor';
 import { scheduleWeeklyReportsJob } from './scheduledReports.processor';
 import { refreshPricesOnStart } from './priceRefresh';
 
@@ -34,6 +31,7 @@ export async function startBackgroundWorkers(): Promise<void> {
     exportWorker = startExportWorker();
   }
 
+  startProductImportWorker();
   startNotificationScheduler();
   void refreshPricesOnStart();
   startEmailSweeper();
@@ -43,6 +41,7 @@ export async function startBackgroundWorkers(): Promise<void> {
 }
 
 export async function stopBackgroundWorkers(): Promise<void> {
+  stopProductImportWorker();
   stopNotificationScheduler();
   stopEmailSweeper();
   stopProductAffinityScheduler();
