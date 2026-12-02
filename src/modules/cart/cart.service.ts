@@ -31,7 +31,11 @@ function mapCartItem(item: CartItem & { variant?: ProductVariant & { product?: P
   const variant = item.variant;
   const product = variant?.product;
   const images = product?.images ?? [];
-  const primaryImage = images.find((img) => img.isPrimary)?.url || images[0]?.url || '';
+  const primaryImage =
+    images.find((img) => img.variantId === item.variantId)?.url ||
+    images.find((img) => img.isPrimary)?.url ||
+    images[0]?.url ||
+    '';
   const vendor = product?.vendor ?? product?.Vendor ?? null;
   const quantity = Number(item.quantity);
   const price = roundMoney(variant?.price ?? product?.basePrice ?? 0);
