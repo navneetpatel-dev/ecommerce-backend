@@ -231,10 +231,19 @@ export const AddImageSchema = z.object({
   variantId: z.string().uuid().nullable().optional(),
 });
 
-export const ReplaceImageSchema = z.object({
-  url: z.string().url(),
-  isPrimary: z.boolean().optional(),
-});
+export const ReplaceImageSchema = z
+  .object({
+    url: z.string().url().optional(),
+    isPrimary: z.boolean().optional(),
+    variantId: z.string().uuid().nullable().optional(),
+  })
+  .refine(
+    (d) =>
+      d.url !== undefined ||
+      d.isPrimary !== undefined ||
+      d.variantId !== undefined,
+    { message: 'Provide url, isPrimary, or variantId' },
+  );
 
 export type TrackRecentlyViewedRequest = z.infer<typeof TrackRecentlyViewedSchema>;
 

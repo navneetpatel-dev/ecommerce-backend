@@ -783,13 +783,26 @@ export class ProductsService {
     await removeProductImageFile(image.productId, image.url);
   }
 
-  /** Phase 2 replace — swaps image URL and deletes the previous S3 object. */
-  async replaceImage(imageId: string, data: { url: string; isPrimary?: boolean }) {
+  /** Phase 2 replace — swaps image URL, primary flag, or variant assignment. */
+  async replaceImage(
+    imageId: string,
+    data: { url?: string; isPrimary?: boolean; variantId?: string | null },
+  ) {
     const previous = await sequelize.transaction(async (t) => {
       const image = await ProductImage.findByPk(imageId, { transaction: t });
       if (!image) throw new NotFoundError('ProductImage');
 
-      assertProductMediaUrl(data.url, 'images', 'url');
+      if (data.url !== undefined) {
+        assertProductMediaUrl(data.url, 'images', 'url');
+      }
+      if (data.variantId) {
+        const variant = await ProductVariant.findByPk(data.variantId, {
+          transaction: t,
+        });
+        if (!variant || variant.productId !== image.productId) {
+          throw new ValidationError(ERROR_MESSAGES.PRODUCT_VARIANT_INVALID);
+        }
+      }
       const previous = image.url;
       if (data.isPrimary) {
         await ProductImage.update(
@@ -799,15 +812,18 @@ export class ProductsService {
       }
       await image.update(
         {
-          url: data.url,
+          ...(data.url !== undefined ? { url: data.url } : {}),
           ...(data.isPrimary !== undefined ? { isPrimary: data.isPrimary } : {}),
+          ...(data.variantId !== undefined ? { variantId: data.variantId } : {}),
         },
         { transaction: t },
       );
       return { url: previous, productId: image.productId };
     });
 
-    if (previous.url !== data.url) await removeProductImageFile(previous.productId, previous.url);
+    if (data.url !== undefined && previous.url !== data.url) {
+      await removeProductImageFile(previous.productId, previous.url);
+    }
     const updated = await ProductImage.findByPk(imageId);
     return updated!;
   }
