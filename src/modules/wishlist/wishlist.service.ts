@@ -8,7 +8,7 @@ import { markProductAboveMrp } from '@modules/tax/markAboveMrp';
 import { toShopperProduct } from '@modules/products/productPublicFields';
 import { shopperStock } from '@core/constants/stock';
 import { CartItem } from '@database/models/cartItem.model';
-import { Cart } from '@database/models/cart.model';
+import { cartRepository } from '@modules/cart/cart.repository';
 import { sequelize } from '@database/models';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { resolveItemAvailability, isProductCustomerVisible } from '@core/catalog/customerVisibility';
@@ -194,19 +194,25 @@ export class WishlistService {
         include: [{
           model: Product,
           as: 'product',
-          include: ['variants'],
+          include: PURCHASABLE_PRODUCT_INCLUDE,
         }],
         transaction: t,
       });
 
       if (!wishlistItemResult) throw new NotFoundError('Wishlist item');
 
-      const wishlistItem = wishlistItemResult as WishlistItem & { product: Product & { variants: ProductVariant[] } };
+      const wishlistItem = wishlistItemResult as WishlistItem & { product?: ProductWithRelations | null };
+      const product = wishlistItem.product;
+      const vendor = product?.vendor ?? product?.Vendor ?? null;
+      if (!product || !isProductCustomerVisible(product, vendor)) {
+        throw new NotFoundError('Product');
+      }
+      await markProductAboveMrp(product);
 
       // The wishlist shows (and tracks price drops on) the product's listed price, its
-      // lowest variant price: add the cheapest in-stock variant, oldest first on a tie,
-      // so the cart holds the price the customer saw. It must actually be in stock.
-      const variants = (wishlistItem.product.variants ?? [])
+      // lowest variant price: add the cheapest in-stock sellable variant, oldest first on a tie,
+      // so the cart holds the price the customer saw.
+      const variants = (product.variants ?? [])
         .slice()
         .sort(
           (a, b) =>
@@ -216,21 +222,18 @@ export class WishlistService {
       if (variants.length === 0) {
         throw new ValidationError(ERROR_MESSAGES.WISHLIST_NO_VARIANTS);
       }
-      const variant = variants.find((v) => Number(v.stock) > 0);
+      const variant = variants.find((v) => !v.aboveMrp && Number(v.stock) > 0);
       if (!variant) {
         throw new ValidationError(ERROR_MESSAGES.INSUFFICIENT_STOCK);
       }
 
       // Add to cart
-      const [cart] = await Cart.findOrCreate({
-        where: { userId },
-        defaults: { userId },
-        transaction: t,
-      });
+      const cart = await cartRepository.findOrCreateByUser(userId, t, { lock: true });
 
       const existingCartItem = await CartItem.findOne({
         where: { cartId: cart.id, variantId: variant.id },
         transaction: t,
+        lock: t.LOCK.UPDATE,
       });
 
       if (existingCartItem) {

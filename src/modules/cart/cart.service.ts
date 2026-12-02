@@ -464,8 +464,7 @@ export class CartService {
       });
       if (!item || item.cartId !== ownCartId) throw new NotFoundError('CartItem');
 
-      const variant = await ProductVariant.findByPk(item.variantId, { transaction: t });
-      if (!variant) throw new NotFoundError('ProductVariant');
+      const variant = await loadAddableVariant(item.variantId, 1, t);
 
       const quantity = clampQuantity(data.quantity, variant.stock);
       if (quantity < 1) {
@@ -555,9 +554,11 @@ export class CartService {
         const existing = existingByVariant.get(guestItem.variantId);
 
         if (existing) {
-          const next = clampQuantity(existing.quantity + guestItem.quantity, stock);
-          if (next !== existing.quantity) {
-            await existing.update({ quantity: next }, { transaction: t });
+          if (stock > 0) {
+            const next = clampQuantity(existing.quantity + guestItem.quantity, stock);
+            if (next > 0 && next !== existing.quantity) {
+              await existing.update({ quantity: next }, { transaction: t });
+            }
           }
         } else {
           const quantity = clampQuantity(guestItem.quantity, stock);

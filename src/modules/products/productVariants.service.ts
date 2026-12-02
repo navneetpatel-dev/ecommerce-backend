@@ -19,6 +19,35 @@ import type { AddVariantRequest, UpdateVariantRequest } from './products.dto';
 
 export type VariantEditor = { actorId: string; ownStore: boolean };
 
+function canonicalAttributeKey(attrs: Record<string, string> | null | undefined): string {
+  if (!attrs) return '';
+  return Object.entries(attrs)
+    .map(([k, v]) => `${k.trim().toLowerCase()}:${String(v).trim().toLowerCase()}`)
+    .sort()
+    .join('|');
+}
+
+async function assertUniqueVariantAttributes(
+  productId: string,
+  attrs: Record<string, string>,
+  excludeVariantId: string | null,
+  transaction: import('sequelize').Transaction,
+) {
+  const key = canonicalAttributeKey(attrs);
+  if (!key) return;
+  const siblings = await ProductVariant.findAll({
+    where: { productId },
+    attributes: ['id', 'attributes'],
+    transaction,
+  });
+  const duplicate = siblings.find(
+    (s) => s.id !== excludeVariantId && canonicalAttributeKey(s.attributes as Record<string, string>) === key,
+  );
+  if (duplicate) {
+    throw new ValidationError('A variant with these options already exists on this product');
+  }
+}
+
 /** `by` says who is changing it: the vendor's own change sends an approved listing back for review. */
 export async function addVariant(productId: string, data: AddVariantRequest, by?: VariantEditor) {
   const edit = by?.ownStore ? { actorId: by.actorId } : undefined;
@@ -30,6 +59,7 @@ export async function addVariant(productId: string, data: AddVariantRequest, by?
     const existing = await ProductVariant.findOne({
       where: { sku: data.sku, vendorId: product.vendorId },
       include: [{ model: Product, as: 'product', attributes: ['id', 'deletedAt'], paranoid: false }],
+      transaction: t,
     });
     if (existing) {
       // A deleted product's variants keep their SKUs (order history names them).
@@ -45,11 +75,14 @@ export async function addVariant(productId: string, data: AddVariantRequest, by?
       ERROR_MESSAGES.PRODUCT_VARIANT_ABOVE_MRP,
     );
 
+    const canonicalAttrs = await canonicalVariantOptions(product.categoryId, data.attributes ?? {}, t);
+    await assertUniqueVariantAttributes(productId, canonicalAttrs, null, t);
+
     const variant = await ProductVariant.create({
       productId,
       vendorId: product.vendorId,
       ...data,
-      attributes: await canonicalVariantOptions(product.categoryId, data.attributes ?? {}, t),
+      attributes: canonicalAttrs,
     }, { transaction: t });
     await syncProductBasePrice(productId, t);
     await recordStockMovement(variant, 0, Number(variant.stock), { reason: 'NEW_OPTION', actorId: by?.actorId ?? null }, t);
@@ -98,6 +131,7 @@ export async function updateVariant(variantId: string, data: UpdateVariantReques
     if (fields.attributes) {
       const owner = await Product.findByPk(row.productId, { attributes: ['categoryId'], transaction: t });
       if (owner) fields.attributes = await canonicalVariantOptions(owner.categoryId, fields.attributes, t, row.attributes as Record<string, string>);
+      await assertUniqueVariantAttributes(row.productId, fields.attributes as Record<string, string>, row.id, t);
     }
     const priceBefore = Number(row.price);
     await row.update(fields, { transaction: t });

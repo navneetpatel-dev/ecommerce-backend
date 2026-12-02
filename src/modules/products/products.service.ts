@@ -777,7 +777,18 @@ export class ProductsService {
       const row = await ProductImage.findByPk(imageId, { transaction: t });
       if (!row) throw new NotFoundError('ProductImage');
       await assertNotLastOfListing(row.productId, 'image', t);
+      const wasPrimary = Boolean(row.isPrimary);
       await row.destroy({ transaction: t });
+      if (wasPrimary) {
+        const nextPrimary = await ProductImage.findOne({
+          where: { productId: row.productId },
+          order: [['createdAt', 'ASC']],
+          transaction: t,
+        });
+        if (nextPrimary) {
+          await nextPrimary.update({ isPrimary: true }, { transaction: t });
+        }
+      }
       return row;
     });
     await removeProductImageFile(image.productId, image.url);

@@ -64,6 +64,7 @@ const orderDetailInclude = [
             model: ProductVariant,
             as: 'variant',
             required: false,
+            paranoid: false,
             include: [
               {
                 model: Product,
