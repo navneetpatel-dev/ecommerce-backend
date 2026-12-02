@@ -71,4 +71,49 @@ describe('homepage promo banner DTO schemas', () => {
       false,
     );
   });
+
+  it('enforces linkUrl char limit and allows safe relative paths or http(s) URLs', () => {
+    assert.equal(
+      CreatePromoBannerSchema.safeParse({
+        title: 'Relative path',
+        imageUrl: IMAGE,
+        linkType: PROMO_BANNER_LINK_TYPE.URL,
+        linkUrl: '/products?sort=newest',
+      }).success,
+      true,
+    );
+
+    assert.equal(
+      CreatePromoBannerSchema.safeParse({
+        title: 'Max length URL',
+        imageUrl: IMAGE,
+        linkType: PROMO_BANNER_LINK_TYPE.URL,
+        linkUrl: `https://example.com/${'a'.repeat(255 - 'https://example.com/'.length)}`,
+      }).success,
+      true,
+    );
+
+    assert.equal(
+      CreatePromoBannerSchema.safeParse({
+        title: 'Too long URL',
+        imageUrl: IMAGE,
+        linkType: PROMO_BANNER_LINK_TYPE.URL,
+        linkUrl: `https://example.com/${'a'.repeat(256 - 'https://example.com/'.length)}`,
+      }).success,
+      false,
+    );
+
+    for (const bad of ['javascript:alert(1)', '//evil.com', 'not a url', '   ']) {
+      assert.equal(
+        CreatePromoBannerSchema.safeParse({
+          title: 'Bad URL',
+          imageUrl: IMAGE,
+          linkType: PROMO_BANNER_LINK_TYPE.URL,
+          linkUrl: bad,
+        }).success,
+        false,
+        `Expected ${bad} to be rejected`,
+      );
+    }
+  });
 });

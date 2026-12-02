@@ -24,6 +24,7 @@ import type {
   UpdatePromoBannerRequest,
 } from './homepage.dto';
 import { categoriesService } from '@modules/categories/categories.service';
+import { resolveAdminBannerTargets, type ResolvedBannerTarget } from './homepageBannerTarget';
 
 type SerializedPromoBanner = {
   id: string;
@@ -35,6 +36,8 @@ type SerializedPromoBanner = {
   linkSlug: string | null;
   /** Category banners: the full `a/b/c` path of the category page. */
   linkPath: string | null;
+  linkTargetName: string | null;
+  linkTargetUnavailable: boolean;
   startDate: Date | null;
   endDate: Date | null;
   status: PromoBanner['status'];
@@ -45,7 +48,7 @@ type SerializedPromoBanner = {
 
 function serializeBanner(
   banner: PromoBanner,
-  extras?: { linkSlug?: string | null; linkPath?: string | null },
+  extras?: Partial<ResolvedBannerTarget>,
 ): SerializedPromoBanner {
   const plain = banner.get({ plain: true });
   return {
@@ -57,6 +60,8 @@ function serializeBanner(
     linkUrl: plain.linkUrl,
     linkSlug: extras?.linkSlug ?? null,
     linkPath: extras?.linkPath ?? null,
+    linkTargetName: extras?.linkTargetName ?? null,
+    linkTargetUnavailable: extras?.linkTargetUnavailable ?? false,
     startDate: plain.startDate,
     endDate: plain.endDate,
     status: plain.status,
@@ -202,8 +207,9 @@ export async function listBanners(query: PromoBannerListQuery) {
     distinct: true,
     col: 'id',
   });
+  const resolved = await resolveAdminBannerTargets(rows);
   return {
-    banners: rows.map((banner) => serializeBanner(banner)),
+    banners: rows.map((banner) => serializeBanner(banner, resolved.get(banner.id))),
     pagination: buildPaginationMeta(count, query.page, query.limit),
   };
 }
@@ -211,7 +217,8 @@ export async function listBanners(query: PromoBannerListQuery) {
 export async function getBannerById(id: string) {
   const banner = await PromoBanner.findByPk(id);
   if (!banner) throw new NotFoundError('PromoBanner');
-  return serializeBanner(banner);
+  const resolved = await resolveAdminBannerTargets([banner]);
+  return serializeBanner(banner, resolved.get(banner.id));
 }
 
 export async function createBanner(data: CreatePromoBannerRequest) {
@@ -226,7 +233,8 @@ export async function createBanner(data: CreatePromoBannerRequest) {
     status: data.status ?? PROMO_BANNER_STATUS.DRAFT,
     priority: data.priority ?? 0,
   });
-  return serializeBanner(banner);
+  const resolved = await resolveAdminBannerTargets([banner]);
+  return serializeBanner(banner, resolved.get(banner.id));
 }
 
 export async function updateBanner(id: string, data: UpdatePromoBannerRequest) {
@@ -267,7 +275,8 @@ export async function updateBanner(id: string, data: UpdatePromoBannerRequest) {
   }
 
   await banner.reload();
-  return serializeBanner(banner);
+  const resolved = await resolveAdminBannerTargets([banner]);
+  return serializeBanner(banner, resolved.get(banner.id));
 }
 
 export async function deleteBanner(id: string) {

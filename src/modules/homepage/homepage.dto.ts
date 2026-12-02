@@ -7,14 +7,44 @@ import {
 import { pageLimitQuerySchema } from '@core/http/pagination';
 import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
 
+export const PROMO_BANNER_TITLE_MAX_LENGTH = 200;
+export const PROMO_BANNER_LINK_URL_MAX_LENGTH = 255;
+
+export function isValidBannerLinkUrl(value: string): boolean {
+  if (!value || /[\s\u0000-\u001f]/.test(value)) return false;
+  if (value.startsWith('/')) {
+    return !value.startsWith('//');
+  }
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 const optionalUuid = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
   z.string().uuid().nullable().optional(),
 );
 
 const optionalUrl = z.preprocess(
-  (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
-  z.string().url().nullable().optional(),
+  (value) => {
+    if (typeof value !== 'string') return value;
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  },
+  z
+    .string()
+    .max(
+      PROMO_BANNER_LINK_URL_MAX_LENGTH,
+      `linkUrl must be at most ${PROMO_BANNER_LINK_URL_MAX_LENGTH} characters`,
+    )
+    .refine(isValidBannerLinkUrl, {
+      message: 'linkUrl must be a valid http(s) URL or a relative path starting with /',
+    })
+    .nullable()
+    .optional(),
 );
 
 const optionalDate = z.preprocess(
@@ -24,7 +54,7 @@ const optionalDate = z.preprocess(
 
 export const CreatePromoBannerSchema = z
   .object({
-    title: z.string().min(1).max(200),
+    title: z.string().trim().min(1).max(PROMO_BANNER_TITLE_MAX_LENGTH),
     imageUrl: z.string().url(),
     linkType: z.enum(PROMO_BANNER_LINK_TYPE_VALUES),
     linkTargetId: optionalUuid,
@@ -50,7 +80,7 @@ export const CreatePromoBannerSchema = z
 
 export const UpdatePromoBannerSchema = z
   .object({
-    title: z.string().min(1).max(200).optional(),
+    title: z.string().trim().min(1).max(PROMO_BANNER_TITLE_MAX_LENGTH).optional(),
     imageUrl: z.string().url().optional(),
     linkType: z.enum(PROMO_BANNER_LINK_TYPE_VALUES).optional(),
     linkTargetId: optionalUuid,
