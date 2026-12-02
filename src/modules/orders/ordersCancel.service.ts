@@ -47,7 +47,7 @@ export async function cancelPaidOrder(
   let razorpayDue = 0;
   let razorpayPaymentId: string | null = null;
   let alreadyCancelled = false;
-  let remainingPartIds: string[] = [];
+  let cancelledRemainder = false;
 
   await sequelize.transaction(async (t) => {
     const locked = await Order.findByPk(orderId, {
@@ -84,10 +84,8 @@ export async function cancelPaidOrder(
       throw new ValidationError(ERROR_MESSAGES.ORDER_CANCEL_SHIPPED);
     }
 
-    // Lock the parts before reading their status: a vendor ships a part by locking only
-    // its SubOrder row, so without this a part shipped while we waited on the Order lock
-    // would still read CONFIRMED here and be overwritten to CANCELLED — refunded and
-    // restocked while the parcel is on its way. Same id order as every other part lock.
+    // Lock every part before checking eligibility so no dispatch can slip between
+    // validation and the cancellation of the last part.
     await SubOrder.findAll({
       where: { orderId },
       attributes: ['id'],
@@ -114,14 +112,21 @@ export async function cancelPaidOrder(
 
     // Part of the order was cancelled already: what the customer gets back is the rest's
     // share, which the part cancellation works out (and the last part settles the order).
-    // So the remaining parts are cancelled that way, after this transaction.
+    // Use the same accounting in this transaction; gateway work runs only after commit.
     const parts = order.subOrders ?? [];
     const liveParts = parts.filter((part) => !isReversedPart(part.status));
     if (liveParts.length > 0 && liveParts.length < parts.length) {
       if (!allSubOrdersCancellable(liveParts)) {
         throw new ValidationError(ERROR_MESSAGES.ORDER_CANCEL_ITEMS_SHIPPED);
       }
-      remainingPartIds = liveParts.map((part) => part.id);
+      for (const part of liveParts) {
+        await subordersService.updateStatus(
+          part.id, ORDER_STATUS.CANCELLED, undefined, userId,
+          isAdmin ? 'Order cancelled by platform admin' : 'Order cancelled by customer',
+          isAdmin ? 'ADMIN' : 'CUSTOMER', t,
+        );
+      }
+      cancelledRemainder = true;
       return;
     }
 
@@ -178,17 +183,7 @@ export async function cancelPaidOrder(
     cancelledOrderId = order.id;
   });
 
-  for (const partId of remainingPartIds) {
-    await subordersService.updateStatus(
-      partId,
-      ORDER_STATUS.CANCELLED,
-      undefined,
-      userId,
-      isAdmin ? 'Order cancelled by platform admin' : 'Order cancelled by customer',
-      isAdmin ? 'ADMIN' : 'CUSTOMER',
-    );
-  }
-  if (remainingPartIds.length > 0) return { orderId, cancelled: true };
+  if (cancelledRemainder) return { orderId, cancelled: true };
 
   const order = await Order.findByPk(orderId);
   if (!order) throw new NotFoundError('Order');

@@ -31,6 +31,7 @@ export class Shipment extends Model<InferAttributes<Shipment>, InferCreationAttr
   declare codCollectedAt: CreationOptional<Date | null>;
   /** Customer-chosen redelivery window after a failed attempt. */
   declare preferredRedeliverySlot: CreationOptional<string | null>;
+  declare redeliveryConfirmedAt: CreationOptional<Date | null>;
   /** Vendor's OTP-verified acknowledgment that they received an RTO parcel back. */
   declare rtoConfirmedAt: CreationOptional<Date | null>;
   declare createdBy: string | null;
@@ -87,6 +88,7 @@ export const initShipmentModel = (sequelize: Sequelize) => {
       codCollected: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       codCollectedAt: { type: DataTypes.DATE, allowNull: true },
       preferredRedeliverySlot: { type: DataTypes.STRING(64), allowNull: true },
+      redeliveryConfirmedAt: { type: DataTypes.DATE, allowNull: true },
       rtoConfirmedAt: { type: DataTypes.DATE, allowNull: true },
       createdBy: { type: DataTypes.UUID, allowNull: true },
       updatedBy: { type: DataTypes.UUID, allowNull: true },

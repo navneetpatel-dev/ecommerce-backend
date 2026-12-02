@@ -1,4 +1,5 @@
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
+import { logger } from '@core/logger';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { assertPartPaidFor, assertSubOrderTransition } from './subOrderTransitions';
@@ -110,20 +111,17 @@ export class SubordersService {
     updatedBy: string,
     cancellationReason?: string,
     cancelledByRole?: string,
+    cancellationTransaction?: Transaction,
   ) {
     let razorpayDue = 0;
     let razorpayPaymentId: string | null = null;
     let refundOrderId: string | null = null;
     let orderFullyCancelled = false;
 
-    const suborder = await sequelize.transaction(async (transaction) => {
-      // Cancellation locks the parent Order row further down (for the wallet-rollback sentinel
-      // and cashback-reduction writes) — acquire that lock FIRST, before the SubOrder row, so the
-      // lock order here (Order -> SubOrder) always matches ordersCancel.service.ts's
-      // cancelPaidOrder (which locks Order, then implicitly locks SubOrder rows via `.update()`).
-      // Locking SubOrder-then-Order here while the other path locks Order-then-SubOrder would be
-      // a classic lock-ordering deadlock risk if both run concurrently on the same order.
-      if (status === ORDER_STATUS.CANCELLED) {
+    const update = async (transaction: Transaction) => {
+      // Serialize dispatch and cancellation on the parent before touching either seller's
+      // part. Invoice issuance, COD allocation and order rollup all share this parent.
+      if (status === ORDER_STATUS.CANCELLED || status === ORDER_STATUS.SHIPPED) {
         const unlockedOrderId = (
           await SubOrder.findByPk(id, { attributes: ['orderId'], transaction })
         )?.orderId;
@@ -135,7 +133,8 @@ export class SubordersService {
       const row = await SubOrder.findByPk(id, { transaction, lock: transaction.LOCK.UPDATE });
       if (!row) throw new NotFoundError('SubOrder');
       assertSubOrderTransition(row.status, status);
-      if (status === ORDER_STATUS.SHIPPED && !trackingId?.trim() && !row.trackingId) {
+      const shipmentTracking = trackingId?.trim() || row.trackingId;
+      if (status === ORDER_STATUS.SHIPPED && !shipmentTracking) {
         throw new ValidationError({ trackingId: ['Tracking number is required to ship an order'] });
       }
       assertPartPaidFor(
@@ -159,7 +158,7 @@ export class SubordersService {
 
       const patchData: Record<string, unknown> = {
         status,
-        trackingId: trackingId ?? row.trackingId,
+        trackingId: status === ORDER_STATUS.SHIPPED ? shipmentTracking : row.trackingId,
         updatedBy,
       };
       if (status === ORDER_STATUS.CANCELLED) {
@@ -326,8 +325,8 @@ export class SubordersService {
         }
       }
 
-      if (status === ORDER_STATUS.SHIPPED && trackingId) {
-        await recordPartShipment(id, row.orderId, trackingId, transaction);
+      if (status === ORDER_STATUS.SHIPPED && shipmentTracking) {
+        await recordPartShipment(id, row.orderId, shipmentTracking, transaction);
       }
       return row.reload({
         include: [
@@ -338,63 +337,75 @@ export class SubordersService {
         ],
         transaction,
       });
-    });
+    };
+    const suborder = cancellationTransaction
+      ? await update(cancellationTransaction)
+      : await sequelize.transaction(update);
 
-    if (razorpayPaymentId && razorpayDue > 0 && refundOrderId) {
-      await issuePartCardRefund({
-        orderId: refundOrderId,
-        subOrderId: id,
-        paymentId: razorpayPaymentId,
-        amountPaise: toPaise(razorpayDue),
-        lastPart: orderFullyCancelled,
-      });
-    }
-
-    const order = (suborder as SubOrder & { order?: Order }).order;
-    if (order?.userId) {
-      const orderNumber = orderReference(order.id);
-      if (status === ORDER_STATUS.SHIPPED) {
-        // The tax invoice is issued at dispatch, so the shipped email is the one that carries it.
-        void buildOrderEmailData(order.id, { subOrderId: suborder.id, withAddress: true }).then((rich) =>
-          notificationsService.sendSubOrderShipped(
-            order.userId,
-            suborder.id,
-            { orderId: order.id, orderNumber, trackingId: suborder.trackingId, ...rich },
-            [{ kind: 'taxInvoice', subOrderId: suborder.id }],
-          ),
-        );
+    const finish = async () => {
+      if (razorpayPaymentId && razorpayDue > 0 && refundOrderId) {
+        await issuePartCardRefund({
+          orderId: refundOrderId,
+          subOrderId: id,
+          paymentId: razorpayPaymentId,
+          amountPaise: toPaise(razorpayDue),
+          lastPart: orderFullyCancelled,
+        });
       }
-      if (status === ORDER_STATUS.DELIVERED) {
-        void notifySubOrderDelivered(order.id, suborder.id);
-      }
-      if (status === ORDER_STATUS.CANCELLED) {
-        // The whole order only once its last part goes: an "order cancelled" email for one
-        // vendor's part misled, and then blocked the real one.
-        const notify = orderFullyCancelled
-          ? notificationsService.sendOrderCancelled(order.userId, order.id, { orderId: order.id, orderNumber })
-          : notificationsService.sendSubOrderCancelled(order.userId, suborder.id, { orderId: order.id, orderNumber });
-        void notify;
 
-        if (cancelledByRole !== 'VENDOR' && suborder.vendorId) {
-          void User.findAll({
-            where: { vendorId: suborder.vendorId },
-            attributes: ['id'],
-          }).then((vendorUsers) => {
-            for (const vUser of vendorUsers) {
-              void notificationsService.sendVendorOrderCancelled(vUser.id, suborder.id, {
-                orderId: order.id,
-                orderNumber,
-                subOrderId: suborder.id,
-                cancelledBy: cancelledByRole === 'ADMIN' ? 'the marketplace team' : 'the customer',
-              });
-            }
-          }).catch(() => {
-            // Non-critical notification failure logged by service
-          });
+      const order = (suborder as SubOrder & { order?: Order }).order;
+      if (order?.userId) {
+        const orderNumber = orderReference(order.id);
+        if (status === ORDER_STATUS.SHIPPED) {
+          // The tax invoice is issued at dispatch, so the shipped email is the one that carries it.
+          void buildOrderEmailData(order.id, { subOrderId: suborder.id, withAddress: true }).then((rich) =>
+            notificationsService.sendSubOrderShipped(
+              order.userId,
+              suborder.id,
+              { orderId: order.id, orderNumber, trackingId: suborder.trackingId, ...rich },
+              [{ kind: 'taxInvoice', subOrderId: suborder.id }],
+            ),
+          );
+        }
+        if (status === ORDER_STATUS.DELIVERED) {
+          void notifySubOrderDelivered(order.id, suborder.id);
+        }
+        if (status === ORDER_STATUS.CANCELLED) {
+          // The whole order only once its last part goes: an "order cancelled" email for one
+          // vendor's part misled, and then blocked the real one.
+          const notify = orderFullyCancelled
+            ? notificationsService.sendOrderCancelled(order.userId, order.id, { orderId: order.id, orderNumber })
+            : notificationsService.sendSubOrderCancelled(order.userId, suborder.id, { orderId: order.id, orderNumber });
+          void notify;
+
+          if (cancelledByRole !== 'VENDOR' && suborder.vendorId) {
+            void User.findAll({
+              where: { vendorId: suborder.vendorId },
+              attributes: ['id'],
+            }).then((vendorUsers) => {
+              for (const vUser of vendorUsers) {
+                void notificationsService.sendVendorOrderCancelled(vUser.id, suborder.id, {
+                  orderId: order.id,
+                  orderNumber,
+                  subOrderId: suborder.id,
+                  cancelledBy: cancelledByRole === 'ADMIN' ? 'the marketplace team' : 'the customer',
+                });
+              }
+            }).catch(() => {
+              // Non-critical notification failure logged by service
+            });
+          }
         }
       }
-    }
 
+    };
+    if (cancellationTransaction) {
+      cancellationTransaction.afterCommit(() => {
+        void finish().catch((error: unknown) => logger.error('Part cancellation follow-up failed', { subOrderId: id, error }));
+      });
+    } else {
+      await finish();
+    }
     return mapSubOrderRow(suborder);
   }
 }

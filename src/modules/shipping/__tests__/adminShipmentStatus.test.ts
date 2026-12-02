@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
 import { sequelize } from '@database/models';
 import { Shipment } from '@database/models/shipment.model';
+import { SubOrder } from '@database/models/subOrder.model';
 import { ShipmentAttempt } from '@database/models/shipmentAttempt.model';
 import { AuditLog } from '@database/models/auditLog.model';
 import { ValidationError } from '@core/errors/ValidationError';
@@ -37,6 +38,7 @@ describe('adminShipmentStatusService.updateStatus', () => {
       callback({ LOCK: { UPDATE: 'UPDATE' }, afterCommit: (fn: () => void) => fn() }),
     );
     mock.method(AuditLog, 'create', async () => ({}));
+    mock.method(SubOrder, 'findByPk', async () => null);
   }
 
   it('refuses a move the shipment cannot make', async () => {

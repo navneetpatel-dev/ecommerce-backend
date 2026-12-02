@@ -29,8 +29,6 @@ import { User } from '@database/models/user.model';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { CreditNote } from '@database/models/creditNote.model';
 import { DebitNote } from '@database/models/debitNote.model';
-import { TcsLedger } from '@database/models/tcsLedger.model';
-import { Vendor } from '@database/models/vendor.model';
 import { sequelize } from '@database/models';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { fromPaise, roundMoney, sumRupees, toPaise } from '@modules/pricing/money';
@@ -62,7 +60,6 @@ import { canCallOffExchange, moveExchangeStock } from './exchangeStock';
 import { settingsService } from '@modules/settings/settings.service';
 import { Address } from '@database/models/address.model';
 import { isIntraStateSupply } from '@modules/pricing/gstPlaceOfSupply';
-import { gstPeriodOf } from '@modules/pricing/gstPeriod';
 import {
   platformInvoiceLineTotalPaise,
   refundOfInvoiceLine,
@@ -86,6 +83,8 @@ import { serializeReturn, serializeReturnSummary } from './returnSerializer';
 import { withoutSellerFigures } from '@modules/orders/sellerFigures';
 import { cashbackClawbacksFor } from './returnCashbackClawback';
 import { reverseReturnLine } from './returnReversal';
+import { codReturnFunding } from './codReturnRefund';
+import { blocksAnotherReturn } from './returnLineEligibility';
 import { holdBackForBrokenOffers } from './returnOfferAdjustment';
 import { isWithinReturnWindow, returnWindowFor } from './returnWindow';
 import {
@@ -95,6 +94,9 @@ import {
 import { orderReference } from '@modules/orders/orderReference';
 import { notifyReturnEscalated, notifyReturnStatus } from '@modules/notifications/events/returnEvents';
 import { orderItemMatchesSql } from '@modules/orders/orderItemSearchSql';
+import { recordTcsReturnAdjustmentForCreditNote } from './returnTcsAdjustment';
+
+export { persistTcsReturnAdjustmentLedger, recordTcsReturnAdjustmentForCreditNote } from './returnTcsAdjustment';
 
 const returnListInclude = [
   { model: OrderItem, as: 'orderItem', required: false, attributes: ['id', 'productName'] },
@@ -157,140 +159,6 @@ const RESOLVED_AT_STATUSES: ReturnStatus[] = [
   RETURN_STATUS.REFUNDED,
   RETURN_STATUS.CLOSED,
 ];
-
-export async function persistTcsReturnAdjustmentLedger(
-  params: {
-    refundTcsPaise: number;
-    refundMerchandisePaise: number;
-    itemIgst: number;
-    subOrderIgst: number;
-    orderId: string;
-    subOrderId: string;
-    vendorId: string;
-    originalTcs: {
-      ratePercent?: number | null;
-      vendorGstin?: string | null;
-      placeOfSupplyState?: string | null;
-    } | null;
-    vendor: { gstNumber?: string | null; state?: string | null } | null;
-    fallbackRatePercent: number;
-    returnRequestId: string;
-    actorId: string | null;
-    issuedAt: Date;
-    /**
-     * The supply was inter-state (vendor and place of supply in different states), as
-     * the collection being reversed was split. When omitted, read from the line's GST.
-     */
-    interState?: boolean;
-  },
-  transaction: Transaction,
-) {
-  const useIgst =
-    params.interState ??
-    (Number(params.itemIgst ?? 0) > 0 || Number(params.subOrderIgst ?? 0) > 0);
-  const { cgst: tcsCgstPaise, sgst: tcsSgstPaise, igst: tcsIgstPaise } = splitTaxAmount(
-    params.refundTcsPaise,
-    !useIgst,
-  );
-  const placeOfSupplyState =
-    params.originalTcs?.placeOfSupplyState ?? params.vendor?.state ?? null;
-  return TcsLedger.create(
-    {
-      orderId: params.orderId,
-      subOrderId: params.subOrderId,
-      vendorId: params.vendorId,
-      taxableAmountPaise: -Math.abs(params.refundMerchandisePaise),
-      ratePercent: Number(params.originalTcs?.ratePercent ?? params.fallbackRatePercent ?? 0),
-      tcsAmountPaise: -params.refundTcsPaise,
-      tcsCgstPaise: -tcsCgstPaise,
-      tcsSgstPaise: -tcsSgstPaise,
-      tcsIgstPaise: -tcsIgstPaise,
-      period: gstPeriodOf(params.issuedAt),
-      section: '52',
-      entryType: 'RETURN_ADJUSTMENT',
-      vendorGstin: params.originalTcs?.vendorGstin ?? params.vendor?.gstNumber ?? null,
-      placeOfSupplyState,
-      returnRequestId: params.returnRequestId,
-      createdBy: params.actorId,
-      updatedBy: params.actorId,
-      deletedBy: null,
-    },
-    { transaction },
-  );
-}
-
-/**
- * Reverse the TCS on a returned line (GSTR-8 return adjustment) when its vendor credit
- * note is issued, dated like the note: the reversal belongs to the period the supply
- * was reduced in, not the day the return was approved. The amount is the TCS frozen on
- * the return's debit note at approval; the split follows the collection it reverses
- * (IGST when the supply was inter-state). Idempotent per return.
- */
-export async function recordTcsReturnAdjustmentForCreditNote(
-  input: {
-    returnRequestId: string;
-    orderId: string;
-    subOrderId: string;
-    vendorId: string;
-    refundMerchandisePaise: number;
-    actorId: string | null;
-    issuedAt: Date;
-  },
-  t: Transaction,
-): Promise<void> {
-  const debit = await DebitNote.findOne({
-    where: { returnRequestId: input.returnRequestId },
-    transaction: t,
-  });
-  const refundTcsPaise = Number(debit?.tcsPaise ?? 0);
-  if (refundTcsPaise <= 0) return;
-  const existing = await TcsLedger.findOne({
-    where: { returnRequestId: input.returnRequestId, entryType: 'RETURN_ADJUSTMENT' },
-    transaction: t,
-  });
-  if (existing) return;
-  const [vendor, originalTcs, settings] = await Promise.all([
-    Vendor.findByPk(input.vendorId, { attributes: ['gstNumber', 'state'], transaction: t }),
-    TcsLedger.findOne({
-      where: { subOrderId: input.subOrderId, vendorId: input.vendorId, entryType: 'COLLECTION' },
-      transaction: t,
-      order: [['createdAt', 'ASC']],
-    }),
-    settingsService.getPlatformSettings(),
-  ]);
-  let interState: boolean;
-  if (originalTcs) {
-    interState = Number(originalTcs.tcsIgstPaise ?? 0) !== 0;
-  } else {
-    const order = await Order.findByPk(input.orderId, {
-      attributes: ['shippingAddressId'],
-      transaction: t,
-    });
-    const address = order?.shippingAddressId
-      ? await Address.findByPk(order.shippingAddressId, { attributes: ['state'], transaction: t })
-      : null;
-    interState = !isIntraStateSupply(vendor?.state ?? null, address?.state ?? vendor?.state ?? null);
-  }
-  await persistTcsReturnAdjustmentLedger(
-    {
-      refundTcsPaise,
-      refundMerchandisePaise: input.refundMerchandisePaise,
-      itemIgst: 0,
-      subOrderIgst: 0,
-      interState,
-      orderId: input.orderId,
-      subOrderId: input.subOrderId,
-      vendorId: input.vendorId,
-      originalTcs,
-      vendor,
-      fallbackRatePercent: Number(settings.tcsRatePercent ?? 0),
-      returnRequestId: input.returnRequestId,
-      actorId: input.actorId,
-      issuedAt: input.issuedAt,
-    },
-    t,
-  );
-}
 
 /**
  * The platform's side of a return refund, with the vendor's credit note:
@@ -519,6 +387,7 @@ export class ReturnsService {
     return {
       returns: rows.map((row) => ({
         ...serializeReturnSummary(row as ReturnRequest & { orderItem?: OrderItem }, slaDays),
+        disputeReason: row.disputeReason == null ? null : String(row.disputeReason),
         razorpayRefundAmount: Number(row.razorpayRefundAmount ?? 0),
       })),
       pagination: buildPaginationMeta(count, query.page, query.limit),
@@ -574,6 +443,9 @@ export class ReturnsService {
       if (row.restockedAt) {
         throw new ValidationError({ status: ['This return has already been restocked'] });
       }
+      if (row.disputeStatus === 'PENDING' || row.disputeStatus === 'UPHELD') {
+        throw new ValidationError({ status: ['A disputed return cannot be restocked unless the dispute was rejected'] });
+      }
       const quantity = Number(row.returnQuantity ?? orderItem.quantity);
       const restocked = { reason: 'RETURN_RESTOCKED', actorId: actor.id, referenceType: 'ReturnRequest', referenceId: returnId } as const;
       await restoreStock(orderItem.variantId, quantity, restocked, t);
@@ -588,6 +460,69 @@ export class ReturnsService {
       });
     });
     return this.getById(returnId, actor);
+  }
+
+  async recordFailedPickup(id: string, actorId: string, data: { outcome: 'RETRY' | 'CLOSE'; reason: string }) {
+    const slaDays = await refundSlaDays();
+    return sequelize.transaction(async (t) => {
+      const row = await findReturnForUpdate(id, t);
+      if (!row) throw new NotFoundError('ReturnRequest');
+      if (row.status !== RETURN_STATUS.PICKUP_SCHEDULED || row.receivedAt || row.refundAmount != null ||
+          row.disputeStatus === 'PENDING') {
+        throw new ValidationError({ status: ['Only an outstanding pickup with no refund or active dispute can be changed here'] });
+      }
+      const closing = data.outcome === 'CLOSE';
+      const status = closing ? RETURN_STATUS.REJECTED : RETURN_STATUS.APPROVED;
+      await row.update({
+        ...await moveExchangeStock(row, status, actorId, t),
+        status,
+        pickupFailureCount: Number(row.pickupFailureCount ?? 0) + 1,
+        pickupFailureReason: data.reason,
+        ...(closing ? { rejectionReason: data.reason, resolvedAt: new Date(), resolvedById: actorId } : {}),
+        updatedBy: actorId,
+      }, { transaction: t });
+      await logAudit({
+        actorId, action: 'RETURN_PICKUP_FAILED', entityType: 'ReturnRequest', entityId: id,
+        metadata: { outcome: data.outcome, reason: data.reason }, transaction: t,
+      });
+      t.afterCommit(() => void notifyReturnStatus(id, status, closing ? data.reason : undefined));
+      return serializeReturn(row, slaDays);
+    });
+  }
+
+  async fulfillReplacement(
+    id: string,
+    actor: { id: string; roleId: string; role: { name: string }; vendorId?: string | null },
+    trackingNumber?: string,
+  ) {
+    const canManage = await this.canManageRefunds(actor);
+    await sequelize.transaction(async (t) => {
+      const row = await findReturnForUpdate(id, t);
+      if (!row) throw new NotFoundError('ReturnRequest');
+      const item = (row as ReturnRequest & { orderItem?: OrderItem & { subOrder?: SubOrder } }).orderItem;
+      if (!canManage && (!trackingNumber || !actor.vendorId || item?.subOrder?.vendorId !== actor.vendorId)) {
+        throw new ForbiddenError(ERROR_MESSAGES.NO_ACCESS_TO_RETURN);
+      }
+      if (row.type !== RETURN_TYPE.EXCHANGE || row.status !== RETURN_STATUS.RECEIVED ||
+          row.disputeStatus === 'PENDING' || row.disputeStatus === 'UPHELD') {
+        throw new ValidationError({ status: ['Receive and clear the original item before fulfilling the exchange'] });
+      }
+      if (trackingNumber ? row.replacementShippedAt : !row.replacementShippedAt || row.replacementDeliveredAt) {
+        throw new ValidationError({ status: ['This replacement cannot move to that fulfillment stage'] });
+      }
+      await row.update({
+        ...(trackingNumber
+          ? { replacementTrackingNumber: trackingNumber, replacementShippedAt: new Date() }
+          : { replacementDeliveredAt: new Date() }),
+        updatedBy: actor.id,
+      }, { transaction: t });
+      await logAudit({
+        actorId: actor.id, action: trackingNumber ? 'EXCHANGE_DISPATCHED' : 'EXCHANGE_DELIVERED',
+        entityType: 'ReturnRequest', entityId: id, metadata: { trackingNumber: row.replacementTrackingNumber },
+        transaction: t,
+      });
+    });
+    return this.getById(id, actor);
   }
 
   /**
@@ -660,6 +595,14 @@ export class ReturnsService {
       }
       await row.update(
         {
+          ...(data.resolution === 'UPHELD' && row.refundAmount == null && row.type !== RETURN_TYPE.EXCHANGE
+            ? {
+                status: RETURN_STATUS.REJECTED,
+                rejectionReason: data.notes,
+                resolvedAt: new Date(),
+                resolvedById: actorId,
+              }
+            : {}),
           disputeStatus: data.resolution,
           disputeResolvedAt: new Date(),
           disputeResolvedBy: actorId,
@@ -753,8 +696,8 @@ export class ReturnsService {
   async create(userId: string, data: CreateReturnInput) {
     const slaDays = await refundSlaDays();
     return sequelize.transaction(async (t: Transaction) => {
-      // One return per line: two requests at once would both find none and both create
-      // one. The line's lock makes the second wait and then see the first.
+      // Serialize requests on the line. Once a prior refund settles, the line contains only
+      // its remaining units, so the next request is checked against the reduced quantity.
       await OrderItem.findByPk(data.orderItemId, { attributes: ['id'], transaction: t, lock: t.LOCK.UPDATE });
       const orderItem = await OrderItem.findByPk(data.orderItemId, {
         include: [
@@ -805,11 +748,12 @@ export class ReturnsService {
         throw new ValidationError(ERROR_MESSAGES.RETURN_WINDOW_EXPIRED);
       }
 
-      const existing = await ReturnRequest.findOne({
+      const existing = await ReturnRequest.findAll({
         where: { orderItemId: data.orderItemId },
+        attributes: ['type', 'status', 'refundStatus', 'receivedAt'],
         transaction: t,
       });
-      if (existing) {
+      if (existing.some(blocksAnotherReturn)) {
         throw new ValidationError(ERROR_MESSAGES.RETURN_ALREADY_EXISTS);
       }
 
@@ -1218,13 +1162,16 @@ export class ReturnsService {
     order: Order,
     customerRefund: number,
     transaction: Transaction,
-  ): Promise<{ walletRefund: number; razorpayRefund: number; refundMethod: 'RAZORPAY' | 'WALLET_CREDIT' }> {
+    subOrderId: string,
+  ): Promise<{ walletRefund: number; razorpayRefund: number; refundMethod: 'RAZORPAY' | 'WALLET_CREDIT'; codCashRefundPaise?: number }> {
     const walletUsed = Number(order.walletAmountUsed ?? 0);
     const isCod = order.paymentMethod === PAYMENT_METHOD.COD;
 
     if (isCod) {
+      const funding = await codReturnFunding(order, subOrderId, toPaise(customerRefund), transaction);
       return {
-        walletRefund: customerRefund,
+        walletRefund: fromPaise(funding.prepaid + funding.cash),
+        codCashRefundPaise: funding.cash,
         razorpayRefund: 0,
         refundMethod: REFUND_METHOD.WALLET_CREDIT,
       };
@@ -1484,7 +1431,7 @@ export class ReturnsService {
     if (orderId) await Order.findByPk(orderId, { attributes: ['id'], transaction: t, lock: t.LOCK.UPDATE });
     const { reversal, order } = await this.freezeVendorAccountingOnApprove(row, actorId, t);
     const customerRefund = fromPaise(reversal.customerRefundPaise);
-    const split = await this.splitRefundAmounts(order, customerRefund, t);
+    const split = await this.splitRefundAmounts(order, customerRefund, t, row.subOrderId);
 
     // The refund recorded is what goes back: the wallet and card shares, which fall
     // short of the reversal only when earlier refunds on the order took the rest.
@@ -1499,6 +1446,7 @@ export class ReturnsService {
     patch.shippingRefundAmount = fromPaise(reversal.shippingRefundPaise);
     patch.returnShippingFeeAmount = fromPaise(reversal.returnShippingFeePaise);
     patch.walletRefundAmount = split.walletRefund;
+    if (split.codCashRefundPaise != null) patch.codCashRefundPaise = split.codCashRefundPaise;
     patch.razorpayRefundAmount = split.razorpayRefund;
     patch.refundMethod = split.refundMethod;
     patch.refundStatus =
@@ -1551,8 +1499,20 @@ export class ReturnsService {
 
       assertTransition(row, status);
 
+      if ((status === RETURN_STATUS.REFUNDED || status === RETURN_STATUS.CLOSED) &&
+          (row.disputeStatus === 'PENDING' || row.disputeStatus === 'UPHELD')) {
+        throw new ValidationError({ status: ['Resolve the dispute in the customer’s favour before finishing this return'] });
+      }
+      if (status === RETURN_STATUS.CLOSED && row.disputeStatus === 'REJECTED' &&
+          row.type !== RETURN_TYPE.EXCHANGE && row.refundAmount == null) {
+        throw new ValidationError({ status: ['Release the customer refund before closing this return'] });
+      }
+
       if (status === RETURN_STATUS.CLOSED && !row.receivedAt && row.status !== RETURN_STATUS.RECEIVED) {
         throw new ValidationError(ERROR_MESSAGES.RETURN_NOT_RECEIVED);
+      }
+      if (status === RETURN_STATUS.CLOSED && row.type === RETURN_TYPE.EXCHANGE && !row.replacementDeliveredAt) {
+        throw new ValidationError({ status: ['Confirm delivery of the replacement before closing the exchange'] });
       }
 
       if (status === RETURN_STATUS.REJECTED && !rejectionReason) {
@@ -1575,6 +1535,8 @@ export class ReturnsService {
       if (
         (status === RETURN_STATUS.RECEIVED || status === RETURN_STATUS.REFUNDED) &&
         row.type !== RETURN_TYPE.EXCHANGE &&
+        row.disputeStatus !== 'PENDING' &&
+        row.disputeStatus !== 'UPHELD' &&
         row.refundAmount == null
       ) {
         refundBox.started = await this.startRefund(row, actorId, t);
@@ -1712,7 +1674,7 @@ export class ReturnsService {
     // ledger entries, and deleting it would hide them from the customer and from admins.
     const deletable =
       (row.status === RETURN_STATUS.REQUESTED || row.status === RETURN_STATUS.REJECTED) &&
-      row.refundAmount == null;
+      row.refundAmount == null && !row.disputedAt && Number(row.pickupFailureCount ?? 0) === 0;
     if (!deletable) {
       throw new ValidationError({ status: ['Only a return that was never approved can be deleted'] });
     }

@@ -2,7 +2,7 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
 import { keysetQuerySchema } from '@core/http/keysetPagination';
-import { env } from '@config/env';
+import { sanitizeBugPageUrl } from './bugPageUrl';
 import { bugReportsService } from './bugReports.service';
 import { AdminBugListQuerySchema, MineBugListQuerySchema } from './bugReports.dto';
 
@@ -15,27 +15,9 @@ function actorFromReq(req: Request) {
   };
 }
 
-/** Prefer browser Referer; accept x-page-url only when same-origin as CLIENT_URL. */
+/** Prefer the affected page over the report form and retain only the same-origin pathname. */
 function resolvePageUrl(req: Request): string | null {
-  let clientOrigin: string | null = null;
-  try {
-    clientOrigin = new URL(env.CLIENT_URL).origin;
-  } catch {
-    clientOrigin = null;
-  }
-
-  const candidates = [req.get('referer') ?? req.get('referrer'), req.get('x-page-url')];
-  for (const raw of candidates) {
-    if (!raw || raw.length > 2048) continue;
-    try {
-      const parsed = new URL(raw);
-      if (clientOrigin && parsed.origin !== clientOrigin) continue;
-      return parsed.toString().slice(0, 2048);
-    } catch {
-      continue;
-    }
-  }
-  return null;
+  return sanitizeBugPageUrl(req.get('x-page-url')) ?? sanitizeBugPageUrl(req.get('referer'));
 }
 
 export const create = asyncHandler(async (req: Request, res: Response) => {

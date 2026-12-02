@@ -17,6 +17,7 @@ export class BugReportComment extends Model<
   declare bugReportId: string;
   declare authorId: string;
   declare body: string;
+  declare reporterVisible: CreationOptional<boolean>;
   declare createdBy: string | null;
   declare updatedBy: string | null;
   declare deletedBy: string | null;
@@ -39,6 +40,7 @@ export const initBugReportCommentModel = (sequelize: Sequelize) => {
       bugReportId: { type: DataTypes.UUID, allowNull: false },
       authorId: { type: DataTypes.UUID, allowNull: false },
       body: { type: DataTypes.TEXT, allowNull: false },
+      reporterVisible: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
       createdBy: { type: DataTypes.UUID, allowNull: true },
       updatedBy: { type: DataTypes.UUID, allowNull: true },
       deletedBy: { type: DataTypes.UUID, allowNull: true },

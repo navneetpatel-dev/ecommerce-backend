@@ -78,6 +78,18 @@ export const retryRefund = asyncHandler(async (req: Request, res: Response) => {
   res.json(ok(item));
 });
 
+export const failedPickup = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await returnsService.recordFailedPickup(req.params.id!, req.user!.id, req.body)));
+});
+
+export const dispatchReplacement = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await returnsService.fulfillReplacement(req.params.id!, req.user!, req.body.trackingNumber)));
+});
+
+export const deliverReplacement = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await returnsService.fulfillReplacement(req.params.id!, req.user!)));
+});
+
 export const restock = asyncHandler(async (req: Request, res: Response) => {
   const item = await returnsService.restock(req.params.id!, {
     id: req.user!.id,

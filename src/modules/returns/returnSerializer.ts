@@ -44,12 +44,16 @@ export function serializeReturn(
         : null;
   const returnRef = plain.id ? `#RET-${String(plain.id).slice(0, 8).toUpperCase()}` : null;
   let refundCustomerMessage: string | null = null;
-  if (refundStatus === REFUND_STATUS.INITIATED) {
+  if (plain.disputeStatus === 'PENDING' && refundStatus === REFUND_STATUS.NONE && plain.type !== RETURN_TYPE.EXCHANGE) {
+    refundCustomerMessage = 'Your refund is on hold while we review the dispute.';
+  } else if (refundStatus === REFUND_STATUS.INITIATED) {
     refundCustomerMessage = `Refund initiated — bank posting may take ${slaDays} business days.`;
   } else if (refundStatus === REFUND_STATUS.FAILED) {
     refundCustomerMessage = 'There was an issue processing your bank refund. Our team is retrying.';
   } else if (refundStatus === REFUND_STATUS.COMPLETED) {
-    refundCustomerMessage = 'Refund completed.';
+    refundCustomerMessage = Number(plain.refundAmount ?? 0) === 0
+      ? 'The return is complete. There is no payment to refund.'
+      : 'Refund completed.';
   } else if (
     plain.type !== RETURN_TYPE.EXCHANGE &&
     (plain.status === RETURN_STATUS.APPROVED || plain.status === RETURN_STATUS.PICKUP_SCHEDULED)
@@ -71,6 +75,10 @@ export function serializeReturn(
     rejectionReason: plain.rejectionReason ?? null,
     replacementReservedAt: plain.replacementReservedAt ?? null,
     replacementDeliveredAt: plain.replacementDeliveredAt ?? null,
+    replacementTrackingNumber: plain.replacementTrackingNumber ?? null,
+    replacementShippedAt: plain.replacementShippedAt ?? null,
+    pickupFailureCount: plain.pickupFailureCount ?? 0,
+    pickupFailureReason: plain.pickupFailureReason ?? null,
     photoUrls: Array.isArray(plain.photoUrls) ? plain.photoUrls : [],
     refundMethod: plain.refundMethod ?? null,
     refundStatus,
@@ -150,8 +158,16 @@ export function serializeReturnSummary(
     offerAdjustment: plain.offerAdjustmentPaise != null ? Number(plain.offerAdjustmentPaise) / 100 : null,
     cashbackClawback: cashbackClawback ?? null,
     photoCount: Array.isArray(plain.photoUrls) ? plain.photoUrls.length : 0,
+    receivedAt: plain.receivedAt ?? null,
+    restockedAt: plain.restockedAt ?? null,
+    disputedAt: plain.disputedAt ?? null,
+    pickupFailureCount: plain.pickupFailureCount ?? 0,
+    pickupFailureReason: plain.pickupFailureReason ?? null,
     disputeStatus: plain.disputeStatus ?? null,
     productName: plain.orderItem?.productName ?? null,
+    replacementTrackingNumber: plain.replacementTrackingNumber ?? null,
+    replacementShippedAt: plain.replacementShippedAt ?? null,
+    replacementDeliveredAt: plain.replacementDeliveredAt ?? null,
     customerName: plain.user?.name ?? null,
     creditNoteNumber: creditNote?.number ?? null,
     debitNoteNumber: debitNote?.number ?? null,

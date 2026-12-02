@@ -7,8 +7,8 @@ import { returnsService } from '@modules/returns/returns.service';
 type Split = { walletRefund: number; razorpayRefund: number };
 const split = (order: unknown, refund: number) =>
   (returnsService as unknown as {
-    splitRefundAmounts: (o: unknown, r: number, t: unknown) => Promise<Split>;
-  }).splitRefundAmounts(order, refund, {});
+    splitRefundAmounts: (o: unknown, r: number, t: unknown, subOrderId: string) => Promise<Split>;
+  }).splitRefundAmounts(order, refund, {}, 'b');
 
 describe('return refund caps', () => {
   afterEach(() => mock.restoreAll());

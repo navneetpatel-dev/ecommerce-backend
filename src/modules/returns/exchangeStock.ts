@@ -34,7 +34,7 @@ async function takeReplacement(row: Row, reason: 'EXCHANGE_RESERVED' | 'EXCHANGE
 
 /**
  * What a return's move to `status` does to an exchange's replacement, and the columns recording
- * it: held at approval, handed over at pickup (taken then if it was never held), and back on sale
+ * it: held at approval, reserved at pickup for legacy rows, and back on sale
  * if the exchange is called off. Does nothing for a refund.
  */
 export async function moveExchangeStock(row: Row, status: ReturnStatus, actorId: string, t: Transaction) {
@@ -43,9 +43,9 @@ export async function moveExchangeStock(row: Row, status: ReturnStatus, actorId:
     await takeReplacement(row, 'EXCHANGE_RESERVED', actorId, t);
     return { replacementReservedAt: new Date() };
   }
-  if (status === RETURN_STATUS.RECEIVED) {
-    if (!row.replacementReservedAt) await takeReplacement(row, 'EXCHANGE_SENT', actorId, t);
-    return { replacementDeliveredAt: new Date() };
+  if (status === RETURN_STATUS.RECEIVED && !row.replacementReservedAt) {
+    await takeReplacement(row, 'EXCHANGE_RESERVED', actorId, t);
+    return { replacementReservedAt: new Date() };
   }
   if (status === RETURN_STATUS.REJECTED && row.replacementReservedAt) {
     const { variantId, quantity } = replacementOf(row);

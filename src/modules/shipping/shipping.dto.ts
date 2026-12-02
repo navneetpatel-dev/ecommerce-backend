@@ -61,9 +61,14 @@ export const CreateRateSchema = z.object({
   vendorId: z.string().uuid().optional(),
 });
 
-export const UpdateRateSchema = CreateRateSchema.partial();
+export const UpdateRateSchema = CreateRateSchema.partial().extend({
+  freeShippingThreshold: z.number().min(0).nullish(),
+  vendorId: z.string().uuid().nullish(),
+});
 
 export { RescheduleDeliverySchema } from './redeliverySlot';
+
+export const ConfirmRedeliverySchema = z.object({ slot: z.string().min(1).max(64) });
 
 /** Statuses an admin can move a shipment to by hand (`adminShipmentStatusService.updateStatus`). */
 export const ADMIN_SHIPMENT_STATUSES = [
@@ -81,12 +86,14 @@ export const AdminShipmentStatusSchema = z
     status: z.enum(ADMIN_SHIPMENT_STATUSES),
     reason: z.string().trim().max(500).optional(),
     codCollected: z.boolean().optional(),
+    codCollectedAmount: z.number().positive().optional(),
   })
   .strict();
 
 export const WebhookPayloadSchema = z.object({
   trackingNumber: z.string().min(1),
   status: z.string().min(1),
+  codCollectedAmount: z.number().nonnegative().optional(),
 });
 
 export type GetShippingRatesRequest = z.infer<typeof GetShippingRatesSchema>;

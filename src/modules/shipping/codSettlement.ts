@@ -5,6 +5,13 @@ import { SubOrder } from '@database/models/subOrder.model';
 import { Shipment } from '@database/models/shipment.model';
 import { isReversedPart } from '@modules/pricing/partReversal';
 
+export async function lockShipmentOrder(subOrderId: string, transaction: Transaction) {
+  const part = await SubOrder.findByPk(subOrderId, { attributes: ['orderId'], transaction });
+  if (part) {
+    await Order.findByPk(part.orderId, { attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE });
+  }
+}
+
 /**
  * Marks the order PAID once every part still owed has shipped and had its cash collected
  * at the door. A part that was cancelled or came back undelivered (RTO) owes nothing, so
@@ -33,7 +40,7 @@ export async function settleCodPaymentIfComplete(subOrderId: string, transaction
   );
   const allCollected =
     owedParts.length > 0 &&
-    owedParts.every((p) => p.shipment != null && (p.shipment.codAmount == null || p.shipment.codCollected));
+    owedParts.every((p) => p.shipment != null && (Number(p.shipment.codAmount ?? 0) === 0 || p.shipment.codCollected));
   if (allCollected) {
     await order.update({ paymentStatus: PAYMENT_STATUS.PAID }, { transaction });
   }

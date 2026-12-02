@@ -51,7 +51,7 @@ import type {
 } from './bugReports.dto';
 import { BUG_ALLOWED_TRANSITIONS } from './bugReports.lifecycle';
 import { serializeAttachments, serializeComment, serializeBugReport, loadBugTimeline } from './bugReportSerialize';
-import { notifyAdminsOfNewBugReport } from '@modules/notifications/events/supportEvents';
+import { notifyAdminsOfNewBugReport, notifyDuplicateBugReporters } from '@modules/notifications/events/supportEvents';
 
 /** Statuses where triage fields (severity/module/assignee) may be updated without a status change. */
 const ASSIGNMENT_EDITABLE_STATUSES: BugReportStatus[] = [
@@ -296,7 +296,7 @@ export class BugReportsService {
         {
           model: BugReport,
           as: 'duplicateOf',
-          attributes: ['id', 'reportNumber'],
+          attributes: ['id', 'reportNumber', 'status'],
           required: false,
         },
         { model: BugReportAttachment, as: 'attachments', required: false },
@@ -347,7 +347,7 @@ export class BugReportsService {
         {
           severity: data.severity,
           affectedModule: data.affectedModule,
-          assignedToId: data.assignedToId ?? locked.assignedToId,
+          assignedToId: data.assignedToId === undefined ? locked.assignedToId : data.assignedToId,
           status: BUG_REPORT_STATUS.TRIAGED,
           triagedAt: new Date(),
           updatedBy: actor.id,
@@ -374,6 +374,7 @@ export class BugReportsService {
         actionUrl: bugReportPortalUrl(id, locked.reporterRole),
         reporterRole: locked.reporterRole,
       }));
+      t.afterCommit(() => void notifyDuplicateBugReporters(locked));
 
       return this.getById(id, actor, t);
     });
@@ -408,7 +409,7 @@ export class BugReportsService {
         {
           severity: data.severity,
           affectedModule: data.affectedModule,
-          assignedToId: data.assignedToId ?? locked.assignedToId,
+          assignedToId: data.assignedToId === undefined ? locked.assignedToId : data.assignedToId,
           updatedBy: actor.id,
         },
         { transaction: t },
@@ -454,6 +455,7 @@ export class BugReportsService {
       if (next === BUG_REPORT_STATUS.FIXED) {
         updates.resolvedAt = new Date();
       }
+      t.afterCommit(() => void notifyDuplicateBugReporters(locked));
       if (next === BUG_REPORT_STATUS.VERIFIED && !locked.verifiedAt) {
         updates.verifiedAt = new Date();
       }
@@ -494,18 +496,19 @@ export class BugReportsService {
     }
 
     return sequelize.transaction(async (t) => {
-      const locked = await BugReport.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
-      if (!locked) {
-        throw new AppError(ERROR_MESSAGES.BUG_NOT_FOUND, 404, ERROR_CODES.BUG_NOT_FOUND);
-      }
-
-      const target = ref.id
-        ? await BugReport.findByPk(ref.id, { transaction: t })
+      const targetId = ref.id
+        ? ref.id
         : await BugReport.findOne({
             where: { reportNumber: ref.reportNumber },
+            attributes: ['id'],
             transaction: t,
-          });
-      if (!target) {
+          }).then((row) => row?.id);
+      const reports = targetId ? await BugReport.findAll({
+        where: { id: [id, targetId] }, order: [['id', 'ASC']], transaction: t, lock: t.LOCK.UPDATE,
+      }) : [];
+      const locked = reports.find((report) => report.id === id);
+      const target = reports.find((report) => report.id === targetId);
+      if (!locked || !target) {
         throw new AppError(ERROR_MESSAGES.BUG_NOT_FOUND, 404, ERROR_CODES.BUG_NOT_FOUND);
       }
       if (target.id === id) {
@@ -525,6 +528,9 @@ export class BugReportsService {
           422,
           ERROR_CODES.BUG_DUPLICATE_TARGET_INVALID,
         );
+      }
+      if (await BugReport.count({ where: { duplicateOfId: id }, transaction: t })) {
+        throw new AppError('This report is already the main report for other reports', 422, ERROR_CODES.BUG_DUPLICATE_TARGET_INVALID);
       }
 
       assertTransition(locked.status, BUG_REPORT_STATUS.DUPLICATE);
@@ -605,6 +611,7 @@ export class BugReportsService {
         reporterRole: locked.reporterRole,
         reason: data.reason.trim(),
       }));
+      t.afterCommit(() => void notifyDuplicateBugReporters(locked));
 
       return this.getById(id, actor, t);
     });
@@ -641,6 +648,7 @@ export class BugReportsService {
         metadata: { status: BUG_REPORT_STATUS.VERIFIED },
         transaction: t,
       });
+      t.afterCommit(() => void notifyDuplicateBugReporters(locked));
       return this.getById(id, actor, t);
     });
   }
@@ -671,7 +679,7 @@ export class BugReportsService {
           transaction: t,
           lock: t.LOCK.UPDATE,
         });
-        if (!locked || locked.status !== BUG_REPORT_STATUS.FIXED) return false;
+        if (!locked || locked.status !== BUG_REPORT_STATUS.FIXED || !locked.resolvedAt || locked.resolvedAt > cutoff) return false;
         assertTransition(locked.status, BUG_REPORT_STATUS.VERIFIED);
         const now = new Date();
         await locked.update(
@@ -690,6 +698,7 @@ export class BugReportsService {
           },
           transaction: t,
         });
+        t.afterCommit(() => void notifyDuplicateBugReporters(locked));
         return true;
       });
       if (updated) count += 1;
@@ -741,6 +750,7 @@ export class BugReportsService {
           },
           transaction: t,
         });
+        t.afterCommit(() => void notifyDuplicateBugReporters(locked));
         return true;
       });
       if (updated) count += 1;
@@ -749,12 +759,32 @@ export class BugReportsService {
   }
 
   async addComment(id: string, actor: Actor, data: BugCommentRequest) {
-    await assertBugManagePermission(actor);
+    const canManage = (await resolvePermissionsForUser(actor)).includes(PERMISSIONS.BUG_REPORT_MANAGE);
 
     return sequelize.transaction(async (t) => {
-      const bug = await BugReport.findByPk(id, { transaction: t });
+      const bug = await BugReport.findByPk(id, { transaction: t, lock: t.LOCK.UPDATE });
       if (!bug) {
         throw new AppError(ERROR_MESSAGES.BUG_NOT_FOUND, 404, ERROR_CODES.BUG_NOT_FOUND);
+      }
+      assertBugAccess(bug, actor, canManage);
+      if (data.stillHappening) {
+        const previousStatus = bug.status;
+        if (bug.reporterId !== actor.id ||
+            (bug.status !== BUG_REPORT_STATUS.FIXED && bug.status !== BUG_REPORT_STATUS.VERIFIED)) {
+          throw new AppError(ERROR_MESSAGES.BUG_INVALID_TRANSITION, 422, ERROR_CODES.BUG_INVALID_TRANSITION);
+        }
+        await bug.update({
+          status: BUG_REPORT_STATUS.IN_PROGRESS,
+          resolvedAt: null,
+          verifiedAt: null,
+          updatedBy: actor.id,
+        }, { transaction: t });
+        await logAudit({
+          actorId: actor.id, action: 'BUG_REPORT_STATUS', entityType: 'BugReport', entityId: id,
+          metadata: { from: previousStatus, to: BUG_REPORT_STATUS.IN_PROGRESS, reporterReopened: true },
+          transaction: t,
+        });
+        t.afterCommit(() => void notifyDuplicateBugReporters(bug));
       }
 
       const comment = await BugReportComment.create(
@@ -762,6 +792,7 @@ export class BugReportsService {
           bugReportId: id,
           authorId: actor.id,
           body: data.body,
+          reporterVisible: !canManage || data.reporterVisible === true,
           createdBy: actor.id,
           updatedBy: null,
           deletedBy: null,
@@ -787,18 +818,20 @@ export class BugReportsService {
   }
 
   async listComments(id: string, actor: Actor, query: KeysetQuery) {
-    await assertBugManagePermission(actor);
+    const canManage = (await resolvePermissionsForUser(actor)).includes(PERMISSIONS.BUG_REPORT_MANAGE);
     const bug = await BugReport.findByPk(id);
     if (!bug) {
       throw new AppError(ERROR_MESSAGES.BUG_NOT_FOUND, 404, ERROR_CODES.BUG_NOT_FOUND);
     }
+    assertBugAccess(bug, actor, canManage);
 
     const cursor = decodeCursor(query.cursor);
     const keysetWhere = buildKeysetWhere(cursor, query.direction);
+    const scope = { bugReportId: id, ...(!canManage ? { reporterVisible: true } : {}) };
     const rows = await BugReportComment.findAll({
       where: keysetWhere
-        ? { [Op.and]: [{ bugReportId: id }, keysetWhere] }
-        : { bugReportId: id },
+        ? { [Op.and]: [scope, keysetWhere] }
+        : scope,
       include: [{ model: User, as: 'author', attributes: ['id', 'name'], required: false }],
       order: keysetOrder(query.direction),
       limit: query.limit + 1,

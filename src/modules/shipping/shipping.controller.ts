@@ -5,6 +5,7 @@ import { pageLimitQuerySchema } from '@core/http/pagination';
 import { COOKIES } from '@core/constants/http';
 import { shippingService } from './shipping.service';
 import { adminShipmentStatusService } from './adminShipmentStatus.service';
+import { confirmRedelivery, pendingRedeliveries } from './redeliveryOperations';
 import { RescheduleDeliverySchema, resolveRedeliverySlot } from './redeliverySlot';
 import { GetShippingRatesSchema, GetServiceabilitySchema, UpdateRateSchema } from './shipping.dto';
 
@@ -60,6 +61,14 @@ export const adminUpdateShipmentStatus = asyncHandler(async (req: Request, res: 
 
 export const adminRtoQueue = asyncHandler(async (_req: Request, res: Response) => {
   res.json(ok(await adminShipmentStatusService.rtoQueue()));
+});
+
+export const adminRedeliveryQueue = asyncHandler(async (_req: Request, res: Response) => {
+  res.json(ok(await pendingRedeliveries()));
+});
+
+export const adminConfirmRedelivery = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await confirmRedelivery(req.params.shipmentId!, req.body.slot, req.user!.id)));
 });
 
 export const listAdminRates = asyncHandler(async (_req: Request, res: Response) => {

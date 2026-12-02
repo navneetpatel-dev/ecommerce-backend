@@ -12,6 +12,7 @@ import {
   UpdateRateSchema,
   RescheduleDeliverySchema,
   AdminShipmentStatusSchema,
+  ConfirmRedeliverySchema,
 } from './shipping.dto';
 import * as shippingController from './shipping.controller';
 
@@ -41,6 +42,8 @@ router.delete('/rates/:id', authenticate, authorize(PERMISSIONS.SHIPPING_MANAGE)
 
 // Admin: move a shipment on by hand (delivered, failed attempt, RTO) and the RTO queue.
 router.get('/admin/rto-shipments', authenticate, authorize(PERMISSIONS.ORDER_MANAGE), shippingController.adminRtoQueue);
+router.get('/admin/redeliveries', authenticate, authorize(PERMISSIONS.ORDER_MANAGE), shippingController.adminRedeliveryQueue);
+router.post('/admin/redeliveries/:shipmentId/confirm', authenticate, authorize(PERMISSIONS.ORDER_MANAGE), validate(ConfirmRedeliverySchema), shippingController.adminConfirmRedelivery);
 router.patch(
   '/admin/shipments/:shipmentId/status',
   authenticate,

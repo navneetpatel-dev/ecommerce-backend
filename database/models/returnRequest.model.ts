@@ -45,6 +45,7 @@ export class ReturnRequest extends Model<InferAttributes<ReturnRequest>, InferCr
   declare refundTcsAmount: CreationOptional<number | null>;
   declare refundNetClawback: CreationOptional<number | null>;
   declare walletRefundAmount: CreationOptional<number>;
+  declare codCashRefundPaise: CreationOptional<number | null>;
   declare razorpayRefundAmount: CreationOptional<number>;
   declare shippingRefundAmount: CreationOptional<number>;
   declare returnShippingFeeAmount: CreationOptional<number>;
@@ -71,6 +72,10 @@ export class ReturnRequest extends Model<InferAttributes<ReturnRequest>, InferCr
   declare type: CreationOptional<ReturnType>;
   declare replacementReservedAt: CreationOptional<Date | null>;
   declare replacementDeliveredAt: CreationOptional<Date | null>;
+  declare replacementTrackingNumber: CreationOptional<string | null>;
+  declare replacementShippedAt: CreationOptional<Date | null>;
+  declare pickupFailureCount: CreationOptional<number>;
+  declare pickupFailureReason: CreationOptional<string | null>;
   declare resolvedById: string | null;
   declare resolvedAt: Date | null;
   declare createdBy: string | null;
@@ -126,6 +131,7 @@ export const initReturnRequestModel = (sequelize: Sequelize) => {
       refundTcsAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
       refundNetClawback: { type: DataTypes.DECIMAL(10, 2), allowNull: true },
       walletRefundAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
+      codCashRefundPaise: { type: DataTypes.BIGINT, allowNull: true },
       razorpayRefundAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
       shippingRefundAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
       returnShippingFeeAmount: { type: DataTypes.DECIMAL(10, 2), allowNull: false, defaultValue: 0 },
@@ -155,6 +161,10 @@ export const initReturnRequestModel = (sequelize: Sequelize) => {
       type: { type: DataTypes.ENUM(...RETURN_TYPE_VALUES), allowNull: false, defaultValue: RETURN_TYPE.REFUND },
       replacementReservedAt: { type: DataTypes.DATE, allowNull: true },
       replacementDeliveredAt: { type: DataTypes.DATE, allowNull: true },
+      replacementTrackingNumber: { type: DataTypes.STRING(120), allowNull: true },
+      replacementShippedAt: { type: DataTypes.DATE, allowNull: true },
+      pickupFailureCount: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+      pickupFailureReason: { type: DataTypes.TEXT, allowNull: true },
       resolvedById: { type: DataTypes.UUID, allowNull: true },
       resolvedAt: { type: DataTypes.DATE, allowNull: true },
       createdBy: { type: DataTypes.UUID, allowNull: true },

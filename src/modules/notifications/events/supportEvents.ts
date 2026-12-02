@@ -6,6 +6,8 @@ import { SUPPORT_TICKET_STATUS } from '@core/constants/statuses';
 import { settingsService } from '@modules/settings/settings.service';
 import { notificationsService } from '../notifications.service';
 import { findSuperAdminUserIds } from '../orderNotifications';
+import { bugReportPortalUrl, ticketPortalGroupForUser, ticketPortalUrlForGroup } from '../portalLinks';
+import { randomUUID } from 'node:crypto';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const day = (date: Date) => date.toISOString().slice(0, 10);
@@ -15,12 +17,13 @@ export async function notifyTicketAutoClosed(ticketId: string): Promise<void> {
   try {
     const ticket = await SupportTicket.findByPk(ticketId);
     if (!ticket) return;
+    const portalGroup = await ticketPortalGroupForUser(ticket.customerId);
     await notificationsService.enqueue({
       userId: ticket.customerId,
       type: 'TICKET_AUTO_CLOSED',
       referenceType: 'SupportTicket',
       referenceId: ticket.id,
-      templateData: { ticketId: ticket.id, ticketNumber: ticket.ticketNumber, subject: ticket.subject, portalGroup: 'customer' },
+      templateData: { ticketId: ticket.id, ticketNumber: ticket.ticketNumber, subject: ticket.subject, portalGroup, actionUrl: ticketPortalUrlForGroup(ticket.id, portalGroup) },
     });
   } catch (error) {
     logger.warn('Ticket auto-closed email failed', { ticketId, error: error instanceof Error ? error.message : error });
@@ -46,6 +49,7 @@ export async function processReopenWindowReminders(now: Date = new Date()): Prom
   for (const ticket of tickets) {
     if (!ticket.resolvedAt) continue;
     try {
+      const portalGroup = await ticketPortalGroupForUser(ticket.customerId);
       const log = await notificationsService.enqueue({
         userId: ticket.customerId,
         type: 'TICKET_REOPEN_WINDOW_ENDING',
@@ -55,7 +59,8 @@ export async function processReopenWindowReminders(now: Date = new Date()): Prom
           ticketId: ticket.id,
           ticketNumber: ticket.ticketNumber,
           subject: ticket.subject,
-          portalGroup: 'customer',
+          portalGroup,
+          actionUrl: ticketPortalUrlForGroup(ticket.id, portalGroup),
           expiresAt: day(new Date(ticket.resolvedAt.getTime() + windowMs)),
         },
       });
@@ -91,5 +96,33 @@ export async function notifyAdminsOfNewBugReport(bugReportId: string): Promise<v
     }
   } catch (error) {
     logger.warn('New bug report email failed', { bugReportId, error: error instanceof Error ? error.message : error });
+  }
+}
+
+export async function notifyDuplicateBugReporters(canonical: Pick<BugReport, 'id' | 'reportNumber' | 'status'>) {
+  try {
+    const duplicates = await BugReport.findAll({
+      where: { duplicateOfId: canonical.id },
+      attributes: ['id', 'reportNumber', 'reporterId', 'reporterRole'],
+    });
+    const changeId = randomUUID();
+    for (const report of duplicates) {
+      await notificationsService.enqueue({
+        userId: report.reporterId,
+        type: 'BUG_REPORT_DUPLICATE_PROGRESS',
+        referenceType: 'BugReport',
+        referenceId: `${report.id}:${changeId}`,
+        templateData: {
+          bugReportId: report.id,
+          reportNumber: report.reportNumber,
+          duplicateOfReportNumber: canonical.reportNumber,
+          linkedStatus: canonical.status.toLowerCase().replaceAll('_', ' '),
+          reporterRole: report.reporterRole,
+          actionUrl: bugReportPortalUrl(report.id, report.reporterRole),
+        },
+      });
+    }
+  } catch (error) {
+    logger.warn('Linked bug progress notification failed', { bugReportId: canonical.id, error });
   }
 }

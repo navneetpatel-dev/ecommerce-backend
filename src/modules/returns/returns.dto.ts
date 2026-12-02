@@ -29,6 +29,15 @@ export const ResolveReturnDisputeSchema = z.object({
   notes: z.string().trim().min(3).max(2000),
 });
 
+export const FailedReturnPickupSchema = z.object({
+  outcome: z.enum(['RETRY', 'CLOSE']),
+  reason: z.string().trim().min(3).max(1000),
+});
+
+export const DispatchReplacementSchema = z.object({
+  trackingNumber: z.string().trim().min(1).max(120),
+});
+
 export const ListReturnsQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),

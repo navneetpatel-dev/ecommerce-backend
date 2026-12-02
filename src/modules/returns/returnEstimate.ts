@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
-import { ORDER_STATUS, RETURN_REASON, RETURN_REASON_VALUES } from '@core/constants/statuses';
+import { ORDER_STATUS, PAYMENT_METHOD, RETURN_REASON, RETURN_REASON_VALUES } from '@core/constants/statuses';
 import { OrderItem } from '@database/models/orderItem.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { Order } from '@database/models/order.model';
@@ -13,6 +13,7 @@ import { customerCouponName } from '@modules/coupons/coupon.utils';
 import { estimateCashbackClawbackPaise } from '@modules/wallet/cashbackBreakdown';
 import { computeOfferHoldBack } from './returnOfferAdjustment';
 import { reverseReturnLine } from './returnReversal';
+import { codReturnFunding } from './codReturnRefund';
 
 export const ReturnEstimateQuerySchema = z.object({
   orderItemId: z.string().uuid(),
@@ -73,8 +74,12 @@ export async function estimateReturnRefund(userId: string, query: ReturnEstimate
     refundMerchandisePaise: reversal.refundMerchandisePaise,
     orderMerchandiseBeforePaise: frozenPaise(item.subOrder.taxableAmountPaise),
   });
+  const refundPaise = Math.max(0, reversal.customerRefundPaise - hold.heldBackPaise);
+  const funding = order.paymentMethod === PAYMENT_METHOD.COD
+    ? await codReturnFunding(order, item.subOrderId, refundPaise)
+    : null;
   return {
-    refund: fromPaise(Math.max(0, reversal.customerRefundPaise - hold.heldBackPaise)),
+    refund: fromPaise(funding ? funding.prepaid + funding.cash : refundPaise),
     offerAdjustment: fromPaise(Math.max(0, hold.heldBackPaise)),
     offerNames: coupons.map((coupon) => customerCouponName(coupon)),
     cashbackClawback: fromPaise(clawbackPaise),

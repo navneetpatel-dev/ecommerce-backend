@@ -54,6 +54,8 @@ export const WontFixBugReportSchema = z.object({
 
 export const BugCommentSchema = z.object({
   body: z.string().trim().min(1).max(5000),
+  reporterVisible: z.boolean().optional(),
+  stillHappening: z.boolean().optional(),
 });
 
 export const AdminBugListQuerySchema = keysetQuerySchema.extend({

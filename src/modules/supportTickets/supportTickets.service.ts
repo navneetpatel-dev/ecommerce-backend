@@ -123,10 +123,10 @@ async function markTicketRead(
   userId: string,
   transaction?: Transaction,
 ) {
-  const now = new Date();
-  const existing = await TicketRead.findOne({ where: { ticketId, userId }, transaction });
-  if (existing) await existing.update({ lastReadAt: now }, { transaction });
-  else await TicketRead.create({ ticketId, userId, lastReadAt: now }, { transaction });
+  await TicketRead.upsert(
+    { ticketId, userId, lastReadAt: new Date() },
+    { transaction, conflictFields: ['ticketId', 'userId'] },
+  );
 }
 
 async function assertTicketAccess(ticket: SupportTicket, actor: Actor): Promise<void> {
@@ -643,6 +643,7 @@ export class SupportTicketsService {
 
       const updates: Partial<SupportTicket> = { updatedBy: actor.id };
       if (
+        actor.id !== locked.customerId &&
         isStaffSender(senderRole) &&
         (locked.status === SUPPORT_TICKET_STATUS.OPEN ||
           locked.status === SUPPORT_TICKET_STATUS.REOPENED)
@@ -666,13 +667,14 @@ export class SupportTicketsService {
       });
 
       const notifyRecipients = new Map<string, 'customer' | 'vendor' | 'admin' | 'lookup'>();
-      if (actor.id !== locked.customerId) notifyRecipients.set(locked.customerId, 'customer');
+      if (actor.id !== locked.customerId) notifyRecipients.set(locked.customerId, 'lookup');
       if (locked.assignedToId && locked.assignedToId !== actor.id) {
         notifyRecipients.set(locked.assignedToId, 'lookup');
       } else if (locked.relatedVendorId) {
         const sellerId = await findVendorOwnerUserId(locked.relatedVendorId);
         if (sellerId && sellerId !== actor.id) notifyRecipients.set(sellerId, 'vendor');
-      } else if (senderRole === TICKET_SENDER_ROLE.CUSTOMER) {
+      }
+      if (actor.id === locked.customerId && !locked.assignedToId && !notifyRecipients.size) {
         for (const adminId of await findTicketManagerUserIds()) {
           if (adminId !== actor.id) notifyRecipients.set(adminId, 'admin');
         }
@@ -717,7 +719,6 @@ export class SupportTicketsService {
         {
           status: SUPPORT_TICKET_STATUS.RESOLVED,
           resolvedAt: now,
-          firstResponseAt: locked.firstResponseAt ?? now,
           updatedBy: actor.id,
         },
         { transaction: t },
@@ -732,11 +733,12 @@ export class SupportTicketsService {
         transaction: t,
       });
 
+      const portalGroup = await ticketPortalGroupForUser(locked.customerId);
       t.afterCommit(() => void notificationsService.sendTicketResolved(locked.customerId, id, {
         ticketNumber: locked.ticketNumber,
         subject: locked.subject,
-        actionUrl: ticketPortalUrlForGroup(id, 'customer'),
-        portalGroup: 'customer',
+        actionUrl: ticketPortalUrlForGroup(id, portalGroup),
+        portalGroup,
         resolvedAt: now.toISOString(),
       }));
 
@@ -771,11 +773,13 @@ export class SupportTicketsService {
         );
       }
 
+      const previousRating = locked.customerSatisfactionRating;
       await locked.update(
         {
           status: SUPPORT_TICKET_STATUS.REOPENED,
           resolvedAt: null,
           closedAt: null,
+          customerSatisfactionRating: null,
           updatedBy: actor.id,
         },
         { transaction: t },
@@ -786,18 +790,19 @@ export class SupportTicketsService {
         action: 'SUPPORT_TICKET_REOPENED',
         entityType: 'SupportTicket',
         entityId: id,
-        metadata: { status: SUPPORT_TICKET_STATUS.REOPENED },
+        metadata: { status: SUPPORT_TICKET_STATUS.REOPENED, previousRating },
         transaction: t,
       });
 
       const notifyRecipients = new Map<string, 'vendor' | 'admin' | 'lookup'>();
-      if (locked.assignedToId) notifyRecipients.set(locked.assignedToId, 'lookup');
+      if (locked.assignedToId && locked.assignedToId !== actor.id) notifyRecipients.set(locked.assignedToId, 'lookup');
       else if (locked.relatedVendorId) {
         const sellerId = await findVendorOwnerUserId(locked.relatedVendorId);
-        if (sellerId) notifyRecipients.set(sellerId, 'vendor');
-      } else {
+        if (sellerId && sellerId !== actor.id) notifyRecipients.set(sellerId, 'vendor');
+      }
+      if (!notifyRecipients.size) {
         for (const adminId of await findTicketManagerUserIds()) {
-          notifyRecipients.set(adminId, 'admin');
+          if (adminId !== actor.id) notifyRecipients.set(adminId, 'admin');
         }
       }
 
@@ -890,7 +895,7 @@ export class SupportTicketsService {
     });
   }
 
-  async escalate(id: string, actor: Actor) {
+  async escalate(id: string, actor: Actor, overdueCutoff?: Date) {
     return sequelize.transaction(async (t) => {
       const locked = await SupportTicket.findByPk(id, {
         transaction: t,
@@ -902,6 +907,10 @@ export class SupportTicketsService {
       if (!(await isAdminActor(actor))) {
         throw new AppError(ERROR_MESSAGES.TICKET_FORBIDDEN, 403, ERROR_CODES.TICKET_FORBIDDEN);
       }
+      if (overdueCutoff && (
+        locked.status !== SUPPORT_TICKET_STATUS.OPEN || locked.firstResponseAt ||
+        locked.priority === SUPPORT_TICKET_PRIORITY.URGENT || locked.createdAt > overdueCutoff
+      )) return null;
 
       const fromPriority = locked.priority;
       const toPriority = SUPPORT_TICKET_PRIORITY.URGENT;
@@ -1076,7 +1085,7 @@ export class SupportTicketsService {
   }
 
   /**
-   * Auto-escalate OPEN, unassigned tickets past `SUPPORT_TICKET_SLA_HOURS`.
+   * Auto-escalate unanswered OPEN tickets past `SUPPORT_TICKET_SLA_HOURS`.
    * Reuses `escalate()` verbatim — the exact same priority-bump + queue-reassignment
    * logic the manual `POST /:id/escalate` endpoint uses — so this job cannot drift
    * from that behavior. Called from the notification scheduler tick.
@@ -1086,7 +1095,7 @@ export class SupportTicketsService {
     const due = await SupportTicket.findAll({
       where: {
         status: SUPPORT_TICKET_STATUS.OPEN,
-        assignedToId: null,
+        firstResponseAt: null,
         priority: { [Op.ne]: SUPPORT_TICKET_PRIORITY.URGENT },
         createdAt: { [Op.lte]: cutoff },
       },
@@ -1107,8 +1116,7 @@ export class SupportTicketsService {
     let count = 0;
     for (const ticket of due) {
       try {
-        await this.escalate(ticket.id, systemActor);
-        count += 1;
+        if (await this.escalate(ticket.id, systemActor, cutoff)) count += 1;
       } catch (err) {
         // Ticket may have changed state concurrently (picked up/resolved) — skip and continue.
         logger.warn('Auto-escalation skipped for ticket', {

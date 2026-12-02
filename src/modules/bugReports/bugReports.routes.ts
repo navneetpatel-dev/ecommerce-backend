@@ -68,14 +68,12 @@ router.post('/:id/verify', authenticate, bugReportsController.verify);
 router.post(
   '/:id/comments',
   authenticate,
-  authorize(PERMISSIONS.BUG_REPORT_MANAGE),
   validate(BugCommentSchema),
   bugReportsController.addComment,
 );
 router.get(
   '/:id/comments',
   authenticate,
-  authorize(PERMISSIONS.BUG_REPORT_MANAGE),
   bugReportsController.listComments,
 );
 router.get('/:id', authenticate, bugReportsController.getById);

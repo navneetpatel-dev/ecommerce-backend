@@ -70,7 +70,7 @@ describe('applyShipmentStatus idempotency (F-17)', () => {
     assert.equal(updateCount, 0);
   });
 
-  it('settles COD and notifies once on a webhook-only DELIVERED transition', async () => {
+  it('settles COD and notifies once on DELIVERED with collection evidence', async () => {
     stubTransaction();
     let orderPaid = false;
     let notifyCount = 0;
@@ -119,7 +119,10 @@ describe('applyShipmentStatus idempotency (F-17)', () => {
     // reads whether that shipment's cash was collected.
     mock.method(SubOrder, 'findAll', async () => [{ id: 'sub-3', status: 'DELIVERED', shipment }]);
 
-    await shippingService.applyShipmentStatus(shipment as unknown as Shipment, 'DELIVERED');
+    await shippingService.applyShipmentStatus(shipment as unknown as Shipment, 'DELIVERED', {
+      codCollected: true,
+      codCollectedAt: new Date(),
+    });
 
     assert.equal(shipment.status, 'DELIVERED');
     assert.equal(orderPaid, true);

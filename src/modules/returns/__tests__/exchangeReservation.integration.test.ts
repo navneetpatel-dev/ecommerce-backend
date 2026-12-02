@@ -98,7 +98,7 @@ describe('exchange replacement stock', { skip: SKIP_ON_DEV_DB }, () => {
     await rows(`UPDATE return_requests SET status = 'PICKUP_SCHEDULED' WHERE id = :id RETURNING id`, { id: request.returnId });
     world.expectStatus(await move(request, 'RECEIVED'), 200, 'received');
     assert.equal(await stockOf(request), 0);
-    assert.deepEqual(await historyOf(request), [['EXCHANGE_SENT', 1, 0]]);
+    assert.deepEqual(await historyOf(request), [['EXCHANGE_RESERVED', 1, 0]]);
   });
 
   it('leaves a refund return as it was: it cannot be rejected after approval', async () => {

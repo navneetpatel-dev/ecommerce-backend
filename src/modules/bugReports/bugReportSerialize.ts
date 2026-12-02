@@ -7,6 +7,7 @@ import type { BugReportComment } from '@database/models/bugReportComment.model';
 import type { User } from '@database/models/user.model';
 import { toPlain } from '@core/repository/toPlain';
 import { extractS3KeyFromUrl, signedGetObjectUrlMap } from '@config/s3';
+import { sanitizeBugPageUrl } from './bugPageUrl';
 
 type PlainAttachment = {
   id: string;
@@ -23,6 +24,7 @@ type PlainComment = {
   authorId: string;
   author?: { name?: string } | null;
   body: string;
+  reporterVisible?: boolean;
   createdAt: Date;
 };
 
@@ -57,7 +59,7 @@ type PlainBug = {
   wontFixReason?: string | null;
   reporter?: { name?: string } | null;
   assignedTo?: { name?: string } | null;
-  duplicateOf?: { id?: string; reportNumber?: string } | null;
+  duplicateOf?: { id?: string; reportNumber?: string; status?: string } | null;
 };
 
 /** Public timeline actions visible to reporters (excludes internal comments). */
@@ -102,6 +104,7 @@ export function serializeComment(row: BugReportComment & { author?: User }) {
     authorId: plain.authorId,
     authorName: plain.author?.name ?? null,
     body: plain.body,
+    reporterVisible: plain.reporterVisible === true,
     createdAt: plain.createdAt,
   };
 }
@@ -177,10 +180,11 @@ export function serializeBugReport(
     status: plain.status,
     duplicateOfId: plain.duplicateOfId ?? plain.duplicateOf?.id ?? null,
     duplicateOfReportNumber: plain.duplicateOf?.reportNumber ?? null,
+    duplicateOfStatus: plain.duplicateOf?.status ?? null,
     assignedToId: plain.assignedToId ?? null,
     assignedToName: plain.assignedTo?.name ?? null,
     affectedModule: plain.affectedModule,
-    pageUrl: plain.pageUrl ?? null,
+    pageUrl: sanitizeBugPageUrl(plain.pageUrl),
     userAgent: plain.userAgent ?? null,
     browserName: plain.browserName ?? null,
     osName: plain.osName ?? null,

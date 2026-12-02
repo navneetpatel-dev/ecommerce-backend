@@ -18,11 +18,11 @@ import { ValidationError } from '@core/errors/ValidationError';
 import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
 import { ORDER_STATUS } from '@core/constants/statuses';
 import { Op, type Transaction } from 'sequelize';
-import { settleCodPaymentIfComplete } from './codSettlement';
+import { lockShipmentOrder, settleCodPaymentIfComplete } from './codSettlement';
 import { canSeeShipmentDetails, type ShipmentViewer } from './shipmentAccess';
 import { rollUpOrderStatus } from '@modules/orders/orderStatusRollup';
 import { sequelize } from '@database/models';
-import type { CreateZoneRequest, UpdateZoneRequest, CreateRateRequest, UpdateRateRequest, GetShippingRatesRequest } from './shipping.dto';
+import type { CreateZoneRequest, UpdateZoneRequest, GetShippingRatesRequest } from './shipping.dto';
 import { logAudit } from '@modules/audit/audit.service';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { settingsService } from '@modules/settings/settings.service';
@@ -30,6 +30,7 @@ import { notificationsService } from '@modules/notifications/notifications.servi
 import { DEFAULT_VARIANT_WEIGHT_GRAMS, resolveCartVendorWeightGrams } from './shippingWeight';
 import { resolveShippingDisplayKey } from '@modules/checkout/checkoutOrderTotals';
 import { WebhookPayloadSchema } from './shipping.dto';
+import { adminShippingRates } from './adminShippingRates';
 import { issueTaxInvoicesOnDispatch } from '@modules/pricing/taxInvoiceIssue';
 import { issueRtoCreditNotes, refundReturnedUndeliveredPart } from './rtoSettlement';
 import { reverseTcsForReturnedPart } from '@modules/pricing/tcsLedger';
@@ -58,6 +59,9 @@ function effectiveFreeShippingThreshold(rate: { freeShippingThreshold?: unknown 
 
 /** Shipment statuses that mean the goods have been dispatched. */
 const DISPATCHED_SHIPMENT_STATUSES = new Set(['PICKED_UP', 'IN_TRANSIT', 'OUT_FOR_DELIVERY', 'DELIVERED']);
+const validRateBand = sequelize.literal(
+  'COALESCE("minWeightGrams", 0) >= 0 AND "maxWeightGrams" > 0 AND COALESCE("minWeightGrams", 0) <= "maxWeightGrams"',
+);
 
 export type ShippingQuoteRate = {
   method: 'STANDARD' | 'EXPRESS';
@@ -306,6 +310,7 @@ export const shippingService = {
     const weightFloorWhere = {
       zoneId: { [Op.in]: zoneIds },
       minWeightGrams: { [Op.lte]: params.weightGrams },
+      [Op.and]: validRateBand,
       ...methodFilter,
     };
 
@@ -435,7 +440,7 @@ export const shippingService = {
     }
 
     const rates = await ShippingRate.findAll({
-      where: { zoneId: { [Op.in]: zones.map((zone) => zone.id) } },
+      where: { zoneId: { [Op.in]: zones.map((zone) => zone.id) }, [Op.and]: validRateBand },
     });
     const platformThreshold = platformFreeShippingThreshold(await settingsService.getPlatformSettings());
 
@@ -509,76 +514,7 @@ export const shippingService = {
     }
   },
 
-  async listAdminRates() {
-    return ShippingRate.findAll({ order: [['createdAt', 'DESC']] });
-  },
-
-  async createRate(dto: CreateRateRequest, actorId: string) {
-    const rate = await ShippingRate.create({
-      zoneId: dto.zoneId,
-      method: dto.method,
-      minWeightGrams: dto.minWeightGrams ?? 0,
-      maxWeightGrams: dto.maxWeightGrams,
-      price: dto.price,
-      estimatedDays: dto.estimatedDays,
-      freeShippingThreshold: dto.freeShippingThreshold ?? null,
-      vendorId: dto.vendorId ?? null,
-      createdBy: actorId,
-      updatedBy: null,
-      deletedBy: null,
-    });
-
-    await logAudit({
-      actorId,
-      action: 'SHIPPING_RATE_CREATED',
-      entityType: 'ShippingRate',
-      entityId: rate.id,
-      metadata: { zoneId: dto.zoneId, method: dto.method, price: dto.price },
-    });
-
-    return rate;
-  },
-
-  async updateRate(id: string, dto: UpdateRateRequest, actorId: string) {
-    const rate = await ShippingRate.findByPk(id);
-    if (!rate) throw new NotFoundError('ShippingRate');
-
-    await rate.update({
-      ...(dto.zoneId !== undefined ? { zoneId: dto.zoneId } : {}),
-      ...(dto.method !== undefined ? { method: dto.method } : {}),
-      ...(dto.minWeightGrams !== undefined ? { minWeightGrams: dto.minWeightGrams } : {}),
-      ...(dto.maxWeightGrams !== undefined ? { maxWeightGrams: dto.maxWeightGrams } : {}),
-      ...(dto.price !== undefined ? { price: dto.price } : {}),
-      ...(dto.estimatedDays !== undefined ? { estimatedDays: dto.estimatedDays } : {}),
-      ...(dto.freeShippingThreshold !== undefined ? { freeShippingThreshold: dto.freeShippingThreshold } : {}),
-      ...(dto.vendorId !== undefined ? { vendorId: dto.vendorId } : {}),
-      updatedBy: actorId,
-    });
-
-    await logAudit({
-      actorId,
-      action: 'SHIPPING_RATE_UPDATED',
-      entityType: 'ShippingRate',
-      entityId: id,
-      metadata: { patch: dto },
-    });
-
-    return rate;
-  },
-
-  async deleteRate(id: string, actorId: string) {
-    const rate = await ShippingRate.findByPk(id);
-    if (!rate) throw new NotFoundError('ShippingRate');
-
-    await rate.destroy();
-
-    await logAudit({
-      actorId,
-      action: 'SHIPPING_RATE_DELETED',
-      entityType: 'ShippingRate',
-      entityId: id,
-    });
-  },
+  ...adminShippingRates,
 
   async getShipmentByTracking(trackingNumber: string, actor: TrackingActor): Promise<Record<string, unknown>> {
     const shipment = await Shipment.findOne({
@@ -623,29 +559,35 @@ export const shippingService = {
 
   /** Customer picks a redelivery window after a FAILED attempt (tracking page CTA). */
   async rescheduleDelivery(trackingNumber: string, userId: string, slot: string): Promise<Shipment> {
-    const shipment = await Shipment.findOne({
-      where: { trackingNumber },
-      include: [
-        {
-          model: SubOrder,
-          as: 'subOrder',
-          include: [{ model: Order, as: 'order', attributes: ['userId'] }],
-        },
-      ],
-    });
-    if (!shipment) throw new NotFoundError('Shipment');
-    const owner = (shipment as Shipment & { subOrder?: SubOrder & { order?: Order } }).subOrder?.order?.userId;
-    if (owner !== userId) throw new ForbiddenError(ERROR_MESSAGES.NO_ACCESS_TO_ORDER);
-    if (shipment.status === 'RTO_INITIATED' || shipment.status === 'RTO_DELIVERED') {
-      throw new ValidationError({
-        status: ['This parcel has exceeded delivery attempts and is being returned to the seller. It cannot be rescheduled.'],
+    return sequelize.transaction(async (transaction) => {
+      const shipment = await Shipment.findOne({
+        where: { trackingNumber },
+        include: [
+          {
+            model: SubOrder,
+            as: 'subOrder',
+            include: [{ model: Order, as: 'order', attributes: ['userId'] }],
+          },
+        ],
+        transaction,
+        lock: { level: transaction.LOCK.UPDATE, of: Shipment },
       });
-    }
-    if (shipment.status !== 'FAILED') {
-      throw new ValidationError({ status: ['Only a failed delivery attempt can be rescheduled'] });
-    }
-    await shipment.update({ preferredRedeliverySlot: slot, status: 'IN_TRANSIT' });
-    return shipment;
+      if (!shipment) throw new NotFoundError('Shipment');
+      const owner = (shipment as Shipment & { subOrder?: SubOrder & { order?: Order } }).subOrder?.order?.userId;
+      if (owner !== userId) throw new ForbiddenError(ERROR_MESSAGES.NO_ACCESS_TO_ORDER);
+      if (shipment.status === 'RTO_INITIATED' || shipment.status === 'RTO_DELIVERED') {
+        throw new ValidationError({
+          status: ['This parcel has exceeded delivery attempts and is being returned to the seller. It cannot be rescheduled.'],
+        });
+      }
+      if (shipment.status !== 'FAILED') {
+        throw new ValidationError({ status: ['Only a failed delivery attempt can be rescheduled'] });
+      }
+      if (shipment.preferredRedeliverySlot !== slot) {
+        await shipment.update({ preferredRedeliverySlot: slot, redeliveryConfirmedAt: null }, { transaction });
+      }
+      return shipment;
+    });
   },
 
   async handleWebhook(carrier: string, rawBody: Buffer | string, signature: string | undefined, suppliedEventId?: string) {
@@ -670,7 +612,7 @@ export const shippingService = {
     } catch {
       throw new ValidationError(ERROR_MESSAGES.INVALID_WEBHOOK_PAYLOAD);
     }
-    const { trackingNumber, status } = WebhookPayloadSchema.parse(payload);
+    const { trackingNumber, status, codCollectedAmount } = WebhookPayloadSchema.parse(payload);
     const eventId = suppliedEventId?.trim() || crypto.createHash('sha256').update(bodyString).digest('hex');
     if (!normalizedCarrier || eventId.length > 191) {
       throw new ValidationError(ERROR_MESSAGES.INVALID_WEBHOOK_PAYLOAD);
@@ -688,18 +630,23 @@ export const shippingService = {
       });
       if (!created) return { received: true, duplicate: true };
 
-      const shipment = await shippingService.processWebhook(trackingNumber, status, transaction);
+      const shipment = await shippingService.processWebhook(trackingNumber, status, transaction, codCollectedAmount);
       return { received: true, duplicate: false, shipment };
     });
   },
 
-  async processWebhook(trackingNumber: string, status: string, transaction?: Transaction) {
+  async processWebhook(trackingNumber: string, status: string, transaction?: Transaction, codCollectedAmount?: number) {
     const normalizedStatus = String(status)
       .toUpperCase()
       .replace(/[\s-]+/g, '_');
     const mappedStatus = WEBHOOK_STATUS_MAP[normalizedStatus];
     if (!mappedStatus) throw new ValidationError(ERROR_MESSAGES.SHIPPING_STATUS_UNSUPPORTED);
 
+    if (transaction) {
+      const lookup = await Shipment.findOne({ where: { trackingNumber }, attributes: ['subOrderId'], transaction });
+      if (!lookup) throw new NotFoundError('Shipment');
+      await lockShipmentOrder(lookup.subOrderId, transaction);
+    }
     const shipment = await Shipment.findOne({
       where: { trackingNumber },
       transaction,
@@ -707,12 +654,25 @@ export const shippingService = {
     });
     if (!shipment) throw new NotFoundError('Shipment');
 
-    return shippingService.applyShipmentStatus(shipment, mappedStatus, { updatedBy: null }, transaction);
+    const extra: Partial<Shipment> = { updatedBy: null };
+    if (mappedStatus === 'DELIVERED' && shipment.codAmount != null && codCollectedAmount != null) {
+      if (toPaise(codCollectedAmount) !== toPaise(Number(shipment.codAmount))) {
+        throw new ValidationError({ codCollectedAmount: ['Collected cash must match the amount due on this parcel'] });
+      }
+      extra.codCollected = true;
+      extra.codCollectedAt = new Date();
+    }
+    return shippingService.applyShipmentStatus(shipment, mappedStatus, extra, transaction);
   },
 
   async applyShipmentStatus(shipment: Shipment, status: string, extra: Partial<Shipment> = {}, existingTransaction?: Transaction) {
     const apply = async (transaction: Transaction) => {
       if (shipment.status === status) {
+        if (status === 'DELIVERED' && !shipment.codCollected && extra.codCollected === true && shipment.codAmount != null) {
+          await shipment.update(extra, { transaction });
+          await settleCodPaymentIfComplete(shipment.subOrderId, transaction);
+          return shipment;
+        }
         if (isTerminalShipmentStatus(status) || status === 'FAILED') {
           return shipment;
         }
@@ -726,7 +686,6 @@ export const shippingService = {
       const isFailedAttempt = status === 'FAILED';
       const nextFailedCount = isFailedAttempt ? Number(shipment.failedAttemptCount ?? 0) + 1 : shipment.failedAttemptCount;
       const resolvedStatus = isFailedAttempt && nextFailedCount >= MAX_DELIVERY_ATTEMPTS ? 'RTO_INITIATED' : status;
-      const isCodDelivery = status === 'DELIVERED' && shipment.codAmount != null;
 
       await shipment.update(
         {
@@ -735,11 +694,8 @@ export const shippingService = {
           deliveredAt: status === 'DELIVERED' ? new Date() : shipment.deliveredAt,
           failedAttemptCount: isFailedAttempt ? nextFailedCount : shipment.failedAttemptCount,
           lastFailedAttemptAt: isFailedAttempt ? new Date() : shipment.lastFailedAttemptAt,
-          ...(isCodDelivery
-            ? {
-                codCollected: true,
-                codCollectedAt: extra.codCollectedAt ?? new Date(),
-              }
+          ...(isFailedAttempt || status === 'RTO_INITIATED'
+            ? { preferredRedeliverySlot: null, redeliveryConfirmedAt: null }
             : {}),
           ...extra,
         },
@@ -787,14 +743,14 @@ export const shippingService = {
   async getVendorFreeShippingThreshold(vendorId: string | null): Promise<number | null> {
     const own = vendorId
       ? await ShippingRate.findAll({
-          where: { vendorId },
+          where: { vendorId, [Op.and]: validRateBand },
           attributes: ['freeShippingThreshold'],
         })
       : [];
     const rates = own.length
       ? own
       : await ShippingRate.findAll({
-          where: { vendorId: null },
+          where: { vendorId: null, [Op.and]: validRateBand },
           attributes: ['freeShippingThreshold'],
         });
     if (!rates.length) return null;

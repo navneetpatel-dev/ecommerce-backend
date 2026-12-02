@@ -12,6 +12,8 @@ import { ValidationError } from '@core/errors/ValidationError';
 import { logAudit } from '@modules/audit/audit.service';
 import type { AdminShipmentStatus } from './shipping.dto';
 import { SHIPMENT_STATUS_TRANSITIONS, shippingService } from './shipping.service';
+import { lockShipmentOrder } from './codSettlement';
+import { toPaise } from '@modules/pricing/money';
 
 /** Admin hand-moves of a shipment, and the queue of parcels returning to the seller. */
 export const adminShipmentStatusService = {
@@ -26,16 +28,26 @@ export const adminShipmentStatusService = {
   async updateStatus(
     shipmentId: string,
     actorId: string,
-    input: { status: AdminShipmentStatus; reason?: string; codCollected?: boolean },
+    input: { status: AdminShipmentStatus; reason?: string; codCollected?: boolean; codCollectedAmount?: number },
   ): Promise<Shipment> {
     const updated = await sequelize.transaction(async (transaction) => {
+      const lookup = await Shipment.findByPk(shipmentId, { attributes: ['subOrderId'], transaction });
+      if (!lookup) throw new NotFoundError('Shipment');
+      await lockShipmentOrder(lookup.subOrderId, transaction);
       const shipment = await Shipment.findByPk(shipmentId, { transaction, lock: transaction.LOCK.UPDATE });
       if (!shipment) throw new NotFoundError('Shipment');
       const from = shipment.status;
-      if (!SHIPMENT_STATUS_TRANSITIONS[from]?.includes(input.status)) {
+      const reconcilingCod = from === 'DELIVERED' && input.status === 'DELIVERED' &&
+        Number(shipment.codAmount ?? 0) > 0 && !shipment.codCollected;
+      if (!reconcilingCod && !SHIPMENT_STATUS_TRANSITIONS[from]?.includes(input.status)) {
         throw new ValidationError({ status: [`Cannot move a shipment from ${from} to ${input.status}`] });
       }
       const reason = input.reason?.trim() || null;
+      if (reconcilingCod && (!reason || input.codCollected !== true ||
+          input.codCollectedAmount == null ||
+          toPaise(input.codCollectedAmount) !== toPaise(Number(shipment.codAmount)))) {
+        throw new ValidationError({ codCollectedAmount: ['Confirm the full cash amount and give the collection reference'] });
+      }
       if (input.status === 'FAILED' && !reason) {
         throw new ValidationError({ reason: ['Give the reason the delivery attempt failed'] });
       }
@@ -68,13 +80,14 @@ export const adminShipmentStatusService = {
       }
       await logAudit({
         actorId,
-        action: 'SHIPMENT_STATUS_UPDATED',
+        action: reconcilingCod ? 'SHIPMENT_COD_RECONCILED' : 'SHIPMENT_STATUS_UPDATED',
         entityType: 'Shipment',
         entityId: shipment.id,
         metadata: {
           from,
           to: shipment.status,
           ...(reason ? { reason } : {}),
+          ...(reconcilingCod ? { codCollectedAmount: input.codCollectedAmount } : {}),
           ...(input.status === 'DELIVERED' && isCod ? { codCollected: Boolean(input.codCollected) } : {}),
         },
         transaction,

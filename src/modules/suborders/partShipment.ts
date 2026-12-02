@@ -3,7 +3,6 @@ import { ValidationError } from '@core/errors';
 import { Order } from '@database/models/order.model';
 import { Shipment } from '@database/models/shipment.model';
 import { codAmountForSubOrder } from '@modules/shipping/codCollection';
-import { shippingService } from '@modules/shipping/shipping.service';
 
 /**
  * Records a part's dispatch: its shipment (created, or re-dispatched with a corrected
@@ -56,12 +55,7 @@ export async function recordPartShipment(
     } as never,
     transaction,
   });
-  if (!created) {
-    await shippingService.applyShipmentStatus(
-      shipment,
-      'IN_TRANSIT',
-      { trackingNumber: trackingId, carrier: shipment.carrier ?? 'MANUAL' },
-      transaction,
-    );
+  if (!created && shipment.trackingNumber !== trackingId) {
+    await shipment.update({ trackingNumber: trackingId }, { transaction });
   }
 }

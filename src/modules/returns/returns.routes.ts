@@ -3,7 +3,10 @@ import { authenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import { CreateReturnRequestSchema, TransitionReturnSchema, DisputeReturnSchema, ResolveReturnDisputeSchema } from './returns.dto';
+import {
+  CreateReturnRequestSchema, TransitionReturnSchema, DisputeReturnSchema, ResolveReturnDisputeSchema,
+  FailedReturnPickupSchema, DispatchReplacementSchema,
+} from './returns.dto';
 import * as returnsController from './returns.controller';
 
 const router = Router();
@@ -30,6 +33,9 @@ router.get(
   returnsController.downloadDebitNote,
 );
 router.patch('/:id/transition', authenticate, authorize(PERMISSIONS.ORDER_REFUND), validate(TransitionReturnSchema), returnsController.transition);
+router.post('/:id/pickup-failed', authenticate, authorize(PERMISSIONS.ORDER_REFUND), validate(FailedReturnPickupSchema), returnsController.failedPickup);
+router.post('/:id/replacement/dispatch', authenticate, authorize(PERMISSIONS.ORDER_REFUND, PERMISSIONS.SUBORDER_MANAGE), validate(DispatchReplacementSchema), returnsController.dispatchReplacement);
+router.post('/:id/replacement/deliver', authenticate, authorize(PERMISSIONS.ORDER_REFUND), returnsController.deliverReplacement);
 router.post(
   '/:id/restock',
   authenticate,

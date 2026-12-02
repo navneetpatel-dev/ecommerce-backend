@@ -21,6 +21,7 @@ import { appliedCouponsForOrder } from '@modules/coupons/couponUsage';
 import { cancelPaidOrder } from './ordersCancel.service';
 import type { GetOrdersQuery } from './orders.dto';
 import { ReturnRequest } from '@database/models/returnRequest.model';
+import { blocksAnotherReturn } from '@modules/returns/returnLineEligibility';
 import { Op } from 'sequelize';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { ORDER_STATUS, REFUND_STATUS, RETURN_STATUS } from '@core/constants/statuses';
@@ -183,7 +184,7 @@ export class OrdersService {
     }
     const rows = await ReturnRequest.findAll({
       where: { subOrderId: { [Op.in]: subOrderIds } },
-      attributes: ['id', 'status', 'refundStatus', 'orderItemId'],
+      attributes: ['id', 'status', 'type', 'refundStatus', 'orderItemId', 'receivedAt'],
     });
     const openStatuses = new Set<string>([
       RETURN_STATUS.REQUESTED,
@@ -195,8 +196,7 @@ export class OrdersService {
     const returnRefundAlerts = rows
       .filter((row) => row.refundStatus === REFUND_STATUS.INITIATED || row.refundStatus === REFUND_STATUS.FAILED)
       .map((row) => ({ id: row.id, refundStatus: String(row.refundStatus) }));
-    // One return per line: a line with any return request can't be returned again.
-    const linesWithReturns = new Set(rows.map((row) => String(row.orderItemId)));
+    const linesWithReturns = new Set(rows.filter(blocksAnotherReturn).map((row) => String(row.orderItemId)));
     return { openReturnCount, returnRefundAlerts, linesWithReturns };
   }
 

@@ -136,7 +136,8 @@ export function defaultCta(type: NotificationType, data: EmailTemplateData): { l
     case 'BUG_REPORT_TRIAGED':
     case 'BUG_REPORT_FIXED':
     case 'BUG_REPORT_WONT_FIX':
-    case 'BUG_REPORT_DUPLICATE': {
+    case 'BUG_REPORT_DUPLICATE':
+    case 'BUG_REPORT_DUPLICATE_PROGRESS': {
       const bugReportId = str(data, 'bugReportId');
       const reporterRole = str(data, 'reporterRole');
       const fallback =

@@ -50,11 +50,9 @@ const ADMIN_QUEUE_ROUTES: [string, string][] = [
   ['post', '/:id/status'],
   ['post', '/:id/duplicate'],
   ['post', '/:id/wont-fix'],
-  ['post', '/:id/comments'],
-  ['get', '/:id/comments'],
 ];
 
-describe('the admin bug-report queue (all 8 routes) is Super Admin only', () => {
+describe('the admin bug-report actions are Super Admin only', () => {
   for (const [method, path] of ADMIN_QUEUE_ROUTES) {
     it(`${method.toUpperCase()} /bug-reports${path}: Super Admin passes`, async () => {
       assert.equal(await guard(method, path, ROLES.SUPER_ADMIN, permsOf(ROLES.SUPER_ADMIN)), undefined);

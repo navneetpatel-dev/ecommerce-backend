@@ -93,6 +93,7 @@ export const EMAIL_COPY = {
     BUG_REPORT_FIXED: 'Bug report fixed — {reportNumber}',
     BUG_REPORT_WONT_FIX: 'Bug report update — {reportNumber}',
     BUG_REPORT_DUPLICATE: 'Bug report marked duplicate — {reportNumber}',
+    BUG_REPORT_DUPLICATE_PROGRESS: 'Update on bug report {reportNumber}',
     ADMIN_BROADCAST: '{subject}',
     PASSWORD_CHANGED: 'Your password was changed',
     NEW_DEVICE_LOGIN: 'New sign-in to your account',
@@ -213,6 +214,7 @@ export const EMAIL_COPY = {
     VENDOR_ORDER_CANCELLED: 'Suborder for order #{orderNumber} was cancelled by {cancelledBy}. Please do not dispatch.',
     BUG_REPORT_TRIAGED: 'Your bug report {reportNumber} ({title}) has been triaged.',
     BUG_REPORT_FIXED: 'Your bug report {reportNumber} ({title}) has been marked fixed.',
+    BUG_REPORT_DUPLICATE_PROGRESS: 'The linked report {duplicateOfReportNumber} for your report {reportNumber} is now {linkedStatus}.',
     BUG_REPORT_WONT_FIX:
       'Your bug report {reportNumber} ({title}) will not be fixed. Reason: {reason}',
     BUG_REPORT_DUPLICATE:
