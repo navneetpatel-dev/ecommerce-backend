@@ -91,6 +91,15 @@ router.post(
   validate(SubmitOnBehalfSchema),
   productsController.submitForVendor,
 );
+// The retained CSV endpoint shares validation and row results across both roles.
+router.post(
+  '/bulk-import/on-behalf/:vendorId',
+  authenticate,
+  authorize(PERMISSIONS.PRODUCT_CREATE),
+  authorize(PERMISSIONS.PRODUCT_MANAGE),
+  bulkImportUploadMiddleware,
+  productsController.bulkImportProducts,
+);
 // Vendor-self CSV bulk import
 router.post(
   '/bulk-import',
@@ -116,7 +125,7 @@ router.post(
   checkOwnership('product'),
   productsController.submitForApproval,
 );
-// The vendor takes their own listing off sale and puts it back (the service refuses anyone else).
+// Vendors can manage their own listings and Super Admin can act across stores.
 router.post('/:id/pause', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.pauseProduct);
 router.post(
   '/:id/resume',

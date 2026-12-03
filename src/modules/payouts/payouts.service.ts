@@ -18,7 +18,7 @@ import { notificationsService } from '@modules/notifications/notifications.servi
 import { findSuperAdminUserIds, findVendorOwnerUserId } from '@modules/notifications/orderNotifications';
 import { logger } from '@core/logger';
 import { Op, type WhereOptions } from 'sequelize';
-import { escapeLikePattern } from '@modules/search/search.utils';
+import { payoutSearchConditions } from './payoutSearch';
 import { settingsService } from '@modules/settings/settings.service';
 import { fromPaise, roundMoney } from '@modules/pricing/money';
 import { payoutRatesFromSettings, vendorPayoutBreakdown } from '@modules/pricing/vendorPayout';
@@ -171,16 +171,7 @@ export class PayoutsService {
         ...(query.to ? { [Op.lte]: query.to } : {}),
       };
     }
-    if (query.search) {
-      const pattern = `%${escapeLikePattern(query.search)}%`;
-      where[Op.or] = [
-        { '$Vendor.businessName$': { [Op.iLike]: pattern } },
-        { paymentReferenceNumber: { [Op.iLike]: pattern } },
-        sequelize.where(sequelize.cast(sequelize.col('Payout.id'), 'text'), {
-          [Op.iLike]: pattern,
-        }),
-      ];
-    }
+    if (query.search) where[Op.or] = payoutSearchConditions(query.search);
     const { rows, count } = await Payout.findAndCountAll({
       where: where as WhereOptions<Payout>,
       include: [vendorInclude],

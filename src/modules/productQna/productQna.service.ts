@@ -150,6 +150,7 @@ export class ProductQnaService {
     vendorId: string | null,
     answer: string,
     actor?: { id: string; role: { name: string }; roleId?: string; permissions?: string[] },
+    onBehalf = false,
   ) {
     let publishedQuestionUserId: string | null = null;
     let publishedProductName: string | null = null;
@@ -177,6 +178,10 @@ export class ProductQnaService {
         vendorId && product?.vendorId === vendorId
           ? PRODUCT_ANSWER_AUTHOR_TYPE.VENDOR
           : PRODUCT_ANSWER_AUTHOR_TYPE.CUSTOMER;
+
+      if (onBehalf && authorType !== PRODUCT_ANSWER_AUTHOR_TYPE.VENDOR) {
+        throw new ForbiddenError(ERROR_MESSAGES.FORBIDDEN);
+      }
 
       if (authorType === PRODUCT_ANSWER_AUTHOR_TYPE.VENDOR && actor?.role) {
         const isOwner = actor.role.name === ROLES.VENDOR_OWNER;
@@ -220,6 +225,7 @@ export class ProductQnaService {
           authorType,
           answer,
           status: answerStatus,
+          ...(onBehalf ? { createdBy: actor?.id } : {}),
         },
         { transaction: t },
       ).catch((error: unknown) => {

@@ -13,7 +13,7 @@ import { notifyVendorOfArchive } from '@modules/notifications/events/listingEven
 import { vendorsService } from '@modules/vendors/vendors.service';
 import { productsRepository } from './products.repository';
 
-/** Taking a listing off sale and putting it back: the vendor pauses, the platform archives. */
+/** Pausing preserves the listing lifecycle. Archiving is a platform enforcement action. */
 
 async function load(id: string, transaction: Transaction) {
   const product = await productsRepository.findById(id, { transaction, lock: transaction.LOCK?.UPDATE });
@@ -28,15 +28,15 @@ export async function assertCategoryOpen(categoryId: string, transaction?: Trans
   }
 }
 
-async function ownListing(id: string, vendorId: string | null, transaction: Transaction) {
+async function manageableListing(id: string, vendorId: string | null, transaction: Transaction, isAdmin: boolean) {
   const product = await load(id, transaction);
-  if (!vendorId || product.vendorId !== vendorId) throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_PRODUCT);
+  if (!isAdmin && (!vendorId || product.vendorId !== vendorId)) throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_PRODUCT);
   return product;
 }
 
-export async function pauseProduct(id: string, vendorId: string | null, actorId: string): Promise<void> {
+export async function pauseProduct(id: string, vendorId: string | null, actorId: string, isAdmin = false): Promise<void> {
   await sequelize.transaction(async (t) => {
-    const product = await ownListing(id, vendorId, t);
+    const product = await manageableListing(id, vendorId, t, isAdmin);
     if (product.status !== PRODUCT_STATUS.LIVE) throw new ValidationError(ERROR_MESSAGES.PRODUCT_NOT_ON_SALE);
     await productsRepository.update(id, { status: PRODUCT_STATUS.PAUSED, pausedAt: new Date(), updatedBy: actorId }, { transaction: t });
     await logAudit({
@@ -44,26 +44,29 @@ export async function pauseProduct(id: string, vendorId: string | null, actorId:
       action: 'PRODUCT_PAUSED',
       entityType: 'Product',
       entityId: id,
-      metadata: { vendorId, name: product.name },
+      metadata: { vendorId: product.vendorId, name: product.name },
       transaction: t,
     });
   });
 }
 
-export async function resumeProduct(id: string, vendorId: string | null, actorId: string): Promise<void> {
+export async function resumeProduct(id: string, vendorId: string | null, actorId: string, isAdmin = false): Promise<void> {
   await sequelize.transaction(async (t) => {
-    const product = await ownListing(id, vendorId, t);
+    const product = await manageableListing(id, vendorId, t, isAdmin);
     if (product.status !== PRODUCT_STATUS.PAUSED) throw new ValidationError(ERROR_MESSAGES.PRODUCT_NOT_PAUSED);
     await assertCategoryOpen(product.categoryId, t);
     const secondary = await ProductCategory.findAll({ where: { productId: id }, attributes: ['categoryId'], transaction: t });
-    await vendorsService.assertCategoriesKycSatisfied(vendorId!, [product.categoryId, ...secondary.map((link) => link.categoryId)]);
+    if (product.vendorId) {
+      await vendorsService.assertNotSuspended(product.vendorId);
+      await vendorsService.assertCategoriesKycSatisfied(product.vendorId, [product.categoryId, ...secondary.map((link) => link.categoryId)]);
+    }
     await productsRepository.update(id, { status: PRODUCT_STATUS.LIVE, pausedAt: null, updatedBy: actorId }, { transaction: t });
     await logAudit({
       actorId,
       action: 'PRODUCT_RESUMED',
       entityType: 'Product',
       entityId: id,
-      metadata: { vendorId, name: product.name },
+      metadata: { vendorId: product.vendorId, name: product.name },
       transaction: t,
     });
   });

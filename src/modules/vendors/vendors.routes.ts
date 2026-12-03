@@ -95,6 +95,8 @@ router.get(
   vendorsController.getDocumentViewUrl,
 );
 
+router.get('/:id/dashboard/summary', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.getAdminVendorDashboardSummary);
+router.get('/:id/dashboard/analytics', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.getAdminVendorDashboardAnalytics);
 router.get('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE, PERMISSIONS.VENDOR_APPROVE), vendorsController.getVendorById);
 router.patch('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), validate(UpdateVendorSchema), vendorsController.updateVendor);
 router.delete('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.deleteVendor);

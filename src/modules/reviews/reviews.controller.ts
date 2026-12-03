@@ -34,6 +34,10 @@ export const getMyReviews = asyncHandler(async (req: Request, res: Response) => 
   res.json(ok(result.reviews, { pagination: result.pagination }));
 });
 
+export const getAdminVendorReviews = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await reviewsService.getVendorReviews(req.params.vendorId!)));
+});
+
 export const getVendorReviews = asyncHandler(async (req: Request, res: Response) => {
   if (!req.user?.vendorId) {
     throw new ForbiddenError(ERROR_MESSAGES.VENDOR_NOT_LINKED);

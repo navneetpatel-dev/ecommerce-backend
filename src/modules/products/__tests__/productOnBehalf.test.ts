@@ -150,11 +150,17 @@ describe('submitProductOnBehalf', () => {
     assert.equal(updates[0]?.rejectionNote, null);
   });
 
-  it('refuses a product the vendor made themselves (403) and one that is already pending or live (422)', async () => {
-    autoApprove(false);
+  it('submits a seller-created listing with recorded consent', async () => {
+    autoApprove(true);
     stored.listedByPlatform = false;
-    await assert.rejects(submitProductOnBehalf('admin-1', 'p1', note), (e) => status(e) === 403);
-    stored.listedByPlatform = true;
+    await submitProductOnBehalf('admin-1', 'p1', note);
+    assert.equal(updates[0]?.status, PRODUCT_STATUS.PENDING_APPROVAL);
+    assert.equal(updates[0]?.vendorConsentNote, note);
+    assert.equal(audits[0]?.actorId, 'admin-1');
+  });
+
+  it('refuses a listing already pending, live or archived', async () => {
+    autoApprove(false);
     for (const s of [PRODUCT_STATUS.PENDING_APPROVAL, PRODUCT_STATUS.LIVE, PRODUCT_STATUS.ARCHIVED]) {
       stored.status = s;
       await assert.rejects(submitProductOnBehalf('admin-1', 'p1', note), (e) => status(e) === 422, s);

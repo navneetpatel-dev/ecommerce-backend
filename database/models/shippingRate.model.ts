@@ -1,3 +1,4 @@
+import type { ModelRegistry } from './index';
 import { Model, DataTypes, Sequelize, InferAttributes, InferCreationAttributes, CreationOptional } from 'sequelize';
 
 export class ShippingRate extends Model<InferAttributes<ShippingRate>, InferCreationAttributes<ShippingRate>> {
@@ -16,6 +17,11 @@ export class ShippingRate extends Model<InferAttributes<ShippingRate>, InferCrea
   declare readonly createdAt: CreationOptional<Date>;
   declare readonly updatedAt: CreationOptional<Date>;
   declare readonly deletedAt: CreationOptional<Date>;
+
+  static associate(models: ModelRegistry) {
+    ShippingRate.belongsTo(models.ShippingZone, { as: 'zone', foreignKey: 'zoneId' });
+    ShippingRate.belongsTo(models.Vendor, { as: 'vendor', foreignKey: 'vendorId' });
+  }
 }
 
 export const initShippingRateModel = (sequelize: Sequelize) => {

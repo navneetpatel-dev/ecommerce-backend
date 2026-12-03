@@ -2,6 +2,10 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
 import { keysetQuerySchema } from '@core/http/keysetPagination';
+import { ROLES } from '@core/constants/statuses';
+import { ERROR_MESSAGES } from '@core/constants/errors';
+import { ForbiddenError } from '@core/errors/ForbiddenError';
+import { findVendorOwnerUserId } from '@modules/notifications/orderNotifications';
 import { sanitizeBugPageUrl } from './bugPageUrl';
 import { bugReportsService } from './bugReports.service';
 import { AdminBugListQuerySchema, MineBugListQuerySchema } from './bugReports.dto';
@@ -27,6 +31,21 @@ export const create = asyncHandler(async (req: Request, res: Response) => {
     req.body as Record<string, unknown>,
     req.get('user-agent') ?? undefined,
     resolvePageUrl(req),
+  );
+  res.status(201).json(ok(created));
+});
+
+export const createForVendor = asyncHandler(async (req: Request, res: Response) => {
+  const vendorId = req.params.vendorId!;
+  const ownerId = await findVendorOwnerUserId(vendorId);
+  if (!ownerId) throw new ForbiddenError(ERROR_MESSAGES.VENDOR_NOT_LINKED);
+  const created = await bugReportsService.create(
+    { id: ownerId, vendorId, roleId: '', role: { name: ROLES.VENDOR_OWNER } },
+    req.body,
+    req.body,
+    req.get('user-agent'),
+    resolvePageUrl(req),
+    req.user!.id,
   );
   res.status(201).json(ok(created));
 });

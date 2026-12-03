@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
+import { findVendorOwnerUserId } from "@modules/notifications/orderNotifications";
+import { updateVendorAnswerOnBehalf } from "./productQnaEdits";
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { buildPaginationMeta, pageLimitQuerySchema } from '@core/http/pagination';
@@ -44,6 +46,25 @@ export const getVendorQuestions = asyncHandler(async (req: Request, res: Respons
   }
   const questions = await productQnaService.getVendorQuestions(req.user.vendorId);
   res.json(ok(questions));
+});
+
+export const getAdminVendorQuestions = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await productQnaService.getVendorQuestions(req.params.vendorId!)));
+});
+
+export const answerForVendor = asyncHandler(async (req: Request, res: Response) => {
+  const vendorId = req.params.vendorId!;
+  const ownerId = await findVendorOwnerUserId(vendorId);
+  if (!ownerId) throw new ForbiddenError(ERROR_MESSAGES.VENDOR_NOT_LINKED);
+  const { answer: text } = AnswerQuestionSchema.parse(req.body);
+  const created = await productQnaService.answerQuestion(req.params.id!, ownerId, vendorId, text, req.user, true);
+  res.status(201).json(ok(await serializeNewAnswer(created)));
+});
+
+export const editAnswerForVendor = asyncHandler(async (req: Request, res: Response) => {
+  const { answer: text } = UpdateAnswerSchema.parse(req.body);
+  const updated = await updateVendorAnswerOnBehalf(req.params.answerId!, req.params.vendorId!, req.user!.id, text);
+  res.json(ok(updated));
 });
 
 export const listPending = asyncHandler(async (req: Request, res: Response) => {

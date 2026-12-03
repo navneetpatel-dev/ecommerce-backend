@@ -31,6 +31,8 @@ import { DEFAULT_VARIANT_WEIGHT_GRAMS, resolveCartVendorWeightGrams } from './sh
 import { resolveShippingDisplayKey } from '@modules/checkout/checkoutOrderTotals';
 import { WebhookPayloadSchema } from './shipping.dto';
 import { adminShippingRates } from './adminShippingRates';
+import { zoneCoverageWhere } from './zoneCoverageWhere';
+import type { ZoneCoverageQuery } from './shippingAdminListQuery';
 import { issueTaxInvoicesOnDispatch } from '@modules/pricing/taxInvoiceIssue';
 import { issueRtoCreditNotes, refundReturnedUndeliveredPart } from './rtoSettlement';
 import { reverseTcsForReturnedPart } from '@modules/pricing/tcsLedger';
@@ -468,10 +470,14 @@ export const shippingService = {
     };
   },
 
-  async listZones(query: { page: number; limit: number }) {
+  async listZones(query: ZoneCoverageQuery) {
     const offset = paginationOffset(query.page, query.limit);
+    const order: [string, string] = query.sort === 'newest'
+      ? ['createdAt', 'DESC']
+      : ['name', query.sort === 'nameDesc' ? 'DESC' : 'ASC'];
     const { rows, count } = await ShippingZone.findAndCountAll({
-      order: [['name', 'ASC']],
+      where: zoneCoverageWhere(query),
+      order: [order, ['id', 'ASC']],
       limit: query.limit,
       offset,
     });

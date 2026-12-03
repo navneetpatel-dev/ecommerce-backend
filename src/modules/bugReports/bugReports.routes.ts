@@ -22,6 +22,13 @@ router.post(
   validate(CreateBugReportSchema),
   bugReportsController.create,
 );
+router.post(
+  '/admin/vendor/:vendorId',
+  authenticate,
+  authorize(PERMISSIONS.BUG_REPORT_MANAGE),
+  validate(CreateBugReportSchema),
+  bugReportsController.createForVendor,
+);
 router.get('/mine', authenticate, bugReportsController.listMine);
 router.get(
   '/admin',

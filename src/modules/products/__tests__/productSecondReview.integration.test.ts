@@ -38,6 +38,33 @@ describe('second Products review regressions', { skip: SKIP_ON_DEV_DB }, () => {
     mock.method(notificationsService, 'enqueue', async () => ({ id: 'local-regression' }) as never);
   });
 
+  it('lets Super Admin pause and resume a seller listing while restricting other sellers', async () => {
+    const product = await world.liveProduct(world.a);
+    const path = `/products/${product.id}`;
+    const denied = await world.call('POST', `${path}/pause`, world.b.owner);
+    assert.equal(denied.status, 403, denied.text);
+    const pause = await world.call('POST', `${path}/pause`, world.admin);
+    assert.equal(pause.status, 200, pause.text);
+    const paused = await rows<{ status: string }>('SELECT status FROM products WHERE id=:id', { id: product.id });
+    assert.equal(paused[0]?.status, 'PAUSED');
+    const resume = await world.call('POST', `${path}/resume`, world.admin);
+    assert.equal(resume.status, 200, resume.text);
+    const live = await rows<{ status: string }>('SELECT status FROM products WHERE id=:id', { id: product.id });
+    assert.equal(live[0]?.status, 'LIVE');
+  });
+
+  it('can opt into the seller pricing review when changing a variant as Super Admin', async () => {
+    const product = await world.liveProduct(world.a);
+    const result = await world.call('PATCH', `/products/variants/${product.variantId}`, world.admin, {
+      price: 95,
+      changeReason: 'Seller requested a price review',
+      sendForReview: true,
+    });
+    assert.equal(result.status, 200, result.text);
+    const current = await rows<{ status: string }>('SELECT status FROM products WHERE id=:id', { id: product.id });
+    assert.equal(current[0]?.status, 'PENDING_APPROVAL');
+  });
+
   it('search preserves all options, including an out-of-stock first option', async () => {
     const product = await world.liveProduct(world.a, { stock: 0 });
     const added = await world.call('POST', `/products/${product.id}/variants`, world.a.owner, {

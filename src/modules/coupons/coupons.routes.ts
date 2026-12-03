@@ -121,6 +121,21 @@ router.post(
   validate(CreateCouponSchema),
   couponsController.createCoupon,
 );
+router.get('/admin/vendor/:vendorId/absorbed-summary', authenticate, authorize(PERMISSIONS.COUPON_MANAGE), couponsController.adminVendorAbsorbedSummary);
+router.post(
+  '/admin/vendor/:vendorId',
+  authenticate,
+  authorize(PERMISSIONS.COUPON_MANAGE),
+  validate(CreateCouponSchema),
+  couponsController.createCouponOnBehalf,
+);
+router.patch(
+  '/admin/vendor/:vendorId/:id',
+  authenticate,
+  authorize(PERMISSIONS.COUPON_MANAGE),
+  validate(UpdateCouponSchema),
+  couponsController.updateCouponOnBehalf,
+);
 router.get('/', authenticate, authorize(PERMISSIONS.COUPON_MANAGE), couponsController.listCoupons);
 router.get('/:id/analytics', authenticate, authorize(PERMISSIONS.COUPON_MANAGE), couponsController.couponAnalytics);
 router.patch(

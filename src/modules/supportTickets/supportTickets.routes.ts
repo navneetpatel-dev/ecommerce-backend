@@ -31,6 +31,13 @@ router.post(
   validate(CreateSupportTicketSchema),
   supportTicketsController.create,
 );
+router.post(
+  '/admin/vendor/:vendorId',
+  authenticate,
+  authorize(PERMISSIONS.TICKET_MANAGE),
+  validate(CreateSupportTicketSchema),
+  supportTicketsController.createForVendor,
+);
 router.get('/mine', authenticate, supportTicketsController.listMine);
 router.get(
   '/vendor',
@@ -50,6 +57,13 @@ router.post(
   authenticate,
   validate(ReplySupportTicketSchema),
   supportTicketsController.reply,
+);
+router.post(
+  '/:id/messages/as-vendor',
+  authenticate,
+  authorize(PERMISSIONS.TICKET_MANAGE),
+  validate(ReplySupportTicketSchema),
+  supportTicketsController.replyAsVendor,
 );
 router.post('/:id/resolve', authenticate, supportTicketsController.resolve);
 router.post('/:id/reopen', authenticate, supportTicketsController.reopen);

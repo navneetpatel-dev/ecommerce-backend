@@ -21,6 +21,7 @@ type PlainMessage = {
   ticketId: string;
   senderId: string;
   senderRole: string;
+  createdBy?: string | null;
   sender?: { name?: string } | null;
   body: string;
   createdAt: Date;
@@ -31,7 +32,7 @@ type PlainTicket = {
   id: string;
   ticketNumber: string;
   customerId: string;
-  customer?: { name?: string } | null;
+  customer?: { name?: string; vendorId?: string | null } | null;
   subject: string;
   description: string;
   category: string;
@@ -86,6 +87,7 @@ export async function serializeMessages(
     senderId: plain.senderId,
     senderRole: plain.senderRole,
     senderName: plain.sender?.name ?? null,
+    postedOnBehalf: Boolean(plain.createdBy && plain.createdBy !== plain.senderId),
     body: plain.body,
     createdAt: plain.createdAt,
     attachments: Array.isArray(plain.attachments)
@@ -113,6 +115,7 @@ export function serializeTicket(
     ticketNumber: plain.ticketNumber,
     customerId: plain.customerId,
     customerName: plain.customer?.name ?? null,
+    sellerIsReporter: Boolean(plain.relatedVendorId && plain.customer?.vendorId === plain.relatedVendorId),
     subject: plain.subject,
     description: plain.description,
     category: plain.category,

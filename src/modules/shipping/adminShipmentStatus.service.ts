@@ -1,12 +1,6 @@
-import { Op } from 'sequelize';
 import { sequelize } from '@database/models';
 import { Shipment } from '@database/models/shipment.model';
 import { ShipmentAttempt } from '@database/models/shipmentAttempt.model';
-import { SubOrder } from '@database/models/subOrder.model';
-import { Order } from '@database/models/order.model';
-import { Address } from '@database/models/address.model';
-import { OrderItem } from '@database/models/orderItem.model';
-import { User } from '@database/models/user.model';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { logAudit } from '@modules/audit/audit.service';
@@ -95,31 +89,5 @@ export const adminShipmentStatusService = {
       return shipment;
     });
     return updated;
-  },
-
-  /** Parcels coming back to the seller (RTO), newest failed attempt first, for the admin queue. */
-  async rtoQueue(): Promise<Shipment[]> {
-    return Shipment.findAll({
-      where: { status: { [Op.in]: ['RTO_INITIATED', 'RTO_DELIVERED'] } },
-      include: [
-        {
-          model: SubOrder,
-          as: 'subOrder',
-          include: [
-            {
-              model: Order,
-              as: 'order',
-              include: [
-                { model: Address, as: 'shippingAddress' },
-                { model: User, as: 'user', attributes: ['id', 'name', 'email', 'phone'] },
-              ],
-            },
-            { model: OrderItem, as: 'items' },
-          ],
-        },
-      ],
-      order: [['lastFailedAttemptAt', 'DESC']],
-      limit: 100,
-    });
   },
 };

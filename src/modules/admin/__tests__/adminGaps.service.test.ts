@@ -152,6 +152,8 @@ describe('Admin gap fixes', () => {
       let patch: Record<string, unknown> | null = null;
       mock.method(ShippingRate, 'findByPk', async () => ({
         id: 'rate-1',
+        minWeightGrams: 0,
+        maxWeightGrams: 1000,
         update: async (fields: Record<string, unknown>) => {
           patch = fields;
         },

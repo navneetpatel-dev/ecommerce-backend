@@ -23,7 +23,7 @@ export async function createProductOnBehalf(actorId: string, dto: CreateProductO
   return product;
 }
 
-/** The platform submits a product it listed, recording how the vendor agreed. Always waits for a different admin's approval. */
+/** Submit a vendor listing with recorded consent and queue it for review. */
 export async function submitProductOnBehalf(actorId: string, productId: string, consentNote: string) {
   const product = await productsRepository.findById(productId);
   if (!product) throw new NotFoundError('Product');

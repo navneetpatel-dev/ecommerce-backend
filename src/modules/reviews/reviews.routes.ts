@@ -14,6 +14,7 @@ router.get('/product/:productId', optionalAuthenticate, reviewsController.getByP
 router.get('/product/:productId/eligibility', authenticate, reviewsController.getMyEligibility);
 router.get('/my-reviews', authenticate, reviewsController.getMyReviews);
 router.get('/awaiting', authenticate, reviewsController.getAwaitingReview);
+router.get('/admin/vendor/:vendorId', authenticate, authorize(PERMISSIONS.REVIEW_MODERATE), reviewsController.getAdminVendorReviews);
 router.get('/vendor/me', authenticate, authorize(PERMISSIONS.REVIEW_RESPOND), reviewsController.getVendorReviews);
 router.post('/:id/flag', authenticate, validate(FlagReviewSchema), reviewsController.flag);
 router.patch('/:id', authenticate, validate(UpdateReviewSchema), reviewsController.update);

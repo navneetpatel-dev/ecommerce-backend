@@ -42,7 +42,8 @@ router.get(
 router.get(
   '/',
   asyncHandler(async (req, res) => {
-    res.json(ok(await listImports(await actorFor(req))));
+    const { vendorId } = z.object({ vendorId: z.string().uuid().optional() }).parse(req.query);
+    res.json(ok(await listImports(await actorFor(req), vendorId)));
   }),
 );
 router.post(

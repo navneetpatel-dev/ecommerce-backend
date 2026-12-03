@@ -121,6 +121,7 @@ export const UpdateProductSchema = z
     codEnabled: z.boolean().nullable().optional(),
     /** Required when a platform admin changes prices or tax details of a live product. */
     changeReason: changeReasonField,
+    sendForReview: z.boolean().optional(),
   })
   .superRefine(assertCompareAtPrice);
 
@@ -204,6 +205,7 @@ export const AddVariantSchema = z.object({
   lowStockAt: variantLowStock.default(5),
   weightGrams: variantWeight.optional(),
   changeReason: changeReasonField,
+    sendForReview: z.boolean().optional(),
 });
 
 export const UpdateVariantSchema = z
@@ -216,6 +218,7 @@ export const UpdateVariantSchema = z
     lowStockAt: variantLowStock.optional(),
     weightGrams: variantWeight.optional(),
     changeReason: changeReasonField,
+    sendForReview: z.boolean().optional(),
   })
   .refine((data) => data.stock === undefined || data.expectedStock !== undefined, {
     path: ['expectedStock'],

@@ -50,6 +50,20 @@ export const updateCoupon = asyncHandler(async (req: Request, res: Response) => 
   res.json(ok(coupon));
 });
 
+export const createCouponOnBehalf = asyncHandler(async (req: Request, res: Response) => {
+  const coupon = await couponsService.createCoupon(CreateCouponSchema.parse(req.body), req.user!.id, {
+    forceVendorId: req.params.vendorId!,
+  });
+  res.status(201).json(ok(coupon));
+});
+
+export const updateCouponOnBehalf = asyncHandler(async (req: Request, res: Response) => {
+  const coupon = await couponsService.updateCoupon(req.params.id!, UpdateCouponSchema.parse(req.body), req.user!.id, {
+    forceVendorId: req.params.vendorId!,
+  });
+  res.json(ok(coupon));
+});
+
 export const listCoupons = asyncHandler(async (req: Request, res: Response) => {
   const query = ListCouponsQuerySchema.parse(req.query);
   const result = await couponsService.listCoupons(query, vendorScope(req));
@@ -151,6 +165,10 @@ export const listVendorCoupons = asyncHandler(async (req: Request, res: Response
   const query = ListCouponsQuerySchema.parse(req.query);
   const result = await couponsService.listCoupons(query, { forceVendorId: requireVendorId(req) });
   res.json(ok(result.coupons, { pagination: result.pagination }));
+});
+
+export const adminVendorAbsorbedSummary = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await couponsService.vendorAbsorbedDiscountSummary(req.params.vendorId!)));
 });
 
 export const vendorAbsorbedSummary = asyncHandler(async (req: Request, res: Response) => {

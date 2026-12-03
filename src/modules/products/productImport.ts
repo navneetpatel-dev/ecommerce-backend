@@ -33,7 +33,7 @@ async function categoryIdAt(address: string): Promise<string> {
  * Creates one row's draft with its option and pictures. A row that cannot be finished leaves
  * nothing behind, so the seller can fix the file and send it again.
  */
-async function importRow(service: Service, vendorId: string, actorId: string, row: Row): Promise<string> {
+async function importRow(service: Service, vendorId: string, actorId: string, row: Row, onBehalf: boolean): Promise<string> {
   const { category, secondaryCategories, sku, stock, variantOptions, weightGrams, lowStockAt, imageUrls, ...fields } = row;
   const secondary = (secondaryCategories as string[] | undefined) ?? [];
   const product = valid(
@@ -54,9 +54,9 @@ async function importRow(service: Service, vendorId: string, actorId: string, ro
 
   await assertProductMediaOwnership(
     images.map((image) => image.url),
-    { id: actorId, vendorId, canManage: false },
+    { id: actorId, vendorId, canManage: onBehalf },
   );
-  const created = await service.createProduct(vendorId, product, { actorId });
+  const created = await service.createProduct(vendorId, product, onBehalf ? { actorId, listedByPlatform: true } : { actorId });
   try {
     if (variant) await service.addVariant(created.id, variant, { actorId, ownStore: true });
     for (const image of images) await service.addImage(created.id, image);
@@ -69,12 +69,12 @@ async function importRow(service: Service, vendorId: string, actorId: string, ro
 }
 
 /** Each row is imported on its own, so one bad row does not stop the others. */
-export async function importProducts(service: Service, vendorId: string, actorId: string, rows: Row[]): Promise<BulkImportRowResult[]> {
+export async function importProducts(service: Service, vendorId: string, actorId: string, rows: Row[], onBehalf = false): Promise<BulkImportRowResult[]> {
   const results: BulkImportRowResult[] = [];
   for (const [index, row] of rows.entries()) {
     const rowNumber = Number(row.sourceLine ?? index + 2); // +1 for 0-index, +1 for the header row
     try {
-      results.push({ row: rowNumber, success: true, productId: await importRow(service, vendorId, actorId, row) });
+      results.push({ row: rowNumber, success: true, productId: await importRow(service, vendorId, actorId, row, onBehalf) });
     } catch (error) {
       results.push({ row: rowNumber, success: false, error: error instanceof AppError ? error.message : 'Failed to create product' });
     }

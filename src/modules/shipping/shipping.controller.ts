@@ -1,11 +1,13 @@
 import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
-import { pageLimitQuerySchema } from '@core/http/pagination';
 import { COOKIES } from '@core/constants/http';
 import { shippingService } from './shipping.service';
 import { adminShipmentStatusService } from './adminShipmentStatus.service';
-import { confirmRedelivery, pendingRedeliveries } from './redeliveryOperations';
+import { confirmRedelivery } from './redeliveryOperations';
+import { listAdminRatesPage as readAdminRatesPage } from './adminShippingRatesPage';
+import { pendingRedeliveries, rtoDetail, rtoQueue } from './adminShipmentQueues';
+import { redeliveryQueueQuerySchema, rtoQueueQuerySchema, shippingRatesPageQuerySchema, zoneCoverageQuerySchema } from './shippingAdminListQuery';
 import { RescheduleDeliverySchema, resolveRedeliverySlot } from './redeliverySlot';
 import { GetShippingRatesSchema, GetServiceabilitySchema, UpdateRateSchema } from './shipping.dto';
 
@@ -34,7 +36,7 @@ export const rescheduleDelivery = asyncHandler(async (req: Request, res: Respons
 });
 
 export const listZones = asyncHandler(async (req: Request, res: Response) => {
-  const query = pageLimitQuerySchema.parse(req.query);
+  const query = zoneCoverageQuerySchema.parse(req.query);
   const result = await shippingService.listZones(query);
   res.json(ok(result.zones, { pagination: result.pagination }));
 });
@@ -59,12 +61,18 @@ export const adminUpdateShipmentStatus = asyncHandler(async (req: Request, res: 
   res.json(ok(shipment));
 });
 
-export const adminRtoQueue = asyncHandler(async (_req: Request, res: Response) => {
-  res.json(ok(await adminShipmentStatusService.rtoQueue()));
+export const adminRtoQueue = asyncHandler(async (req: Request, res: Response) => {
+  const result = await rtoQueue(rtoQueueQuerySchema.parse(req.query));
+  res.json(ok(result.rows, { pagination: result.pagination, pendingCount: result.pendingCount }));
 });
 
-export const adminRedeliveryQueue = asyncHandler(async (_req: Request, res: Response) => {
-  res.json(ok(await pendingRedeliveries()));
+export const adminRtoDetail = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await rtoDetail(req.params.shipmentId!)));
+});
+
+export const adminRedeliveryQueue = asyncHandler(async (req: Request, res: Response) => {
+  const result = await pendingRedeliveries(redeliveryQueueQuerySchema.parse(req.query));
+  res.json(ok(result.rows, { pagination: result.pagination }));
 });
 
 export const adminConfirmRedelivery = asyncHandler(async (req: Request, res: Response) => {
@@ -73,6 +81,11 @@ export const adminConfirmRedelivery = asyncHandler(async (req: Request, res: Res
 
 export const listAdminRates = asyncHandler(async (_req: Request, res: Response) => {
   res.json(ok(await shippingService.listAdminRates()));
+});
+
+export const listAdminRatesPage = asyncHandler(async (req: Request, res: Response) => {
+  const result = await readAdminRatesPage(shippingRatesPageQuerySchema.parse(req.query));
+  res.json(ok(result.rows, { pagination: result.pagination }));
 });
 
 export const createRate = asyncHandler(async (req: Request, res: Response) => {

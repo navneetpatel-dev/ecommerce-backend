@@ -33,6 +33,7 @@ export type ImportData = {
   revision: number;
   allowIncomplete: boolean;
   onBehalf: boolean;
+  committedByManagerId?: string;
   impersonatedBy: string | null;
   unusedAssets: string[];
   imageOverrides: Record<string, { filename: string; sku?: string }[]>;

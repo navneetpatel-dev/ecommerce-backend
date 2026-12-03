@@ -289,8 +289,8 @@ export class ProductsService {
   }
 
   /** Vendor CSV bulk import (see `productImport.ts`). */
-  bulkImportProducts(vendorId: string, actorId: string, rows: Record<string, unknown>[]) {
-    return importProducts(this, vendorId, actorId, rows);
+  bulkImportProducts(vendorId: string, actorId: string, rows: Record<string, unknown>[], onBehalf = false) {
+    return importProducts(this, vendorId, actorId, rows, onBehalf);
   }
 
   /**
@@ -473,7 +473,7 @@ export class ProductsService {
     id: string,
     vendorId: string | null,
     data: UpdateProductRequest,
-    opts: { actorId?: string; audit?: ProductWriteAudit } = {},
+    opts: { actorId?: string; audit?: ProductWriteAudit; reviewPricing?: boolean } = {},
   ) {
     const afterCommit = await withProductSlugRetry(() =>
       sequelize.transaction(async (t) => {
@@ -489,7 +489,7 @@ export class ProductsService {
         assertProductMediaUrls(productFields, product);
         await assertPriceIsEditable(product, productFields.basePrice, t);
         // What the vendor changes about the pricing, read before the row is written.
-        const reviewed = vendorId ? productPricingChanges(product, productFields, changedPricingFields(product, productFields)) : [];
+        const reviewed = vendorId || opts.reviewPricing ? productPricingChanges(product, productFields, changedPricingFields(product, productFields)) : [];
 
         if (productFields.categoryId) {
           await categoriesService.assertActiveCategory(productFields.categoryId, t);
@@ -597,13 +597,13 @@ export class ProductsService {
   }
 
   // Pause, resume, archive and unarchive (see `productListingState.ts`).
-  async pauseProduct(id: string, vendorId: string | null, actorId: string) {
-    await pauseProduct(id, vendorId, actorId);
+  async pauseProduct(id: string, vendorId: string | null, actorId: string, isAdmin = false) {
+    await pauseProduct(id, vendorId, actorId, isAdmin);
     return this.getProductById(id);
   }
 
-  async resumeProduct(id: string, vendorId: string | null, actorId: string) {
-    await resumeProduct(id, vendorId, actorId);
+  async resumeProduct(id: string, vendorId: string | null, actorId: string, isAdmin = false) {
+    await resumeProduct(id, vendorId, actorId, isAdmin);
     return this.getProductById(id);
   }
 

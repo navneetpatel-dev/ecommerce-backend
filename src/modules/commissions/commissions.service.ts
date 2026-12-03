@@ -99,11 +99,16 @@ export class CommissionsService {
     }
     if (query.search) {
       const pattern = `%${escapeLikePattern(query.search)}%`;
+      const amountPattern = `%${escapeLikePattern(query.search.replace(/[₹,\s]/g, "") || query.search)}%`;
       where[Op.or] = [
         { '$Vendor.businessName$': { [Op.iLike]: pattern } },
-        sequelize.where(sequelize.cast(sequelize.col('CommissionLedger.subOrderId'), 'text'), {
-          [Op.iLike]: pattern,
-        }),
+        ...['subOrderId', 'createdAt'].map((field) =>
+          sequelize.where(sequelize.cast(sequelize.col(`CommissionLedger.${field}`), 'text'), { [Op.iLike]: pattern }),
+        ),
+        sequelize.where(sequelize.fn('to_char', sequelize.fn('timezone', 'Asia/Kolkata', sequelize.col('CommissionLedger.createdAt')), 'FMDD Mon YYYY'), { [Op.iLike]: pattern }),
+        ...['saleAmountPaise', 'commissionAmountPaise'].map((field) =>
+          sequelize.where(sequelize.literal(`CAST("CommissionLedger"."${field}" / 100.0 AS text)`), { [Op.iLike]: amountPattern }),
+        ),
       ];
     }
     const { rows, count } = await CommissionLedger.findAndCountAll({
@@ -186,9 +191,13 @@ export class CommissionsService {
     }
     if (query.search) {
       const pattern = `%${escapeLikePattern(query.search)}%`;
+      const amountPattern = `%${escapeLikePattern(query.search.replace(/[₹,\s]/g, "") || query.search)}%`;
       where[Op.or] = [
         { number: { [Op.iLike]: pattern } },
         { '$vendor.businessName$': { [Op.iLike]: pattern } },
+        sequelize.where(sequelize.cast(sequelize.col('CommissionInvoice.issuedAt'), 'text'), { [Op.iLike]: pattern }),
+        sequelize.where(sequelize.fn('to_char', sequelize.fn('timezone', 'Asia/Kolkata', sequelize.col('CommissionInvoice.issuedAt')), 'FMDD Mon YYYY'), { [Op.iLike]: pattern }),
+        sequelize.where(sequelize.literal('CAST("CommissionInvoice"."totalPaise" / 100.0 AS text)'), { [Op.iLike]: amountPattern }),
       ];
     }
     const { rows, count } = await CommissionInvoice.findAndCountAll({

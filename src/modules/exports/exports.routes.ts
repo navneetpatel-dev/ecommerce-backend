@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import type { Request, Response, NextFunction } from 'express';
+import { authorize } from '@middleware/rbac.middleware';
+import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { authenticate } from '@middleware/auth.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { CreateExportJobSchema } from './exports.dto';
@@ -56,6 +58,13 @@ router.post(
   validate(CreateExportJobSchema, 'body'),
   exportsController.createExport,
 );
+const vendorExports = [authenticate, authorize(PERMISSIONS.COMMISSION_VIEW)];
+router.get('/admin/vendor/:vendorId', ...vendorExports, exportsController.listExports);
+router.get('/admin/vendor/:vendorId/:jobId', ...vendorExports, exportsController.getExport);
+router.get('/admin/vendor/:vendorId/:jobId/download', ...vendorExports, exportsController.downloadExport);
+router.delete('/admin/vendor/:vendorId/:jobId', ...vendorExports, exportsController.cancelExport);
+router.post('/admin/vendor/:vendorId/:jobId/ack', ...vendorExports, exportsController.acknowledgeExport);
+
 router.get('/', authenticate, exportsController.listExports);
 router.get('/:jobId', authenticate, exportsController.getExport);
 router.get('/:jobId/download', authenticate, exportsController.downloadExport);

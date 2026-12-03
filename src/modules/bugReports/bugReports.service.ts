@@ -146,7 +146,9 @@ export class BugReportsService {
     rawBody: Record<string, unknown>,
     userAgentHeader: string | undefined,
     pageUrlFromRequest: string | null,
+    onBehalfBy?: string,
   ) {
+    const recordedActorId = onBehalfBy ?? actor.id;
     assertNoReporterTriageFields(rawBody);
     const reporterRole = toReporterRole(actor.role.name);
     assertAttachmentLimits(data.attachmentUrls ?? [], 'bug');
@@ -187,7 +189,7 @@ export class BugReportsService {
           resolvedAt: null,
           verifiedAt: null,
           wontFixReason: null,
-          createdBy: actor.id,
+          createdBy: recordedActorId,
           updatedBy: null,
           deletedBy: null,
         },
@@ -208,7 +210,7 @@ export class BugReportsService {
             url: rebasedUrls[index] ?? a.url,
             type: a.type,
             durationSeconds: a.durationSeconds ?? null,
-            createdBy: actor.id,
+            createdBy: recordedActorId,
             updatedBy: null,
             deletedBy: null,
           })),
@@ -217,11 +219,11 @@ export class BugReportsService {
       }
 
       await logAudit({
-        actorId: actor.id,
+        actorId: recordedActorId,
         action: 'BUG_REPORT_CREATED',
         entityType: 'BugReport',
         entityId: bug.id,
-        metadata: { reportNumber, status: bug.status },
+        metadata: { reportNumber, status: bug.status, ...(onBehalfBy ? { onBehalfOf: actor.id } : {}) },
         transaction: t,
       });
 
@@ -769,7 +771,7 @@ export class BugReportsService {
       assertBugAccess(bug, actor, canManage);
       if (data.stillHappening) {
         const previousStatus = bug.status;
-        if (bug.reporterId !== actor.id ||
+        if ((!canManage && bug.reporterId !== actor.id) ||
             (bug.status !== BUG_REPORT_STATUS.FIXED && bug.status !== BUG_REPORT_STATUS.VERIFIED)) {
           throw new AppError(ERROR_MESSAGES.BUG_INVALID_TRANSITION, 422, ERROR_CODES.BUG_INVALID_TRANSITION);
         }
@@ -781,7 +783,7 @@ export class BugReportsService {
         }, { transaction: t });
         await logAudit({
           actorId: actor.id, action: 'BUG_REPORT_STATUS', entityType: 'BugReport', entityId: id,
-          metadata: { from: previousStatus, to: BUG_REPORT_STATUS.IN_PROGRESS, reporterReopened: true },
+          metadata: { from: previousStatus, to: BUG_REPORT_STATUS.IN_PROGRESS, reporterReopened: bug.reporterId === actor.id },
           transaction: t,
         });
         t.afterCommit(() => void notifyDuplicateBugReporters(bug));

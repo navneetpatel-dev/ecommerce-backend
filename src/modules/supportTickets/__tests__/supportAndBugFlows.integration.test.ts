@@ -43,6 +43,44 @@ describe('seller, admin and customer support workflows', { skip: SKIP_ON_DEV_DB 
     assert.equal(resolved.firstResponseAt, null);
   });
 
+  it('preserves seller ownership and records the administrator for on-behalf support actions', async () => {
+    const path = `/support-tickets/admin/vendor/${world.a.id}`;
+    const body = { subject: 'Seller reporting issue', description: 'Help with a seller-only report.', category: 'OTHER' };
+    assert.equal((await world.call('POST', path, world.b.owner, body)).status, 403);
+    const ticket = world.expectStatus(await world.call('POST', path, world.admin, body), 201, 'file on behalf').data;
+    assert.equal(ticket.customerId, world.a.owner.id);
+    assert.equal(ticket.sellerIsReporter, true);
+    const detail = `/support-tickets/${ticket.id}`;
+    world.expectStatus(await world.call('POST', `${detail}/messages/as-vendor`, world.admin, { body: 'Seller follow-up supplied by support.' }), 200, 'seller-side reply');
+    const records = (await world.call('GET', `${detail}/messages`, world.a.owner)).data;
+    assert.ok(records.some((entry: { senderRole: string; postedOnBehalf: boolean }) =>
+      entry.senderRole === 'VENDOR' && entry.postedOnBehalf,
+    ));
+    world.expectStatus(await world.call('POST', `${detail}/resolve`, world.admin), 200, 'resolve');
+    const rating = world.expectStatus(await world.call('POST', `${detail}/rate`, world.admin, { rating: 4 }), 200, 'record seller rating').data;
+    assert.equal(rating.customerSatisfactionRating, 4);
+    world.expectStatus(await world.call('POST', `${detail}/reopen`, world.admin), 200, 'reopen as authorized staff');
+  });
+
+  it('files and reopens a seller bug under the administrator’s audit identity', async () => {
+    const path = `/bug-reports/admin/vendor/${world.a.id}`;
+    const report = world.expectStatus(await world.call('POST', path, world.admin, {
+      title: 'Seller dashboard issue', description: 'The seller reported a recurring problem.',
+    }), 201, 'file bug on behalf').data;
+    const detail = `/bug-reports/${report.id}`;
+    world.expectStatus(await world.call('GET', detail, world.a.owner), 200, 'seller report access');
+    world.expectStatus(await world.call('POST', `${detail}/triage`, world.admin, { severity: 'HIGH', affectedModule: 'ORDERS' }), 200, 'triage');
+    for (const status of ['IN_PROGRESS', 'FIXED', 'VERIFIED']) {
+      world.expectStatus(await world.call('POST', `${detail}/status`, world.admin, { status }), 200, 'change status');
+    }
+    world.expectStatus(await world.call('POST', `${detail}/comments`, world.admin, {
+      body: 'Seller confirmed the problem is still happening.', stillHappening: true, reporterVisible: true,
+    }), 201, 'reopen after verification');
+    const current = world.expectStatus(await world.call('GET', detail, world.admin), 200, 'report detail').data;
+    assert.equal(current.status, 'IN_PROGRESS');
+    assert.equal(current.verifiedAt, null);
+  });
+
   it('escalates an unanswered ticket already assigned to the seller', async () => {
     const ticket = world.expectStatus(await world.call('POST', '/support-tickets', world.customer, {
       subject: 'Pickup issue', description: 'I have been waiting for a reply.', category: 'VENDOR', relatedVendorId: world.a.id,

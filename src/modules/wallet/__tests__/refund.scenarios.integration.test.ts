@@ -98,12 +98,12 @@ async function roleId(name: string): Promise<string> {
   return role.id;
 }
 
-async function createCustomer(): Promise<User> {
+async function createUser(roleName: string): Promise<User> {
   const user = await User.create({
-    name: 'Refund Scenario Customer',
+    name: 'Refund Scenario User',
     email: `refund-scen-${randomUUID()}@example.com`,
     passwordHash: 'x',
-    roleId: await roleId(ROLES.CUSTOMER),
+    roleId: await roleId(roleName),
     status: 'ACTIVE',
     phone: null,
     vendorId: null,
@@ -115,6 +115,8 @@ async function createCustomer(): Promise<User> {
   cleanupIds.users.push(user.id);
   return user;
 }
+
+const createCustomer = () => createUser(ROLES.CUSTOMER);
 
 async function createVendor(returnShippingFee: number | null = null): Promise<Vendor> {
   const vendor = await Vendor.create({
@@ -346,6 +348,10 @@ async function createShipment(subOrderId: string, fields: Record<string, unknown
   return shipment;
 }
 
+async function recordCollectedCash(subOrderId: string, amount: number) {
+  await createShipment(subOrderId, { status: 'DELIVERED', codCollected: true, codAmount: amount });
+}
+
 async function assertReturnRefundPurchasedNonExpiring(userId: string, returnRequestId: string) {
   const row = await WalletLedger.findOne({
     where: {
@@ -451,6 +457,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       lineTaxable: 100,
       lineTax: 18,
     });
+    await recordCollectedCash(sub.id, 167);
     const shippingInvoice = await issueShippingInvoice(sub, 49);
 
     const rr = await returnsService.create(customer.id, {
@@ -534,7 +541,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
     await setPlatformReturnShippingFee(50);
     const customer = await createCustomer();
     const vendor = await createVendor(null);
-    const { item } = await seedFullOrder({
+    const { sub, item } = await seedFullOrder({
       userId: customer.id,
       vendorId: vendor.id,
       paymentMethod: PAYMENT_METHOD.COD,
@@ -543,6 +550,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       lineTaxable: 100,
       lineTax: 18,
     });
+    await recordCollectedCash(sub.id, 167);
 
     const rr = await returnsService.create(customer.id, {
       orderItemId: item.id,
@@ -573,7 +581,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
     await setPlatformReturnShippingFee(150);
     const customer = await createCustomer();
     const vendor = await createVendor(null);
-    const { item } = await seedFullOrder({
+    const { sub, item } = await seedFullOrder({
       userId: customer.id,
       vendorId: vendor.id,
       paymentMethod: PAYMENT_METHOD.COD,
@@ -582,6 +590,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       lineTaxable: 100,
       lineTax: 18,
     });
+    await recordCollectedCash(sub.id, 167);
     const rr = await returnsService.create(customer.id, {
       orderItemId: item.id,
       reasonCode: RETURN_REASON.NO_LONGER_NEEDED,
@@ -604,7 +613,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
     await setPlatformReturnShippingFee(50);
     const customer = await createCustomer();
     const vendor = await createVendor(25);
-    const { item } = await seedFullOrder({
+    const { sub, item } = await seedFullOrder({
       userId: customer.id,
       vendorId: vendor.id,
       paymentMethod: PAYMENT_METHOD.COD,
@@ -613,6 +622,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       lineTaxable: 100,
       lineTax: 18,
     });
+    await recordCollectedCash(sub.id, 167);
     const rr = await returnsService.create(customer.id, {
       orderItemId: item.id,
       reasonCode: RETURN_REASON.OTHER,
@@ -1486,7 +1496,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
     const delivered = await createShipment(sub.id, { status: 'OUT_FOR_DELIVERY', codAmount: 100 });
     const refused = await createShipment(other.id, { status: 'IN_TRANSIT', codAmount: 100 });
 
-    await shippingService.applyShipmentStatus(delivered, 'DELIVERED');
+    await shippingService.applyShipmentStatus(delivered, 'DELIVERED', { codCollected: true });
     // The other parcel is still on its way: not paid yet.
     assert.equal((await Order.findByPk(order.id))!.paymentStatus, PAYMENT_STATUS.PENDING);
 
@@ -1684,7 +1694,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
-    const { item } = await seedFullOrder({
+    const { sub, item } = await seedFullOrder({
       userId: customer.id,
       vendorId: vendor.id,
       paymentMethod: PAYMENT_METHOD.COD,
@@ -1693,6 +1703,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       lineTaxable: 100,
       lineTax: 18,
     });
+    await recordCollectedCash(sub.id, 167);
 
     const rr = await returnsService.create(customer.id, {
       orderItemId: item.id,
@@ -1760,7 +1771,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
-    const { item } = await seedFullOrder({
+    const { sub, item } = await seedFullOrder({
       userId: customer.id,
       vendorId: vendor.id,
       paymentMethod: PAYMENT_METHOD.COD,
@@ -1769,6 +1780,7 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       lineTaxable: 100,
       lineTax: 18,
     });
+    await recordCollectedCash(sub.id, 118);
     const rr = await returnsService.create(customer.id, {
       orderItemId: item.id,
       reasonCode: RETURN_REASON.DAMAGED,
@@ -2189,6 +2201,8 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
     if (!dbReady) return t.skip('database unavailable');
     const customer = await createCustomer();
     const vendor = await createVendor();
+    const admin = await createUser(ROLES.SUPER_ADMIN);
+    const actor = { id: admin.id, roleId: admin.roleId, role: { name: ROLES.SUPER_ADMIN } };
     const { item } = await seedFullOrder({
       userId: customer.id,
       vendorId: vendor.id,
@@ -2208,16 +2222,22 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
         reason: 'Damaged',
         type: RETURN_TYPE.EXCHANGE,
       });
-      await returnsService.transition(rr.id, RETURN_STATUS.APPROVED, customer.id);
-      await returnsService.transition(rr.id, RETURN_STATUS.PICKUP_SCHEDULED, customer.id);
-      const received = await returnsService.transition(rr.id, RETURN_STATUS.RECEIVED, customer.id);
+      await returnsService.transition(rr.id, RETURN_STATUS.APPROVED, admin.id);
+      await returnsService.transition(rr.id, RETURN_STATUS.PICKUP_SCHEDULED, admin.id);
+      const received = await returnsService.transition(rr.id, RETURN_STATUS.RECEIVED, admin.id);
 
       assert.equal(received.status, RETURN_STATUS.RECEIVED);
-      assert.ok(received.replacementDeliveredAt);
+      assert.equal(received.replacementDeliveredAt, null);
       assert.equal(received.refundAmount, null);
       assert.equal(Number((await ProductVariant.findByPk(item.variantId))!.stock), stockBefore + 4);
 
-      await returnsService.transition(rr.id, RETURN_STATUS.CLOSED, customer.id);
+      const dispatched = await returnsService.fulfillReplacement(rr.id, actor, 'REPLACEMENT-33');
+      assert.equal(dispatched.replacementTrackingNumber, 'REPLACEMENT-33');
+      const delivered = await returnsService.fulfillReplacement(rr.id, actor);
+      assert.ok(delivered.replacementDeliveredAt);
+      assert.equal(delivered.refundAmount, null);
+
+      await returnsService.transition(rr.id, RETURN_STATUS.CLOSED, admin.id);
       assert.equal(Number((await ProductVariant.findByPk(item.variantId))!.stock), stockBefore + 4);
     } finally {
       await ProductVariant.update({ stock: stockBefore }, { where: { id: item.variantId } });

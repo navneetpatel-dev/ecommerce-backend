@@ -214,10 +214,8 @@ export async function getCustomerOrderInvoices(input: {
   };
 }
 
-export async function getVendorSubOrderInvoice(input: {
-  vendorId: string;
-  subOrderId: string;
-}) {
+export async function getSellerSubOrderInvoice(input: { subOrderId: string } &
+  ({ vendorId: string; admin?: false } | { admin: true })) {
   const sub = await SubOrder.findByPk(input.subOrderId, {
     include: [
       { model: Vendor, as: 'vendor' },
@@ -249,7 +247,7 @@ export async function getVendorSubOrderInvoice(input: {
     ],
   });
   if (!sub) throw new NotFoundError('SubOrder');
-  if (sub.vendorId !== input.vendorId) {
+  if (!input.admin && sub.vendorId !== input.vendorId) {
     throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_VENDOR_REPORT);
   }
   const order = (sub as SubOrder & { order?: InvoiceOrder }).order;
@@ -259,4 +257,8 @@ export async function getVendorSubOrderInvoice(input: {
   order.subOrders = [sub as InvoiceSubOrder];
   const hsnByItem = await hsnMapForOrder(order);
   return buildSubOrderInvoicePdf(order, sub, hsnByItem);
+}
+
+export function getVendorSubOrderInvoice(input: { vendorId: string; subOrderId: string }) {
+  return getSellerSubOrderInvoice(input);
 }

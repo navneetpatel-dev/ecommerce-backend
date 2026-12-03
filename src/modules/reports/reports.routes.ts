@@ -47,6 +47,13 @@ router.get(
 );
 
 router.get(
+  '/admin/sub-orders/:subOrderId/invoice',
+  authenticate,
+  authorize(PERMISSIONS.ORDER_MANAGE),
+  reportsController.adminSubOrderInvoice,
+);
+
+router.get(
   '/admin/summary',
   authenticate,
   authorize(PERMISSIONS.COMMISSION_VIEW),

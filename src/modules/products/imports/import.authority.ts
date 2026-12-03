@@ -10,16 +10,16 @@ export async function assertImportVendor(vendorId: string) {
   return vendor;
 }
 /** An old queued session never retains permissions after its owner loses access. */
-export async function assertImportAuthority(session: ImportSession) {
+export async function assertImportAuthority(session: ImportSession, managerId: string | null | undefined = session.data.committedByManagerId) {
   await assertImportVendor(session.vendorId);
-  const user = await User.findByPk(session.actorId, { include: [{ model: Role, as: 'role' }] });
+  const user = await User.findByPk(managerId ?? session.actorId, { include: [{ model: Role, as: 'role' }] });
   const role = (user as (User & { role?: Role }) | null)?.role;
   const actor = user && role ? { id: user.id, roleId: user.roleId, role: { name: role.name }, vendorId: user.vendorId } : null;
   if (
     !actor ||
     user?.status !== 'ACTIVE' ||
     !(await userHasPermission(actor, PERMISSIONS.PRODUCT_CREATE)) ||
-    (session.data.onBehalf ? !(await userHasPermission(actor, PERMISSIONS.PRODUCT_MANAGE)) : user.vendorId !== session.vendorId)
+    (managerId || session.data.onBehalf ? !(await userHasPermission(actor, PERMISSIONS.PRODUCT_MANAGE)) : user.vendorId !== session.vendorId)
   )
     throw new ValidationError('The import owner no longer has permission to create products for this vendor.');
 }

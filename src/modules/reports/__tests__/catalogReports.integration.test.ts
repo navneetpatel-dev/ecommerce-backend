@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
+import { istDateString } from '@modules/pricing/istCalendar';
 import { ALL_REPORT_DEFINITIONS } from '../definitions';
 import { SKIP_ON_DEV_DB, rows, startCatalogWorld, unique, type CatalogWorld, type Json } from '../../../testHelpers/catalogFixtures';
 
@@ -32,8 +33,8 @@ describe('catalog and inventory reports', { skip: SKIP_ON_DEV_DB }, () => {
     await world.close();
   });
 
-  const today = new Date().toISOString().slice(0, 10);
-  const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  const today = istDateString(new Date());
+  const yesterday = istDateString(new Date(Date.now() - 86_400_000));
   async function report(type: string, query: string, who = world.admin): Promise<Json[]> {
     const reply = await world.call('GET', `/reports/run/${type}?from=${yesterday}&to=${today}&limit=100&${query}`, who);
     assert.equal(reply.status, 200, `${type}: ${reply.text.slice(0, 300)}`);

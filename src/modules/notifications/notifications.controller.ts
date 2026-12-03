@@ -4,6 +4,8 @@ import { ok } from '@core/http/ApiResponse';
 import { notificationsService } from './notifications.service';
 import { broadcastService } from './broadcast.service';
 import { inAppNotificationsService } from './inAppNotifications.service';
+import { findVendorOwnerUserId } from '@modules/notifications/orderNotifications';
+import { logAudit } from '@modules/audit/audit.service';
 import { pushService } from './push.service';
 import { AppError } from '@core/errors';
 import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
@@ -175,18 +177,40 @@ export const searchBroadcastLocations = asyncHandler(async (req: Request, res: R
   );
 });
 
+async function inboxUserId(req: Request): Promise<string> {
+  if (!req.params.vendorId) return req.user!.id;
+  const owner = await findVendorOwnerUserId(req.params.vendorId);
+  if (!owner) throw new AppError(ERROR_MESSAGES.VENDOR_NOT_LINKED, 403, ERROR_CODES.FORBIDDEN);
+  return owner;
+}
+
+async function auditVendorInboxRead(req: Request, userId: string) {
+  if (!req.params.vendorId) return;
+  await logAudit({
+    actorId: req.user!.id,
+    action: 'VENDOR_NOTIFICATION_MARKED_READ',
+    entityType: 'User',
+    entityId: userId,
+    metadata: { vendorId: req.params.vendorId, notificationId: req.params.id ?? null },
+  });
+}
+
 export const listInAppNotifications = asyncHandler(async (req: Request, res: Response) => {
   const limit = Number(req.query.limit ?? 20);
   const unreadOnly = req.query.unreadOnly === 'true';
-  res.json(ok(await inAppNotificationsService.listForUser(req.user!.id, { limit, unreadOnly })));
+  res.json(ok(await inAppNotificationsService.listForUser(await inboxUserId(req), { limit, unreadOnly })));
 });
 
 export const markInAppRead = asyncHandler(async (req: Request, res: Response) => {
-  await inAppNotificationsService.markRead(req.user!.id, String(req.params.id));
+  const userId = await inboxUserId(req);
+  await inAppNotificationsService.markRead(userId, String(req.params.id));
+  await auditVendorInboxRead(req, userId);
   res.json(ok({ read: true }));
 });
 
 export const markAllInAppRead = asyncHandler(async (req: Request, res: Response) => {
-  await inAppNotificationsService.markAllRead(req.user!.id);
+  const userId = await inboxUserId(req);
+  await inAppNotificationsService.markAllRead(userId);
+  await auditVendorInboxRead(req, userId);
   res.json(ok({ readAll: true }));
 });

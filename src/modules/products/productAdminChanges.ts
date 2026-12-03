@@ -20,9 +20,9 @@ import type { AddImageRequest, AddVariantRequest, UpdateProductRequest, UpdateVa
 const today = () => new Date().toISOString().slice(0, 10);
 
 /** Who is changing a variant; a vendor changing their own listing's pricing is reviewed. */
-const editor = (actor: ProductActor, product: { vendorId: string | null; status: string }) => ({
+const editor = (actor: ProductActor, product: { vendorId: string | null; status: string }, sendForReview?: boolean) => ({
   actorId: actor.id,
-  ownStore: actsInOwnStore(actor, product),
+  ownStore: actsInOwnStore(actor, product) || (actor.canManage && Boolean(sendForReview) && Boolean(product.vendorId)),
 });
 
 async function loadProduct(productId: string, transaction?: Transaction) {
@@ -71,7 +71,7 @@ async function record(
 }
 
 export async function updateProductAs(actor: ProductActor, id: string, dto: UpdateProductRequest & { changeReason?: string }) {
-  const { changeReason, ...changes } = dto;
+  const { changeReason, sendForReview, ...changes } = dto;
   const audit: ProductWriteAudit = async (transaction, before) => {
     await assertProductMediaOwnership(
       [
@@ -98,13 +98,13 @@ export async function updateProductAs(actor: ProductActor, id: string, dto: Upda
       transaction,
     );
   };
-  return productsService.updateProduct(id, actor.vendorId, changes, { actorId: actor.id, audit });
+  return productsService.updateProduct(id, actor.vendorId, changes, { actorId: actor.id, audit, reviewPricing: actor.canManage && sendForReview });
 }
 
 export async function addVariantAs(actor: ProductActor, productId: string, dto: AddVariantRequest & { changeReason?: string }) {
-  const { changeReason, ...variantFields } = dto;
+  const { changeReason, sendForReview, ...variantFields } = dto;
   const product = await loadProduct(productId);
-  return productsService.addVariant(productId, variantFields, editor(actor, product), async (transaction, before) => {
+  return productsService.addVariant(productId, variantFields, editor(actor, product, sendForReview), async (transaction, before) => {
     const reason = assertPricingChangeAllowed(actor, before, changeReason);
     await record(
       actor,
@@ -121,11 +121,11 @@ export async function addVariantAs(actor: ProductActor, productId: string, dto: 
 }
 
 export async function updateVariantAs(actor: ProductActor, variantId: string, dto: UpdateVariantRequest & { changeReason?: string }) {
-  const { changeReason, ...changes } = dto;
+  const { changeReason, sendForReview, ...changes } = dto;
   const row = await ProductVariant.findByPk(variantId);
   if (!row) throw new NotFoundError('ProductVariant');
   const product = await loadProduct(row.productId);
-  return productsService.updateVariant(variantId, changes, editor(actor, product), async (transaction, before, variant) => {
+  return productsService.updateVariant(variantId, changes, editor(actor, product, sendForReview), async (transaction, before, variant) => {
     if (!variant) throw new NotFoundError('ProductVariant');
     const priceChanged = variantPriceChanged(variant.price, changes.price);
     const reason = priceChanged ? assertPricingChangeAllowed(actor, before, changeReason) : null;

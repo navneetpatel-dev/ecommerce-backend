@@ -31,7 +31,7 @@ export async function processImportStep(): Promise<boolean> {
       group.productId = productId;
       group.status = 'CREATED';
       delete group.error;
-      if (session.data.onBehalf)
+      if (session.data.onBehalf || session.data.committedByManagerId)
         t.afterCommit(() => {
           void notifyListed(session.vendorId, productId, group.name);
         });

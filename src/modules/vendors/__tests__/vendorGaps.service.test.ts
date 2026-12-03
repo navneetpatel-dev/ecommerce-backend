@@ -326,9 +326,11 @@ describe('Vendor Modules Gap Fixes Verification', () => {
         id: '44444444-4444-4444-4444-444444444444',
         vendorId: 'vendor-1',
         status: PRODUCT_STATUS.DRAFT,
+        basePrice: 100,
       }) as unknown as Product);
 
       mock.method(ProductVariant, 'count', async () => 1);
+      mock.method(ProductVariant, 'findAll', async () => Array.from({ length: 1 }, () => ({ price: 100 })));
       mock.method(ProductImage, 'count', async () => 0);
 
       await assert.rejects(
@@ -350,9 +352,11 @@ describe('Vendor Modules Gap Fixes Verification', () => {
         vendorId: 'vendor-1',
         categoryId: 'cat-1',
         status: PRODUCT_STATUS.DRAFT,
+        basePrice: 100,
       }) as unknown as Product);
 
       mock.method(ProductVariant, 'count', async () => 2);
+      mock.method(ProductVariant, 'findAll', async () => Array.from({ length: 2 }, () => ({ price: 100 })));
       mock.method(ProductImage, 'count', async () => 3);
       mock.method(ProductCategory, 'findAll', async () => []);
       mock.method(vendorsService, 'assertCategoriesKycSatisfied', async () => {});

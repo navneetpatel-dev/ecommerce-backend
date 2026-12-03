@@ -61,7 +61,13 @@ describe('a newly created store through normal publication', { skip: SKIP_ON_DEV
       201,
     );
     assert.equal((await w.call('POST', `/products/${id}/submit`, {}, token)).status, 200);
-    if ((await Product.findByPk(id))?.status !== 'LIVE') assert.equal((await w.call('POST', `/products/${id}/approve`, {})).status, 200);
+    if ((await Product.findByPk(id))?.status !== 'LIVE') {
+      const review = await w.call('GET', `/products/${id}`);
+      assert.equal(review.status, 200);
+      const { reviewRevision } = review.body.data;
+      assert.ok(reviewRevision);
+      assert.equal((await w.call('POST', `/products/${id}/approve`, { reviewRevision })).status, 200);
+    }
     assert.equal((await w.call('GET', `/products/${id}`, undefined, null)).status, 200);
     assert.equal(
       (await w.call('POST', '/vendors/me/documents', { type: firstType, url: 'https://example.invalid/replacement.pdf' }, token)).status,

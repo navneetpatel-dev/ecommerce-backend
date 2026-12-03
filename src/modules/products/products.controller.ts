@@ -1,3 +1,4 @@
+import { assertImportVendor } from './imports/import.authority';
 import { readAttributeFilters } from '@modules/categories/readAttributeFilters';
 import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
@@ -76,14 +77,16 @@ export const createProductForVendor = asyncHandler(async (req: Request, res: Res
   res.status(201).json(ok(await createProductOnBehalf(req.user!.id, dto)));
 });
 
-/** A platform admin submits a product it listed, recording the vendor's agreement. */
+/** A platform admin submits a vendor listing with recorded consent. */
 export const submitForVendor = asyncHandler(async (req: Request, res: Response) => {
   const dto = SubmitOnBehalfSchema.parse(req.body);
   res.json(ok(await submitProductOnBehalf(req.user!.id, req.params.id!, dto.consentNote)));
 });
 
 export const bulkImportProducts = asyncHandler(async (req: Request, res: Response) => {
-  if (!req.user?.vendorId) {
+  const onBehalf = Boolean(req.params.vendorId);
+  const vendorId = req.params.vendorId ?? req.user?.vendorId;
+  if (!vendorId) {
     throw new ForbiddenError(ERROR_MESSAGES.VENDOR_NOT_LINKED);
   }
   if (!req.file || req.file.buffer.length === 0) {
@@ -100,7 +103,8 @@ export const bulkImportProducts = asyncHandler(async (req: Request, res: Respons
     throw new ValidationError(ERROR_MESSAGES.PRODUCT_BULK_IMPORT_TOO_MANY_ROWS);
   }
 
-  const results = await productsService.bulkImportProducts(req.user!.vendorId, req.user!.id, rows);
+  if (onBehalf) await assertImportVendor(vendorId);
+  const results = await productsService.bulkImportProducts(vendorId, req.user!.id, rows, onBehalf);
   res.status(200).json(ok(results));
 });
 
@@ -184,11 +188,11 @@ export const rejectProduct = asyncHandler(async (req: Request, res: Response) =>
 });
 
 export const pauseProduct = asyncHandler(async (req: Request, res: Response) => {
-  res.json(ok(await productsService.pauseProduct(req.params.id!, req.user!.vendorId ?? null, req.user!.id)));
+  res.json(ok(await productsService.pauseProduct(req.params.id!, req.user!.vendorId ?? null, req.user!.id, isSuperAdmin(req))));
 });
 
 export const resumeProduct = asyncHandler(async (req: Request, res: Response) => {
-  res.json(ok(await productsService.resumeProduct(req.params.id!, req.user!.vendorId ?? null, req.user!.id)));
+  res.json(ok(await productsService.resumeProduct(req.params.id!, req.user!.vendorId ?? null, req.user!.id, isSuperAdmin(req))));
 });
 
 export const archiveProduct = asyncHandler(async (req: Request, res: Response) => {

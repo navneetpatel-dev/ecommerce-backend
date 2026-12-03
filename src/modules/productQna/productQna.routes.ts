@@ -24,6 +24,9 @@ router.get(
 router.post('/questions', authenticate, validate(AskQuestionSchema), productQnaController.ask);
 router.get('/questions/mine', authenticate, productQnaController.getMyQuestions);
 router.get('/answers/mine', authenticate, productQnaController.getMyAnswers);
+router.get('/admin/vendor/:vendorId/questions', authenticate, authorize(PERMISSIONS.REVIEW_MODERATE), productQnaController.getAdminVendorQuestions);
+router.post('/admin/vendor/:vendorId/questions/:id/answers', authenticate, authorize(PERMISSIONS.REVIEW_MODERATE), validate(AnswerQuestionSchema), productQnaController.answerForVendor);
+router.patch('/admin/vendor/:vendorId/answers/:answerId', authenticate, authorize(PERMISSIONS.REVIEW_MODERATE), validate(UpdateAnswerSchema), productQnaController.editAnswerForVendor);
 router.get('/questions/vendor/me', authenticate, authorize(PERMISSIONS.REVIEW_RESPOND), productQnaController.getVendorQuestions);
 router.get(
   '/products/:productId/questions',

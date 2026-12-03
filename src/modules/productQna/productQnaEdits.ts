@@ -2,9 +2,10 @@ import { NotFoundError } from '@core/errors/NotFoundError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ERROR_MESSAGES } from '@core/constants/errorMessages';
-import { PRODUCT_ANSWER_STATUS } from '@core/constants/statuses';
+import { PRODUCT_ANSWER_AUTHOR_TYPE, PRODUCT_ANSWER_STATUS } from '@core/constants/statuses';
 import { answerEditUpdate, questionEditUpdate } from './productQnaRevisions';
 import { ProductQuestion } from '@database/models/productQuestion.model';
+import { Product } from '@database/models/product.model';
 import { ProductAnswer } from '@database/models/productAnswer.model';
 import { sequelize } from '@database/models';
 
@@ -40,5 +41,16 @@ export async function deleteOwnQuestion(questionId: string, userId: string) {
   await sequelize.transaction(async (transaction) => {
     await ProductAnswer.destroy({ where: { questionId }, transaction });
     await row.destroy({ transaction });
+  });
+}
+
+export async function updateVendorAnswerOnBehalf(answerId: string, vendorId: string, adminId: string, answer: string) {
+  return sequelize.transaction(async (transaction) => {
+    const row = await ProductAnswer.findByPk(answerId, { transaction, lock: transaction.LOCK.UPDATE });
+    if (!row || row.authorType !== PRODUCT_ANSWER_AUTHOR_TYPE.VENDOR) throw new NotFoundError('ProductAnswer');
+    const question = await ProductQuestion.findByPk(row.questionId, { transaction });
+    const product = question && await Product.findByPk(question.productId, { transaction, lock: transaction.LOCK.SHARE });
+    if (product?.vendorId !== vendorId) throw new ForbiddenError(ERROR_MESSAGES.ANSWER_NOT_YOURS);
+    return row.update(answerEditUpdate(row, answer, adminId), { transaction });
   });
 }

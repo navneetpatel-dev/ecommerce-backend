@@ -179,6 +179,14 @@ export const deleteVendor = asyncHandler(async (req: Request, res: Response) => 
   res.status(204).send();
 });
 
+export const getAdminVendorDashboardSummary = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await vendorsService.getDashboardSummary(req.params.id!, req.user)));
+});
+
+export const getAdminVendorDashboardAnalytics = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await vendorsService.getDashboardAnalytics(req.params.id!)));
+});
+
 export const getDashboardSummary = asyncHandler(async (req: Request, res: Response) => {
   const summary = await vendorsService.getDashboardSummary(req.user!.vendorId!, req.user);
   res.json(ok(summary));

@@ -2,6 +2,10 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
 import { keysetQuerySchema } from '@core/http/keysetPagination';
+import { ROLES } from '@core/constants/statuses';
+import { ERROR_MESSAGES } from '@core/constants/errors';
+import { ForbiddenError } from '@core/errors/ForbiddenError';
+import { findVendorOwnerUserId } from '@modules/notifications/orderNotifications';
 import { supportTicketsService } from './supportTickets.service';
 import { assertNotDuplicateSubmission } from '@core/http/duplicateSubmitGuard';
 import { notifyTicketReceived } from './ticketCustomerEmail';
@@ -20,6 +24,17 @@ export const create = asyncHandler(async (req: Request, res: Response) => {
   await assertNotDuplicateSubmission('ticket', req.user!.id, req.body);
   const created = await supportTicketsService.create(actorFromReq(req), req.body);
   notifyTicketReceived(req.user!.id, created as { id: string; ticketNumber?: string; subject?: string });
+  res.status(201).json(ok(created));
+});
+
+export const createForVendor = asyncHandler(async (req: Request, res: Response) => {
+  const vendorId = req.params.vendorId!;
+  const ownerId = await findVendorOwnerUserId(vendorId);
+  if (!ownerId) throw new ForbiddenError(ERROR_MESSAGES.VENDOR_NOT_LINKED);
+  await assertNotDuplicateSubmission('ticket', ownerId, req.body);
+  const reporter = { id: ownerId, vendorId, roleId: '', role: { name: ROLES.VENDOR_OWNER } };
+  const created = await supportTicketsService.create(reporter, req.body, req.user!.id);
+  notifyTicketReceived(ownerId, created as { id: string; ticketNumber?: string; subject?: string });
   res.status(201).json(ok(created));
 });
 
@@ -63,6 +78,10 @@ export const reply = asyncHandler(async (req: Request, res: Response) => {
     req.body,
   );
   res.json(ok(updated));
+});
+
+export const replyAsVendor = asyncHandler(async (req: Request, res: Response) => {
+  res.json(ok(await supportTicketsService.replyAsVendor(req.params.id!, actorFromReq(req), req.body)));
 });
 
 export const resolve = asyncHandler(async (req: Request, res: Response) => {

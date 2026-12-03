@@ -86,6 +86,10 @@ router.post('/broadcasts/:id/cancel', authenticate, authorize(PERMISSIONS.SETTIN
 router.get('/broadcast-users', authenticate, authorize(PERMISSIONS.SETTINGS_MANAGE), notificationsController.searchBroadcastUsers);
 router.get('/broadcast-categories', authenticate, authorize(PERMISSIONS.SETTINGS_MANAGE), notificationsController.searchBroadcastCategories);
 router.get('/broadcast-locations', authenticate, authorize(PERMISSIONS.SETTINGS_MANAGE), notificationsController.searchBroadcastLocations);
+const vendorInbox = [authenticate, authorize(PERMISSIONS.VENDOR_MANAGE)];
+router.get('/in-app/admin/vendor/:vendorId', ...vendorInbox, notificationsController.listInAppNotifications);
+router.patch('/in-app/admin/vendor/:vendorId/:id/read', ...vendorInbox, notificationsController.markInAppRead);
+router.post('/in-app/admin/vendor/:vendorId/read-all', ...vendorInbox, notificationsController.markAllInAppRead);
 router.get('/in-app', authenticate, notificationsController.listInAppNotifications);
 router.patch('/in-app/:id/read', authenticate, notificationsController.markInAppRead);
 router.post('/in-app/read-all', authenticate, notificationsController.markAllInAppRead);

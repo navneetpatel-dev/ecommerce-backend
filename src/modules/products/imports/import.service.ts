@@ -69,7 +69,7 @@ export async function validateImport(id: string, actor: ImportActor, input: Vali
     assertEditable(session);
     if (input.revision !== session.data.revision)
       throw new ValidationError('This import changed in another tab. Reload it and validate again.');
-    await assertImportAuthority(session);
+    await assertImportAuthority(session, actor.canManage ? actor.id : null);
     Object.assign(session.data, input); // revision is incremented by the planner
     await validateImportAssets(id, session.data, actor);
     await planImport(session.data, session.vendorId);
@@ -85,11 +85,13 @@ export async function commitImport(id: string, actor: ImportActor, revision: num
     if (session.status === 'COMPLETED' && session.data.groups.every((g) => g.status === 'CREATED')) return session;
     if (session.status !== 'VALIDATED' || revision !== session.data.revision)
       throw new ValidationError('Validate the current file and images before creating drafts.');
-    await assertImportAuthority(session);
+    await assertImportAuthority(session, actor.canManage ? actor.id : null);
     if (!allowPartial && session.data.groups.some((g) => g.status === 'BLOCKED'))
       throw new ValidationError('Fix blocked products or explicitly choose to import only ready products.');
     if (!session.data.groups.some((g) => g.status === 'READY')) throw new ValidationError('There are no ready products to import.');
     for (const group of session.data.groups) if (group.status === 'READY') group.status = 'PENDING';
+    session.data.committedByManagerId = actor.canManage ? actor.id : undefined;
+    session.data.impersonatedBy = actor.impersonatedBy ?? null;
     session.status = 'QUEUED';
     await saveImport(session, t);
     return session;

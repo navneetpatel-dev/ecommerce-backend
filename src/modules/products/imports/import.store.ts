@@ -21,14 +21,14 @@ export async function loadImport(id: string, actor: ImportActor, transaction?: T
     `SELECT * FROM product_import_sessions WHERE id=:id ${transaction ? 'FOR UPDATE' : ''}`,
     { replacements: { id }, type: QueryTypes.SELECT, transaction },
   );
-  // Sessions contain private source files: another user cannot borrow the owner's upload authority.
-  if (!session || session.actorId !== actor.id || (!actor.canManage && session.vendorId !== actor.vendorId))
+  // A seller can reopen only its own sessions. Product managers can assist across stores.
+  if (!session || (!actor.canManage && (session.actorId !== actor.id || session.vendorId !== actor.vendorId)))
     throw new NotFoundError('Import session');
   return session;
 }
-export async function listImports(actor: ImportActor) {
+export async function listImports(actor: ImportActor, targetVendorId?: string) {
   return sequelize.query<Pick<ImportSession, 'id' | 'status' | 'vendorId' | 'createdAt' | 'updatedAt'> & { filename: string }>(
-    `SELECT id,status,"vendorId","createdAt","updatedAt",data->'source'->>'filename' AS filename FROM product_import_sessions WHERE "actorId"=:actorId ${actor.canManage ? '' : 'AND "vendorId"=:vendorId'} ORDER BY "createdAt" DESC LIMIT 50`,
-    { replacements: { actorId: actor.id, vendorId: actor.vendorId }, type: QueryTypes.SELECT },
+    `SELECT id,status,"vendorId","createdAt","updatedAt",data->'source'->>'filename' AS filename FROM product_import_sessions WHERE ${actor.canManage ? '(CAST(:vendorId AS uuid) IS NULL OR "vendorId"=:vendorId)' : '"actorId"=:actorId AND "vendorId"=:vendorId'} ORDER BY "createdAt" DESC LIMIT 50`,
+    { replacements: { actorId: actor.id, vendorId: actor.canManage ? targetVendorId ?? null : actor.vendorId }, type: QueryTypes.SELECT },
   );
 }

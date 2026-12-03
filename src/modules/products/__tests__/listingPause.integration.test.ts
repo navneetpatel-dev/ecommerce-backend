@@ -40,13 +40,19 @@ describe('taking a listing off sale', { skip: SKIP_ON_DEV_DB }, () => {
     assert.equal(await shopperSees(product.slug), 200);
   });
 
-  it('is for the owner of an approved listing only', async () => {
+  it('requires an approved listing and restricts writes to the owner or Super Admin', async () => {
     const draft = await world.draftProduct(world.a);
     assert.equal((await act(draft.id, 'pause')).status, 422);
+    assert.equal((await act(draft.id, 'pause', world.admin)).status, 422);
+
     const product = await world.liveProduct(world.a);
-    assert.equal((await act(product.id, 'pause', world.b.owner)).status, 403);
-    assert.equal((await act(product.id, 'pause', world.admin)).status, 403);
     assert.equal((await act(product.id, 'resume')).status, 422);
+    assert.equal((await act(product.id, 'pause', world.b.owner)).status, 403);
+    world.expectStatus(await act(product.id, 'pause', world.admin), 200, 'admin pause');
+    assert.equal((await state(product.id)).status, 'PAUSED');
+    assert.equal((await act(product.id, 'resume', world.b.owner)).status, 403);
+    world.expectStatus(await act(product.id, 'resume', world.admin), 200, 'admin resume');
+    assert.equal((await state(product.id)).status, 'LIVE');
   });
 
   it('records a content edit made while paused and tells the reviewers', async () => {

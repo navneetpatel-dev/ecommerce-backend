@@ -3,7 +3,7 @@ import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
 import { sendDownload, sendPdfDownload } from '@core/http/sendDownload';
 import { reportsService } from './reports.service';
-import { getCustomerOrderInvoices, getCustomerSubOrderInvoice, getVendorSubOrderInvoice } from './taxInvoice.service';
+import { getCustomerOrderInvoices, getCustomerSubOrderInvoice, getVendorSubOrderInvoice, getSellerSubOrderInvoice } from './taxInvoice.service';
 import { ReportRangeSchema, WriteOffReportSchema, EngineReportQuerySchema, CustomerOrderHistorySchema } from './reports.dto';
 import { type ReportExportFormat } from './engine/csvExporter';
 import { reportEngine, type ReportActor } from './engine/reportEngine';
@@ -246,5 +246,10 @@ export const vendorSubOrderInvoice = asyncHandler(async (req: Request, res: Resp
     vendorId,
     subOrderId: req.params.subOrderId!,
   });
+  sendPdfDownload(res, { buffer: result.pdf, filename: result.filename });
+});
+
+export const adminSubOrderInvoice = asyncHandler(async (req: Request, res: Response) => {
+  const result = await getSellerSubOrderInvoice({ admin: true, subOrderId: req.params.subOrderId! });
   sendPdfDownload(res, { buffer: result.pdf, filename: result.filename });
 });

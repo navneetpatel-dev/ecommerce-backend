@@ -1,3 +1,4 @@
+import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import { AppError } from '@core/errors/AppError';
 import { logger } from '@core/logger';
@@ -68,7 +69,7 @@ type Actor = {
 };
 
 const ticketListInclude = [
-  { model: User, as: 'customer', required: false, attributes: ['id', 'name'] },
+  { model: User, as: 'customer', required: false, attributes: ['id', 'name', 'vendorId'] },
   { model: User, as: 'assignedTo', required: false, attributes: ['id', 'name'] },
   { model: Vendor, as: 'relatedVendor', required: false, attributes: ['id', 'businessName'] },
 ];
@@ -162,7 +163,8 @@ async function getTicketOrThrow(id: string, transaction?: Transaction): Promise<
 }
 
 export class SupportTicketsService {
-  async create(actor: Actor, data: CreateSupportTicketRequest) {
+  async create(actor: Actor, data: CreateSupportTicketRequest, onBehalfBy?: string) {
+    const recordedActorId = onBehalfBy ?? actor.id;
     const isCustomer = actor.role.name === ROLES.CUSTOMER;
     const isVendor = isVendorActor(actor);
     if (!isCustomer && !isVendor) {
@@ -279,7 +281,7 @@ export class SupportTicketsService {
           resolvedAt: null,
           closedAt: null,
           customerSatisfactionRating: null,
-          createdBy: actor.id,
+          createdBy: recordedActorId,
           updatedBy: null,
           deletedBy: null,
         },
@@ -292,7 +294,7 @@ export class SupportTicketsService {
           senderId: actor.id,
           senderRole: TICKET_SENDER_ROLE.CUSTOMER,
           body: data.description,
-          createdBy: actor.id,
+          createdBy: recordedActorId,
           updatedBy: null,
           deletedBy: null,
         },
@@ -315,7 +317,7 @@ export class SupportTicketsService {
             url: rebased[i] ?? a.url,
             type: a.type,
             durationSeconds: a.durationSeconds ?? null,
-            createdBy: actor.id,
+            createdBy: recordedActorId,
             updatedBy: null,
             deletedBy: null,
           })),
@@ -324,7 +326,7 @@ export class SupportTicketsService {
       }
 
       await logAudit({
-        actorId: actor.id,
+        actorId: recordedActorId,
         action: 'SUPPORT_TICKET_CREATED',
         entityType: 'SupportTicket',
         entityId: ticket.id,
@@ -333,12 +335,13 @@ export class SupportTicketsService {
           status: ticket.status,
           assignedToId,
           relatedVendorId,
+          ...(onBehalfBy ? { onBehalfOf: actor.id } : {}),
         },
         transaction: t,
       });
       if (assignedToId) {
         await logAudit({
-          actorId: actor.id,
+          actorId: recordedActorId,
           action: 'SUPPORT_TICKET_ASSIGNED',
           entityType: 'SupportTicket',
           entityId: ticket.id,
@@ -571,7 +574,17 @@ export class SupportTicketsService {
     };
   }
 
-  async reply(id: string, actor: Actor, data: ReplySupportTicketRequest) {
+  async replyAsVendor(id: string, admin: Actor, data: ReplySupportTicketRequest) {
+    if (!(await isAdminActor(admin))) throw new ForbiddenError(ERROR_MESSAGES.TICKET_FORBIDDEN);
+    const ticket = await getTicketOrThrow(id);
+    const vendorId = ticket.relatedVendorId;
+    const ownerId = await findVendorOwnerUserId(vendorId);
+    if (!ownerId || !vendorId) throw new ForbiddenError(ERROR_MESSAGES.TICKET_FORBIDDEN);
+    return this.reply(id, { id: ownerId, vendorId, roleId: '', role: { name: ROLES.VENDOR_OWNER } }, data, admin.id);
+  }
+
+  async reply(id: string, actor: Actor, data: ReplySupportTicketRequest, onBehalfBy?: string) {
+    const recordedActorId = onBehalfBy ?? actor.id;
     return sequelize.transaction(async (t) => {
       const locked = await SupportTicket.findByPk(id, {
         transaction: t,
@@ -581,6 +594,7 @@ export class SupportTicketsService {
         throw new AppError(ERROR_MESSAGES.TICKET_NOT_FOUND, 404, ERROR_CODES.TICKET_NOT_FOUND);
       }
       await assertTicketAccess(locked, actor);
+      if (onBehalfBy && locked.relatedVendorId !== actor.vendorId) throw new ForbiddenError(ERROR_MESSAGES.TICKET_FORBIDDEN);
 
       if (
         locked.status === SUPPORT_TICKET_STATUS.CLOSED ||
@@ -611,7 +625,7 @@ export class SupportTicketsService {
           senderId: actor.id,
           senderRole,
           body: data.body,
-          createdBy: actor.id,
+          createdBy: recordedActorId,
           updatedBy: null,
           deletedBy: null,
         },
@@ -633,7 +647,7 @@ export class SupportTicketsService {
             url: rebased[i] ?? a.url,
             type: a.type,
             durationSeconds: a.durationSeconds ?? null,
-            createdBy: actor.id,
+            createdBy: recordedActorId,
             updatedBy: null,
             deletedBy: null,
           })),
@@ -641,7 +655,7 @@ export class SupportTicketsService {
         );
       }
 
-      const updates: Partial<SupportTicket> = { updatedBy: actor.id };
+      const updates: Partial<SupportTicket> = { updatedBy: recordedActorId };
       if (
         actor.id !== locked.customerId &&
         isStaffSender(senderRole) &&
@@ -658,11 +672,11 @@ export class SupportTicketsService {
       await locked.update(updates, { transaction: t });
 
       await logAudit({
-        actorId: actor.id,
+        actorId: recordedActorId,
         action: 'SUPPORT_TICKET_REPLIED',
         entityType: 'SupportTicket',
         entityId: id,
-        metadata: { messageId: message.id, status: updates.status ?? locked.status },
+        metadata: { messageId: message.id, status: updates.status ?? locked.status, ...(onBehalfBy ? { onBehalfOf: actor.id } : {}) },
         transaction: t,
       });
 
@@ -755,7 +769,11 @@ export class SupportTicketsService {
       if (!locked) {
         throw new AppError(ERROR_MESSAGES.TICKET_NOT_FOUND, 404, ERROR_CODES.TICKET_NOT_FOUND);
       }
-      if (locked.customerId !== actor.id) {
+      const onBehalf = locked.customerId !== actor.id
+        && Boolean(locked.relatedVendorId)
+        && await isAdminActor(actor)
+        && locked.customerId === await findVendorOwnerUserId(locked.relatedVendorId);
+      if (locked.customerId !== actor.id && !onBehalf) {
         throw new AppError(ERROR_MESSAGES.TICKET_FORBIDDEN, 403, ERROR_CODES.TICKET_FORBIDDEN);
       }
 
@@ -790,7 +808,7 @@ export class SupportTicketsService {
         action: 'SUPPORT_TICKET_REOPENED',
         entityType: 'SupportTicket',
         entityId: id,
-        metadata: { status: SUPPORT_TICKET_STATUS.REOPENED, previousRating },
+        metadata: { status: SUPPORT_TICKET_STATUS.REOPENED, previousRating, ...(onBehalf ? { onBehalfOf: locked.customerId } : {}) },
         transaction: t,
       });
 
@@ -990,7 +1008,11 @@ export class SupportTicketsService {
       if (!locked) {
         throw new AppError(ERROR_MESSAGES.TICKET_NOT_FOUND, 404, ERROR_CODES.TICKET_NOT_FOUND);
       }
-      if (locked.customerId !== actor.id) {
+      const onBehalf = locked.customerId !== actor.id
+        && Boolean(locked.relatedVendorId)
+        && await isAdminActor(actor)
+        && locked.customerId === await findVendorOwnerUserId(locked.relatedVendorId);
+      if (locked.customerId !== actor.id && !onBehalf) {
         throw new AppError(ERROR_MESSAGES.TICKET_FORBIDDEN, 403, ERROR_CODES.TICKET_FORBIDDEN);
       }
       const ratable =
@@ -1017,7 +1039,7 @@ export class SupportTicketsService {
         action: 'SUPPORT_TICKET_RATED',
         entityType: 'SupportTicket',
         entityId: id,
-        metadata: { rating: data.rating },
+        metadata: { rating: data.rating, ...(onBehalf ? { onBehalfOf: locked.customerId } : {}) },
         transaction: t,
       });
 

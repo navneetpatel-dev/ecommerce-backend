@@ -45,7 +45,7 @@ export async function submitProductForApproval(
     if (!product) throw new NotFoundError('Product');
 
     if (onBehalf) {
-      if (!product.listedByPlatform || !product.vendorId) throw new ForbiddenError(ERROR_MESSAGES.PRODUCT_NOT_PLATFORM_LISTED);
+      if (!product.vendorId) throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_PRODUCT);
       ownerVendorId = product.vendorId;
     } else if (!vendorId || product.vendorId !== vendorId) {
       throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_PRODUCT);

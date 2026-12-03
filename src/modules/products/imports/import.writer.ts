@@ -16,6 +16,7 @@ import type { ImportSession, ImportGroup } from './import.types';
 /** Parent, every option, media and stock/audit entries share the group transaction. */
 export async function writeImportGroup(session: ImportSession, group: ImportGroup, t: Transaction): Promise<string> {
   await assertImportAuthority(session);
+  const authoredBy = session.data.committedByManagerId ?? session.actorId;
   // Serialize name allocation within a vendor, including two import sessions.
   await Vendor.findByPk(session.vendorId, { transaction: t, lock: t.LOCK.UPDATE });
   const data = CreateProductSchema.parse(group.product);
@@ -30,9 +31,9 @@ export async function writeImportGroup(session: ImportSession, group: ImportGrou
     session.id,
     { ...session.data, assets: session.data.assets.filter((asset) => group.images.some((image) => image.url === asset.url)) },
     {
-      id: session.actorId,
+      id: authoredBy,
       vendorId: session.vendorId,
-      canManage: session.data.onBehalf,
+      canManage: session.data.onBehalf || Boolean(session.data.committedByManagerId),
     },
   );
   const { secondaryCategoryIds, ...fields } = data;
@@ -49,8 +50,8 @@ export async function writeImportGroup(session: ImportSession, group: ImportGrou
       slug,
       vendorId: session.vendorId,
       status: PRODUCT_STATUS.DRAFT,
-      createdBy: session.actorId,
-      updatedBy: session.actorId,
+      createdBy: authoredBy,
+      updatedBy: authoredBy,
       listedByPlatform: session.data.onBehalf,
     },
     { transaction: t },
@@ -72,11 +73,11 @@ export async function writeImportGroup(session: ImportSession, group: ImportGrou
       throw new ValidationError('Each option combination must be distinct.');
     combinations.add(key);
     const row = await ProductVariant.create(
-      { ...variant, attributes, productId: product.id, vendorId: session.vendorId, createdBy: session.actorId },
+      { ...variant, attributes, productId: product.id, vendorId: session.vendorId, createdBy: authoredBy },
       { transaction: t },
     );
     variants.set(row.sku, row.id);
-    await recordStockMovement(row, 0, row.stock, { reason: 'NEW_OPTION', actorId: session.actorId }, t);
+    await recordStockMovement(row, 0, row.stock, { reason: 'NEW_OPTION', actorId: authoredBy }, t);
   }
   const imageCreatedAt = Date.now();
   for (const [index, image] of group.images.entries()) {
@@ -89,21 +90,21 @@ export async function writeImportGroup(session: ImportSession, group: ImportGrou
         url: image.url,
         isPrimary: index === 0,
         createdAt: new Date(imageCreatedAt + index),
-        createdBy: session.actorId,
+        createdBy: authoredBy,
       },
       { transaction: t },
     );
   }
   await syncProductBasePrice(product.id, t);
-  if (session.data.onBehalf)
+  if (session.data.onBehalf || session.data.committedByManagerId)
     await auditOnBehalf(
       {
-        actorId: session.actorId,
+        actorId: authoredBy,
         action: 'PRODUCT_CREATED_ON_BEHALF',
         productId: product.id,
         vendorId: session.vendorId,
         name: product.name,
-        metadata: { importId: session.id, productKey: group.key },
+        metadata: { importId: session.id, productKey: group.key, importOwnerId: session.actorId },
       },
       t,
     );
