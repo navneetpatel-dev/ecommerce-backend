@@ -21,7 +21,7 @@ describe('catalog and inventory reports', { skip: SKIP_ON_DEV_DB }, () => {
     await world.call('POST', '/cart/items', world.customer, { variantId: sold.variantId, quantity: 2 });
     world.expectStatus(
       await world.call('POST', '/checkout', world.customer,
-        { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': unique() }),
+        { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': world.requestId() }),
       201, 'order',
     );
     // Moved to another department after the sale, and not touched for two months.

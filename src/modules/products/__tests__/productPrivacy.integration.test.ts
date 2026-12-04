@@ -16,7 +16,7 @@ describe("one vendor never sees another's private data", { skip: SKIP_ON_DEV_DB 
     draft = await world.draftProduct(world.a, { name: `Privacy Draft ${unique()}` });
     await world.call('POST', '/cart/items', world.customer, { variantId: live.variantId, quantity: 1 });
     world.expectStatus(
-      await world.call('POST', '/checkout', world.customer, { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': unique() }),
+      await world.call('POST', '/checkout', world.customer, { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': world.requestId() }),
       201, 'place order',
     );
   });

@@ -1,8 +1,9 @@
 import { alignUnitAndLine, coerceRupees, fromPaise, roundMoney, toPaise } from '@modules/pricing/money';
 import { gstOnTaxablePaise } from '@modules/pricing/pricing.engine';
+import type { OrderCatalogSnapshot } from '@database/models/orderItem.model';
 import { lineTotal, orderItemDisplayLineSubtotal } from '@modules/pricing/displayMoney';
 
-/** Primary image for an order line, resolved live from the product catalogue. */
+/** Older orders have no capture of the purchased image. */
 function orderItemImageUrl(item: Record<string, unknown>): string | null {
   const product = (item.variant as Record<string, unknown> | undefined)?.product as Record<string, unknown> | undefined;
   const images = (product?.images as Array<Record<string, unknown>> | undefined) ?? [];
@@ -56,12 +57,13 @@ export function mapOrderItem(item: Record<string, unknown>) {
   const taxableAmount = roundMoney(item.taxableAmount);
   const taxAmount = roundMoney(item.taxAmount);
   const inclusive = orderItemInclusive(item, unitPrice, quantity);
+  const snapshot = item.catalogSnapshot as OrderCatalogSnapshot | null | undefined;
   return {
     id: item.id,
     variantId: item.variantId,
     productName: item.productName,
-    imageUrl: orderItemImageUrl(item),
-    variantAttributes: ((item.variant as Record<string, unknown> | undefined)?.attributes as Record<string, string> | undefined) ?? null,
+    imageUrl: snapshot ? snapshot.imageUrl : orderItemImageUrl(item),
+    variantAttributes: snapshot?.attributes ?? ((item.variant as Record<string, unknown> | undefined)?.attributes as Record<string, string> | undefined) ?? null,
     productSlug: ((item.variant as Record<string, unknown> | undefined)?.product as Record<string, unknown> | undefined)?.slug ?? null,
     quantity,
     unitPrice,

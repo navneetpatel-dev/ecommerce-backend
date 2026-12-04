@@ -30,7 +30,7 @@ describe('a suspended seller', { skip: SKIP_ON_DEV_DB }, () => {
         '/checkout',
         world.customer,
         { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' },
-        { 'idempotency-key': unique() },
+        { 'idempotency-key': world.requestId() },
       ),
       201,
       'order',

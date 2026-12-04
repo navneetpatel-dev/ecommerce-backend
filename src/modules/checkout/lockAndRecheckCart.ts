@@ -11,13 +11,19 @@ import { lockCartVariantsAndAssertStock } from './lockCartStock';
 type Cart = Parameters<typeof lockCartVariantsAndAssertStock>[0];
 
 /**
- * The last check before an order is written: lock the stock, then read the products again. A
- * category archived or a listing withdrawn since the cart was read stops the order.
+ * Listing writes lock the product before its variants. Use the same order here and keep the
+ * product locks until the purchase commits, so a successful pause cannot overtake a sale.
  */
 export async function lockAndRecheckCart(cart: Cart, transaction: Transaction): Promise<void> {
+  const productIds = [...new Set(cart.items.flatMap(({ variant }) => variant?.product?.id ? [variant.product.id] : []))];
+  const products = await Product.findAll({
+    where: { id: productIds },
+    include: PURCHASABLE_PRODUCT_INCLUDE,
+    order: [['id', 'ASC']],
+    lock: { level: transaction.LOCK.SHARE, of: Product },
+    transaction,
+  });
   const locked = await lockCartVariantsAndAssertStock(cart, transaction);
-  const productIds = [...new Set([...locked.values()].map((variant: ProductVariant) => variant.productId))];
-  const products = await Product.findAll({ where: { id: productIds }, include: PURCHASABLE_PRODUCT_INCLUDE, transaction });
   const byId = new Map(products.map((product) => [product.id, product]));
   await markAboveMrp([...locked.values()], (variant) => byId.get((variant as ProductVariant).productId));
 

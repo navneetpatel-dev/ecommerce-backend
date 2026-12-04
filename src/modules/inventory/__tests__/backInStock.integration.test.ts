@@ -68,7 +68,7 @@ describe('back-in-stock alerts', { skip: SKIP_ON_DEV_DB }, () => {
     await world.call('POST', '/cart/items', world.customer, { variantId: product.variantId, quantity: 1 });
     const order = world.expectStatus(
       await world.call('POST', '/checkout', world.customer,
-        { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': unique() }),
+        { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': world.requestId() }),
       201, 'order',
     ).data;
     const guest = email();

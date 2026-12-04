@@ -15,7 +15,7 @@ async function buy(quantity = 1, both = false) {
   }
   const checkedOut = world.expectStatus(await world.call('POST', '/checkout', world.customer, {
     shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD',
-  }, { 'idempotency-key': unique() }), 201, 'checkout').data;
+  }, { 'idempotency-key': world.requestId() }), 201, 'checkout').data;
   return readOrder(checkedOut.orderId);
 }
 

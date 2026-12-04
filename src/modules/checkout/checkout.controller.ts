@@ -1,3 +1,4 @@
+import { creationKey, creationReceipt } from '@core/http/creationOperation';
 import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
@@ -8,6 +9,7 @@ import {
   CheckoutQuoteSchema,
   ResumeCheckoutSchema,
 } from './checkout.dto';
+import { checkoutPaymentSession } from './checkoutPaymentSession';
 import { verifyPayment } from '@modules/payments/payments.controller';
 
 export const getCheckoutQuote = asyncHandler(async (req: Request, res: Response) => {
@@ -18,8 +20,15 @@ export const getCheckoutQuote = asyncHandler(async (req: Request, res: Response)
 
 export const createCheckout = asyncHandler(async (req: Request, res: Response) => {
   const dto = CreateCheckoutSchema.parse(req.body);
-  const result = await checkoutService.createOrderFromCart(req.user!.id, dto);
+  const result = await checkoutService.createOrderFromCart(req.user!.id, dto, creationKey(req.headers['idempotency-key']));
   res.status(201).json(ok(result));
+});
+
+/** Resume an acknowledged or interrupted placement with its original operation key. */
+export const recoverCheckout = asyncHandler(async (req: Request, res: Response) => {
+  const receipt = await creationReceipt(req.user!.id, 'CHECKOUT', creationKey(req.params.key));
+  const result = receipt ? await checkoutPaymentSession(receipt.resourceId) : null;
+  res.json(ok(result));
 });
 
 export const cancelCheckout = asyncHandler(async (req: Request, res: Response) => {

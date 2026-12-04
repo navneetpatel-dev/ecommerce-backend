@@ -154,7 +154,7 @@ describe('catalog details', { skip: SKIP_ON_DEV_DB }, () => {
     }
     await rows('DELETE FROM cart_items WHERE "cartId" IN (SELECT id FROM carts WHERE "userId" = :id) RETURNING id', { id: world.customer.id });
     await world.call('POST', '/cart/items', world.customer, { variantId: sold.variantId, quantity: 1 });
-    world.expectStatus(await world.call('POST', '/checkout', world.customer, { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': unique() }), 201, 'order');
+    world.expectStatus(await world.call('POST', '/checkout', world.customer, { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': world.requestId() }), 201, 'order');
     for (const product of [sold, unsold]) world.expectStatus(await world.call('DELETE', `/products/images/${product.imageId}`, world.a.owner), 204, 'delete');
     assert.deepEqual(removed, [], 'physical cleanup is deferred to the reference-aware worker');
   });

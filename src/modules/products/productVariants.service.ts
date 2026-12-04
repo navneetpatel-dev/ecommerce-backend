@@ -1,3 +1,4 @@
+import type { Transaction } from 'sequelize';
 import { ProductImage } from '@database/models/productImage.model';
 import type { ProductWriteAudit } from './productWriteAudit';
 import { NotFoundError } from '@core/errors/NotFoundError';
@@ -51,9 +52,9 @@ async function assertUniqueVariantAttributes(
 }
 
 /** `by` says who is changing it: the vendor's own change sends an approved listing back for review. */
-export async function addVariant(productId: string, data: AddVariantRequest, by?: VariantEditor, audit?: ProductWriteAudit) {
+export async function addVariant(productId: string, data: AddVariantRequest, by?: VariantEditor, audit?: ProductWriteAudit, transaction?: Transaction) {
   const edit = by?.ownStore ? { actorId: by.actorId } : undefined;
-  const { variant, afterCommit } = await sequelize.transaction(async (t) => {
+  const save = async (t: Transaction) => {
     const product = await productsRepository.findById(productId, { transaction: t, lock: t.LOCK?.UPDATE });
     if (!product) throw new NotFoundError('Product');
 
@@ -96,12 +97,13 @@ export async function addVariant(productId: string, data: AddVariantRequest, by?
     const afterCommit = edit
       ? await sendBackForReview(product, [{ field: 'new variant', sku: variant.sku, before: null, after: data.price }], edit, t)
       : null;
-    return { variant, afterCommit };
-  });
-  afterCommit?.();
-  // To savers, a new option in stock is the product coming back (nothing goes out while it is off sale).
-  if (Number(variant.stock) > 0) void inventoryService.notifyBackInStock(productId, variant.id);
-  return variant;
+    t.afterCommit(() => {
+      afterCommit?.();
+      if (Number(variant.stock) > 0) void inventoryService.notifyBackInStock(productId, variant.id);
+    });
+    return variant;
+  };
+  return transaction ? save(transaction) : sequelize.transaction(save);
 }
 
 export async function updateVariant(variantId: string, data: UpdateVariantRequest, by?: VariantEditor, audit?: ProductWriteAudit) {

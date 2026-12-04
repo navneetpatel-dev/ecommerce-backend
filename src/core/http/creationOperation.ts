@@ -5,7 +5,7 @@ import { sequelize } from '@database/models';
 import { env } from '@config/env';
 import { AppError, ValidationError } from '@core/errors';
 import { z } from 'zod';
-export type CreationKind = 'USER' | 'VENDOR';
+export type CreationKind = 'USER' | 'VENDOR' | 'PRODUCT' | 'PRODUCT_IMAGE' | 'PRODUCT_VARIANT' | 'CHECKOUT';
 export type CreationReceipt = { operationId: string; resourceId: string; outcome: 'CREATED' | 'RESTORED'; kind: CreationKind };
 type OperationRow = {
   key: string;
@@ -103,7 +103,7 @@ export async function runCreationOperation<T extends { creation?: { outcome: str
         throw new AppError('Creation is busy. Recheck this operation before retrying.', 409, 'CREATION_IN_PROGRESS');
       throw error;
     });
-  logger.info('Admin creation operation completed', {
+  logger.info('Creation operation completed', {
     kind: args.kind,
     actorId: args.actorId,
     resourceId: result.receipt.resourceId,
@@ -120,4 +120,21 @@ export async function runCreationOperation<T extends { creation?: { outcome: str
     }
   }
   return { ...value, creation: { ...value.creation, ...result.receipt } };
+}
+
+/** Persist a resource ID in the same transaction that creates it. */
+export async function runResourceCreation(args: {
+  actorId: string;
+  kind: CreationKind;
+  key: string;
+  payload: unknown;
+  create: (transaction: Transaction) => Promise<string>;
+}): Promise<string> {
+  const result = await runCreationOperation({
+    ...args,
+    create: async (t) => ({ id: await args.create(t), creation: { outcome: 'CREATED' } }),
+    resourceId: ({ id }) => id,
+    replay: async ({ resourceId, outcome }) => ({ id: resourceId, creation: { outcome } }),
+  });
+  return result.id;
 }

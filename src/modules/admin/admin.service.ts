@@ -1,7 +1,6 @@
 import { Vendor } from '@database/models/vendor.model';
 import { User } from '@database/models/user.model';
 import { Product } from '@database/models/product.model';
-import { Review } from '@database/models/review.model';
 import { Role } from '@database/models/role.model';
 import { sequelize } from '@database/models';
 import { QueryTypes } from 'sequelize';
@@ -13,11 +12,12 @@ import {
   sqlLineSubtotalPaise,
 } from '@modules/pricing/frozenMoneySql';
 import { queryOrderRates } from '@modules/reports/engine/orderRates';
+import { platformAnalyticsWindow } from './platformAnalyticsWindow';
+import { queryAnalyticsBreakdowns } from './analyticsBreakdowns';
+import { queryAnalyticsQueueCounts } from './analyticsQueueCounts';
 import {
   PRODUCT_STATUS,
   PAYMENT_STATUS,
-  VENDOR_STATUS,
-  REVIEW_STATUS,
   ROLES,
 } from '@core/constants/statuses';
 
@@ -29,7 +29,7 @@ export type DashboardMetrics = {
   pendingApprovals: number;
 };
 
-export type PlatformAnalytics = {
+export type PlatformAnalytics = Awaited<ReturnType<typeof queryAnalyticsQueueCounts>> & {
   gmv: number | null;
   paidGmv: number | null;
   aov: number | null;
@@ -38,10 +38,7 @@ export type PlatformAnalytics = {
   totalVendors: number;
   cancellationRate: number;
   returnRate: number;
-  pendingProducts: number;
-  pendingVendors: number;
-  pendingReviews: number;
-  ordersGrowthPct: number;
+  ordersGrowthPct: number | null;
   revenueGrowthPct: number | null;
   /** `sharePercent` is the row's share of platform-wide revenue, not of the top 8. */
   topVendors: Array<{
@@ -51,14 +48,15 @@ export type PlatformAnalytics = {
     sharePercent: number;
   }>;
   topCategories: Array<{ id: string; name: string; revenue: number; sharePercent: number }>;
+  trendRange: { from: string; to: string };
   orderVolume: Array<{ date: string; count: number; revenue: number | null }>;
   ordersByStatus: Array<{ status: string; count: number }>;
   paymentsByStatus: Array<{ status: string; count: number }>;
   ratingDistribution: Array<{ rating: number; count: number }>;
 };
 
-function pctChange(current: number, previous: number): number {
-  if (previous <= 0) return current > 0 ? 100 : 0;
+function pctChange(current: number, previous: number): number | null {
+  if (previous <= 0) return null;
   return Number((((current - previous) / previous) * 100).toFixed(1));
 }
 
@@ -135,20 +133,20 @@ export const adminService = {
   },
 
   async getPlatformAnalytics(): Promise<PlatformAnalytics> {
+    const now = new Date();
+    const { start, end, from, to } = platformAnalyticsWindow(now);
+    const { start: growthStart } = platformAnalyticsWindow(now, 14);
+    const { start: comparisonStart } = platformAnalyticsWindow(now, 28);
     const [
       gmvTotals,
       orderRates,
       totalVendors,
       totalCustomers,
-      pendingProducts,
-      pendingVendors,
-      pendingReviews,
+      queueCounts,
       topVendorRows,
       topCategoryRows,
       orderVolumeRows,
-      ordersByStatusRows,
-      paymentsByStatusRows,
-      ratingRows,
+      breakdowns,
       growthRows,
     ] = await Promise.all([
       queryGmvTotals(),
@@ -161,9 +159,7 @@ export const adminService = {
           where: { name: ROLES.CUSTOMER },
         }],
       }),
-      Product.count({ where: { status: PRODUCT_STATUS.PENDING_APPROVAL } }),
-      Vendor.count({ where: { status: VENDOR_STATUS.PENDING } }),
-      Review.count({ where: { status: REVIEW_STATUS.PENDING } }),
+      queryAnalyticsQueueCounts(),
       // Ranked revenue reads the frozen sub-order snapshot, gated on the same
       // "which orders count" rule the settlement reports use. `sharePercent` is
       // computed here against the platform-wide total — never client-side, and
@@ -195,7 +191,8 @@ export const adminService = {
                  INNER JOIN orders o ON o.id = s."orderId"
                  WHERE ${GMV_SUB_ORDER_SQL})::bigint AS "totalPaise"
          FROM vendor_revenue
-         ORDER BY "revenuePaise" DESC
+         WHERE "revenuePaise" > 0
+         ORDER BY "revenuePaise" DESC, id
          LIMIT 8`,
         { type: QueryTypes.SELECT },
       ),
@@ -223,7 +220,8 @@ export const adminService = {
          SELECT id, name, "revenuePaise",
                 (SELECT COALESCE(SUM("gmvPaise"), 0) FROM line_gmv)::bigint AS "totalPaise"
          FROM category_revenue
-         ORDER BY "revenuePaise" DESC
+         WHERE "revenuePaise" > 0
+         ORDER BY "revenuePaise" DESC, id
          LIMIT 8`,
         { type: QueryTypes.SELECT },
       ),
@@ -233,71 +231,41 @@ export const adminService = {
                 COALESCE(SUM(${sqlGmvPaise('s')}), 0)::bigint AS "revenuePaise"
          FROM sub_orders s
          INNER JOIN orders o ON o.id = s."orderId"
-         WHERE o."createdAt" >= NOW() - INTERVAL '30 days'
+         WHERE o."createdAt" >= :start AND o."createdAt" < :end
            AND ${GMV_SUB_ORDER_SQL}
          GROUP BY ${sqlIstDay('o."createdAt"')}
          ORDER BY ${sqlIstDay('o."createdAt"')} ASC`,
-        { type: QueryTypes.SELECT },
+        { replacements: { start, end }, type: QueryTypes.SELECT },
       ),
-      sequelize.query<{ status: string; count: string }>(
-        `SELECT status, COUNT(*)::int AS count
-         FROM orders
-         WHERE "deletedAt" IS NULL
-         GROUP BY status
-         ORDER BY count DESC`,
-        { type: QueryTypes.SELECT },
-      ),
-      sequelize.query<{ status: string; count: string }>(
-        `SELECT "paymentStatus" AS status, COUNT(*)::int AS count
-         FROM orders
-         WHERE "deletedAt" IS NULL
-         GROUP BY "paymentStatus"
-         ORDER BY count DESC`,
-        { type: QueryTypes.SELECT },
-      ),
-      sequelize.query<{ rating: string; count: string }>(
-        `SELECT rating::int AS rating, COUNT(*)::int AS count
-         FROM reviews
-         WHERE "deletedAt" IS NULL AND status = 'APPROVED'
-         GROUP BY rating
-         ORDER BY rating ASC`,
-        { type: QueryTypes.SELECT },
-      ),
+      queryAnalyticsBreakdowns(),
       sequelize.query<{
         ordersCurrent: string;
         ordersPrevious: string;
         revenueCurrentPaise: string;
         revenuePreviousPaise: string;
       }>(
-        // Last 14 days vs the 14 before, over the same orders GMV counts: an
-        // unpaid, failed or cancelled checkout is neither an order nor revenue.
+        // Compare adjacent 14-day periods using the GMV order definition.
         `SELECT
            COUNT(DISTINCT o.id) FILTER (
-             WHERE o."createdAt" >= NOW() - INTERVAL '14 days'
+             WHERE o."createdAt" >= :growthStart
            )::int AS "ordersCurrent",
            COUNT(DISTINCT o.id) FILTER (
-             WHERE o."createdAt" < NOW() - INTERVAL '14 days'
+             WHERE o."createdAt" < :growthStart
            )::int AS "ordersPrevious",
            COALESCE(SUM(${sqlGmvPaise('s')}) FILTER (
-             WHERE o."createdAt" >= NOW() - INTERVAL '14 days'
+             WHERE o."createdAt" >= :growthStart
            ), 0)::bigint AS "revenueCurrentPaise",
            COALESCE(SUM(${sqlGmvPaise('s')}) FILTER (
-             WHERE o."createdAt" < NOW() - INTERVAL '14 days'
+             WHERE o."createdAt" < :growthStart
            ), 0)::bigint AS "revenuePreviousPaise"
          FROM sub_orders s
          INNER JOIN orders o ON o.id = s."orderId"
-         WHERE o."createdAt" >= NOW() - INTERVAL '28 days'
+         WHERE o."createdAt" >= :comparisonStart AND o."createdAt" < :end
            AND ${GMV_SUB_ORDER_SQL}`,
-        { type: QueryTypes.SELECT },
+        { replacements: { growthStart, comparisonStart, end }, type: QueryTypes.SELECT },
       ),
     ]);
-
     const growth = growthRows[0];
-
-    const ratingMap = new Map(
-      ratingRows.map((row) => [Number(row.rating), Number(row.count ?? 0)]),
-    );
-
     return {
       gmv: fromPaise(gmvTotals.gmvPaise),
       paidGmv: fromPaise(gmvTotals.paidGmvPaise),
@@ -305,13 +273,10 @@ export const adminService = {
       totalOrders: gmvTotals.orderCount,
       totalCustomers: Number(totalCustomers ?? 0),
       totalVendors: Number(totalVendors ?? 0),
-      // On orders actually placed (not abandoned checkouts): cancelled parts over placed
-      // parts, delivered parts with an accepted return over delivered parts.
+      // These rates use placed parts for cancellations and delivered parts for returns.
       cancellationRate: orderRates.cancellationRate,
       returnRate: orderRates.returnRate,
-      pendingProducts: Number(pendingProducts ?? 0),
-      pendingVendors: Number(pendingVendors ?? 0),
-      pendingReviews: Number(pendingReviews ?? 0),
+      ...queueCounts,
       ordersGrowthPct: pctChange(
         Number(growth?.ordersCurrent ?? 0),
         Number(growth?.ordersPrevious ?? 0),
@@ -332,23 +297,13 @@ export const adminService = {
         revenue: fromPaise(Number(row.revenuePaise ?? 0)),
         sharePercent: sharePercent(row.revenuePaise, row.totalPaise),
       })),
+      trendRange: { from, to },
       orderVolume: orderVolumeRows.map((row) => ({
         date: row.date,
         count: Number(row.count ?? 0),
         revenue: fromPaise(Number(row.revenuePaise ?? 0)),
       })),
-      ordersByStatus: ordersByStatusRows.map((row) => ({
-        status: row.status,
-        count: Number(row.count ?? 0),
-      })),
-      paymentsByStatus: paymentsByStatusRows.map((row) => ({
-        status: row.status,
-        count: Number(row.count ?? 0),
-      })),
-      ratingDistribution: [1, 2, 3, 4, 5].map((rating) => ({
-        rating,
-        count: ratingMap.get(rating) ?? 0,
-      })),
+      ...breakdowns,
     };
   },
 };

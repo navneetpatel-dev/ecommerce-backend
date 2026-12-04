@@ -2,6 +2,12 @@ import { Model, DataTypes, Sequelize, InferAttributes, InferCreationAttributes, 
 import { paiseBackedRupees } from '@modules/pricing/paiseBackedRupees';
 import type { ModelRegistry } from './index';
 
+export type OrderCatalogSnapshot = {
+  attributes: Record<string, string>;
+  imageUrl: string | null;
+  sku: string;
+};
+
 export class OrderItem extends Model<InferAttributes<OrderItem>, InferCreationAttributes<OrderItem>> {
   declare id: CreationOptional<string>;
   declare subOrderId: string;
@@ -11,6 +17,7 @@ export class OrderItem extends Model<InferAttributes<OrderItem>, InferCreationAt
   /** The return window it was sold with, in days (0: no returns); never changes afterwards. */
   declare returnWindowDays: CreationOptional<number | null>;
   declare productName: string;
+  declare catalogSnapshot: CreationOptional<OrderCatalogSnapshot | null>;
   declare quantity: number;
   declare unitPrice: CreationOptional<number>;
   /** Pre-discount extended price frozen at checkout. */
@@ -57,6 +64,7 @@ export const initOrderItemModel = (sequelize: Sequelize) => {
       categoryId: { type: DataTypes.UUID, allowNull: true },
       returnWindowDays: { type: DataTypes.INTEGER, allowNull: true },
       productName: { type: DataTypes.STRING, allowNull: false },
+      catalogSnapshot: { type: DataTypes.JSONB, allowNull: true },
       quantity: { type: DataTypes.INTEGER, allowNull: false },
       unitPrice: paiseBackedRupees('unitPricePaise'),
       lineSubtotal: { type: DataTypes.DECIMAL(10, 2), allowNull: true },

@@ -17,7 +17,8 @@ export async function hasBeenOrdered(productId: string): Promise<boolean> {
 /** Every picture the storage clean-up must keep for the sake of orders, whatever became of its product. */
 export async function orderedProductImageUrls(): Promise<string[]> {
   const rows = await sequelize.query<{ url: string }>(
-    `SELECT pi.url FROM product_images pi WHERE ${ORDERED.replace(':productId', 'pi."productId"')}`,
+    `SELECT pi.url FROM product_images pi WHERE ${ORDERED.replace(':productId', 'pi."productId"')}
+     UNION SELECT "catalogSnapshot"->>'imageUrl' FROM order_items WHERE "catalogSnapshot"->>'imageUrl' IS NOT NULL`,
     { type: QueryTypes.SELECT },
   );
   return rows.map((row) => row.url);

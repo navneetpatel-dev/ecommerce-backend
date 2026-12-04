@@ -7,8 +7,8 @@ import { lockAndRecheckCart } from '../lockAndRecheckCart';
 describe('the last check before an order is written (E11)', () => {
   afterEach(() => mock.restoreAll());
 
-  const cart = { items: [{ id: 'line-1', variantId: 'v1', quantity: 1, variant: { product: { name: 'Mug' } } }] };
-  const transaction = { LOCK: { UPDATE: 'UPDATE' } } as never;
+  const cart = { items: [{ id: 'line-1', variantId: 'v1', quantity: 1, variant: { product: { id: 'p1', name: 'Mug' } } }] };
+  const transaction = { LOCK: { UPDATE: 'UPDATE', SHARE: 'SHARE' } } as never;
   const product = (categoryStatus: string) => ({
     id: 'p1', name: 'Mug', status: 'LIVE', Category: { status: categoryStatus },
     vendor: { status: 'APPROVED', kycVerified: true },

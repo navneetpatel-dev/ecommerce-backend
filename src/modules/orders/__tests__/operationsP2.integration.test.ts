@@ -20,7 +20,7 @@ async function orderFor(sellers: CatalogWorld['a'][]) {
   }
   const checkout = world.expectStatus(await world.call('POST', '/checkout', world.customer, {
     shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD',
-  }, { 'idempotency-key': unique() }), 201, 'checkout').data;
+  }, { 'idempotency-key': world.requestId() }), 201, 'checkout').data;
   return call('GET', `/orders/${checkout.orderId}`, world.customer, 200);
 }
 

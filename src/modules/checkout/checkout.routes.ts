@@ -28,6 +28,8 @@ router.post(
   checkoutController.createCheckout,
 );
 
+router.post('/operations/:key/recover', authenticate, checkoutController.recoverCheckout);
+
 router.post(
   '/verify',
   authenticate,

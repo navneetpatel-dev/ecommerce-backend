@@ -104,6 +104,10 @@ export async function startCatalogWorld() {
       const listing = await call('GET', path.replace(/\/(approve|reject)$/, ''), who);
       body = { ...(body as object), reviewRevision: listing.data?.reviewRevision };
     }
+    if (method === 'POST' && path === '/checkout' && !(body as { quoteRevision?: string } | undefined)?.quoteRevision) {
+      const quote = await call('POST', '/checkout/quote', who, body);
+      if (quote.status === 200) body = { ...(body as object), quoteRevision: quote.data.quoteRevision };
+    }
     const res = await fetch(base + path, {
       method,
       headers: { 'content-type': 'application/json', ...(who ? { authorization: `Bearer ${who.token}` } : {}), ...headers },

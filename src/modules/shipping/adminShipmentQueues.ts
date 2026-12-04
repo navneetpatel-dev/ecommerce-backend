@@ -83,6 +83,10 @@ async function findShipments(
   return { rows, pagination: buildPaginationMeta(count, query.page, query.limit) };
 }
 
+export function countPendingRtoShipments() {
+  return Shipment.count({ where: { status: 'RTO_INITIATED' } });
+}
+
 export async function rtoQueue(query: RtoQueueQuery) {
   const filters: WhereOptions[] = [{ status: query.status ?? { [Op.in]: RTO_STATUSES } }];
   if (query.from) filters.push({ lastFailedAttemptAt: { [Op.gte]: new Date(`${query.from}T00:00:00+05:30`) } });
@@ -95,7 +99,7 @@ export async function rtoQueue(query: RtoQueueQuery) {
   }
   const [results, pendingCount] = await Promise.all([
     findShipments(query, filters, true),
-    query.excludePendingCount ? Promise.resolve(undefined) : Shipment.count({ where: { status: 'RTO_INITIATED' } }),
+    query.excludePendingCount ? Promise.resolve(undefined) : countPendingRtoShipments(),
   ]);
   return { ...results, pendingCount };
 }

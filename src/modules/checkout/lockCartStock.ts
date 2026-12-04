@@ -10,7 +10,7 @@ type LockableCart = {
     id: string;
     variantId: string;
     quantity: number;
-    variant?: { product?: { name?: string | null } | null } | null;
+    variant?: { product?: { id?: string; name?: string | null } | null } | null;
   }>;
 };
 

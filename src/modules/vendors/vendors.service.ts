@@ -871,10 +871,7 @@ export class VendorsService {
    * Vendor sales analytics for `VendorAnalytics` (revenue trend, top products,
    * fulfillment SLA). Trailing `windowDays` window, defaulting to 30.
    *
-   * "On time" delivery has no existing platform-wide SLA constant to reuse, so this
-   * defines one locally (`VENDOR_FULFILLMENT_SLA_HOURS`, 72h / 3 days from suborder
-   * creation to delivery) — the same createdAt→updatedAt "hours to deliver" measure
-   * the `vendor-fulfillment-sla` report already computes, just bucketed on/off time.
+   * Delivery SLA measures 72 hours from order placement to recorded delivery.
    */
   async getDashboardAnalytics(
     vendorId: string,
@@ -882,7 +879,7 @@ export class VendorsService {
   ): Promise<{
     revenue: { date: string; amount: number }[];
     topProducts: { id: string; name: string; unitsSold: number; revenue: number }[];
-    fulfillmentSLA: { onTimePercent: number; latePercent: number };
+    fulfillmentSLA: { targetHours: number; deliveredCount: number; onTimePercent: number | null; latePercent: number | null };
   }> {
     const vendor = await vendorsRepository.findById(vendorId);
     if (!vendor) throw new NotFoundError('Vendor');
@@ -934,24 +931,24 @@ export class VendorsService {
          AND o."createdAt" BETWEEN :from AND :to
          AND ${GMV_SUB_ORDER_SQL}
        GROUP BY pv."productId"
-       ORDER BY "revenuePaise" DESC
+       HAVING SUM(oi.quantity) > 0
+       ORDER BY "revenuePaise" DESC, pv."productId"
        LIMIT 10`,
       { replacements: { vendorId, from, to }, type: QueryTypes.SELECT },
     );
 
     const [sla] = await sequelize.query<{ delivered: string; onTime: string }>(
-      // Delivered time from the shipment (older parts without one: their last update);
-      // the part's own updatedAt moves on a later return or edit.
-      `SELECT
-         COUNT(*) FILTER (WHERE s.status = :delivered) AS delivered,
+      // Use recorded delivery times so subsequent updates cannot change the SLA.
+      `SELECT COUNT(*) AS delivered,
          COUNT(*) FILTER (
-           WHERE s.status = :delivered
-             AND EXTRACT(EPOCH FROM (COALESCE(sh."deliveredAt", s."updatedAt") - s."createdAt")) / 3600 <= :slaHours
+           WHERE sh."deliveredAt" <= s."createdAt" + :slaHours * interval '1 hour'
          ) AS "onTime"
        FROM sub_orders s
-       LEFT JOIN shipments sh ON sh."subOrderId" = s.id AND sh."deletedAt" IS NULL
+       INNER JOIN shipments sh ON sh."subOrderId" = s.id AND sh."deletedAt" IS NULL
        WHERE s."vendorId" = :vendorId
          AND s."deletedAt" IS NULL
+         AND s.status = :delivered
+         AND sh."deliveredAt" >= s."createdAt"
          AND s."createdAt" BETWEEN :from AND :to`,
       {
         replacements: {
@@ -967,8 +964,8 @@ export class VendorsService {
 
     const deliveredCount = Number(sla?.delivered ?? 0);
     const onTimeCount = Number(sla?.onTime ?? 0);
-    const onTimePercent = deliveredCount > 0 ? Math.round((onTimeCount / deliveredCount) * 10000) / 100 : 0;
-    const latePercent = deliveredCount > 0 ? Math.round(((deliveredCount - onTimeCount) / deliveredCount) * 10000) / 100 : 0;
+    const onTimePercent = deliveredCount > 0 ? Math.round((onTimeCount / deliveredCount) * 10000) / 100 : null;
+    const latePercent = deliveredCount > 0 ? Math.round(((deliveredCount - onTimeCount) / deliveredCount) * 10000) / 100 : null;
 
     return {
       revenue: revenueRows.map((row) => ({
@@ -981,7 +978,7 @@ export class VendorsService {
         unitsSold: Number(row.unitsSold ?? 0),
         revenue: fromPaise(Number(row.revenuePaise ?? 0)),
       })),
-      fulfillmentSLA: { onTimePercent, latePercent },
+      fulfillmentSLA: { targetHours: VENDOR_FULFILLMENT_SLA_HOURS, deliveredCount, onTimePercent, latePercent },
     };
   }
 }

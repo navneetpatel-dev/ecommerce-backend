@@ -1,3 +1,8 @@
+import type { Transaction } from 'sequelize';
+import { runResourceCreation } from '@core/http/creationOperation';
+import { assertCheckoutQuote, checkoutQuoteRevision } from './checkoutQuoteRevision';
+import { checkoutPaymentSession } from './checkoutPaymentSession';
+import { orderCatalogPhotos } from './orderCatalogPhotos';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
@@ -11,7 +16,6 @@ import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { TcsLedger } from '@database/models/tcsLedger.model';
 import { Address } from '@database/models/address.model';
 import { sequelize } from '@database/models';
-import { paymentsService } from '@modules/payments/payments.service';
 import { cartService } from '@modules/cart/cart.service';
 import { cartRepository } from '@modules/cart/cart.repository';
 import { settingsService } from '@modules/settings/settings.service';
@@ -66,7 +70,6 @@ import { soldTerms } from '@modules/returns/returnWindow';
 import { assertCartItemsAvailable, isLineSellable, loadUserCart, type CartWithItems } from './userCart';
 import { assertExpectedGrandTotal } from './checkoutTotalCheck';
 import { confirmIfPaidAtGateway, paidCannotCancel } from './pendingPaymentGuard';
-import { unpaidOrders } from '@modules/payments/unpaidOrderCancel';
 import { taxInvoiceSnapshotLine, type TaxInvoiceSnapshotLine } from '@modules/pricing/taxInvoiceSnapshot';
 import {
   giftWrapInvoiceLine,
@@ -78,7 +81,6 @@ import {
 import { isIntraStateSupply } from '@modules/pricing/gstPlaceOfSupply';
 import { tdsRateForSale } from '@modules/pricing/tds194o';
 import { preGstCouponBreakdown } from './couponUsageAmounts';
-import { discardUnreachedOrder } from './paymentProviderErrors';
 import { withActualLineShares, withActualSavings, totalSaving } from './actualCouponSavings';
 import { taxService } from '@modules/tax/tax.service';
 import { orderReference } from '@modules/orders/orderReference';
@@ -128,6 +130,7 @@ export class CheckoutService {
       total: number;
     }>;
     grandTotal: number;
+    quoteRevision: string;
     giftWrapFeeAmount: number;
     cashbackAmount: number;
     /** Platform cashback offer included in cashbackAmount, if the order qualifies. */
@@ -313,7 +316,7 @@ export class CheckoutService {
     let amountDue = checkoutAmountDue(grandTotal, walletAmountToUse);
     // Mirror place-order sub-min absorb so checkout UI matches settlement.
     const quoteSettled = settleSubMinRazorpayRemainder(grandTotal, walletAmountToUse, walletBalance);
-    if (!('reject' in quoteSettled)) {
+    if (data.paymentMethod !== PAYMENT_METHOD.COD && !('reject' in quoteSettled)) {
       walletAmountToUse = quoteSettled.walletAmountUsed;
       amountDue = quoteSettled.amountDue;
     }
@@ -323,6 +326,11 @@ export class CheckoutService {
     return {
       vendorBreakdowns,
       grandTotal,
+      quoteRevision: checkoutQuoteRevision({
+        userId, address: shippingAddress, paymentMethod: data.paymentMethod ?? PAYMENT_METHOD.RAZORPAY,
+        shippingMethods: data.shippingMethodByVendor, items: quoteCart.items, rows: plan.rows, prices: pricedByVendor,
+        couponCodes, grandTotal, walletUsed: walletAmountToUse, cashback: cashbackAmount,
+      }),
       giftWrapFeeAmount,
       orderTotals: buildCheckoutOrderTotals(vendorBreakdowns, giftWrapFeeAmount),
       cashbackAmount,
@@ -338,11 +346,8 @@ export class CheckoutService {
     };
   }
 
-  async createOrderFromCart(
-    userId: string,
-    data: CreateCheckoutRequest,
-  ): Promise<{ orderId: string; razorpayOrderId?: string; amount?: number; currency?: string; keyId?: string }> {
-    const orderResult = await sequelize.transaction(async (t) => {
+  async createOrderFromCart(userId: string, data: CreateCheckoutRequest, key?: string) {
+    const create = async (t: Transaction) => {
       // One checkout per cart at a time. Without the lock a second request (double click,
       // second tab) reads the same items, waits on the variant locks, and once the first
       // commits and clears the cart places a second order from what it already read.
@@ -517,6 +522,15 @@ export class CheckoutService {
         }
       }
 
+      if (key || data.quoteRevision) {
+        const revision = checkoutQuoteRevision({
+          userId, address: shippingAddress, paymentMethod: data.paymentMethod, shippingMethods: data.shippingMethodByVendor,
+          items: cart.items, rows: plan.rows, prices: pricedByVendor, couponCodes,
+          grandTotal: orderTotalRupees, walletUsed: walletAmountUsed, cashback: cashbackAmount,
+        });
+        assertCheckoutQuote(data.quoteRevision, revision);
+      }
+
       // Gift wrapping is the platform's own service: its fee includes 18% GST and gets
       // the platform's tax invoice. Amounts freeze now; the number is issued at dispatch
       // (pricing/taxInvoiceIssue), so an order cancelled before shipping gets none.
@@ -595,6 +609,7 @@ export class CheckoutService {
         await orderRow.update({ status: ORDER_STATUS.CONFIRMED }, { transaction: t });
       }
 
+      const photoFor = await orderCatalogPhotos([...new Set(cart.items.map((item) => item.variant.product.id))], t);
       for (const [vendorId, prep] of Object.entries(vendorPrep)) {
         const priced = pricedByVendor[vendorId]!;
         const r = priced.rupees;
@@ -650,6 +665,11 @@ export class CheckoutService {
               subOrderId: subOrder.id,
               variantId: item.variantId,
               productName: item.variant.product.name,
+              catalogSnapshot: {
+                attributes: item.variant.attributes ?? {},
+                imageUrl: photoFor(item.variant.product.id, item.variant.id),
+                sku: item.variant.sku,
+              },
               ...(await soldTerms(item.variant.product.categoryId, { transaction: t, defaultDays: settings.defaultReturnWindow })),
               quantity: item.quantity,
               lineSubtotal: lineRupees.lineSubtotal,
@@ -760,35 +780,15 @@ export class CheckoutService {
         transaction: t,
       });
 
-      return orderRow;
-    });
-
-    const order = orderResult;
-
-    if (data.paymentMethod === PAYMENT_METHOD.RAZORPAY) {
-      const walletUsed = Number(order.walletAmountUsed ?? 0);
-      const remainder = checkoutAmountDue(order.totalAmount, walletUsed);
-      if (remainder <= 0 || order.paymentStatus === PAYMENT_STATUS.PAID) {
-        void notifyOrderConfirmed(order.id);
-        return { orderId: order.id };
+      if (orderRow.paymentMethod !== PAYMENT_METHOD.RAZORPAY) {
+        t.afterCommit(() => void notifyOrderConfirmed(orderRow.id));
       }
-      let razorpay: Awaited<ReturnType<typeof paymentsService.createRazorpayOrderForOrder>>;
-      try {
-        razorpay = await paymentsService.createRazorpayOrderForOrder(order, remainder);
-      } catch (error) {
-        // Nothing can pay this order: undo it now — cart, stock, wallet and coupon back —
-        // instead of holding them until the expiry job, with the customer's cart empty.
-        await unpaidOrders.cancel({ id: order.id });
-        throw await discardUnreachedOrder(order.id, error);
-      }
-      return {
-        orderId: order.id,
-        ...razorpay,
-      };
-    }
-
-    void notifyOrderConfirmed(order.id);
-    return { orderId: order.id };
+      return orderRow.id;
+    };
+    const orderId = key
+      ? await runResourceCreation({ actorId: userId, kind: 'CHECKOUT', key, payload: data, create })
+      : await sequelize.transaction(create);
+    return checkoutPaymentSession(orderId);
   }
 
   /**

@@ -55,7 +55,7 @@ describe('Admin shipping filters', { skip: SKIP_ON_DEV_DB }, () => {
     }
     const checkout = world.expectStatus(await world.call('POST', '/checkout', world.customer, {
       shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD',
-    }, { 'idempotency-key': runId }), 201, 'checkout').data;
+    }, { 'idempotency-key': world.requestId() }), 201, 'checkout').data;
     const order = world.expectStatus(await world.call('GET', '/orders/' + checkout.orderId, world.admin), 200, 'order').data;
     const parts = [world.a, world.b].map((seller) =>
       order.subOrders.find((part: Json) => part.vendorId === seller.id),

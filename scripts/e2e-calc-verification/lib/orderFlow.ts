@@ -53,7 +53,9 @@ export type CheckoutBody = {
 };
 
 export async function checkout(token: string, body: CheckoutBody) {
-  const { status, json } = await post('/api/checkout', body, token);
+  const quote = await post('/api/checkout/quote', body, token);
+  if (quote.status !== 200) return { status: quote.status, data: quote.json?.data, error: quote.json?.error };
+  const { status, json } = await post('/api/checkout', { ...body, quoteRevision: quote.json.data.quoteRevision }, token);
   return { status, data: json?.data, error: json?.error };
 }
 

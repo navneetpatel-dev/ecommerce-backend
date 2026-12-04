@@ -101,9 +101,9 @@ export async function updateProductAs(actor: ProductActor, id: string, dto: Upda
   return productsService.updateProduct(id, actor.vendorId, changes, { actorId: actor.id, audit, reviewPricing: actor.canManage && sendForReview });
 }
 
-export async function addVariantAs(actor: ProductActor, productId: string, dto: AddVariantRequest & { changeReason?: string }) {
+export async function addVariantAs(actor: ProductActor, productId: string, dto: AddVariantRequest & { changeReason?: string }, transaction?: Transaction) {
   const { changeReason, sendForReview, ...variantFields } = dto;
-  const product = await loadProduct(productId);
+  const product = await loadProduct(productId, transaction);
   return productsService.addVariant(productId, variantFields, editor(actor, product, sendForReview), async (transaction, before) => {
     const reason = assertPricingChangeAllowed(actor, before, changeReason);
     await record(
@@ -117,7 +117,7 @@ export async function addVariantAs(actor: ProductActor, productId: string, dto: 
       },
       transaction,
     );
-  });
+  }, transaction);
 }
 
 export async function updateVariantAs(actor: ProductActor, variantId: string, dto: UpdateVariantRequest & { changeReason?: string }) {
@@ -163,8 +163,8 @@ export async function changeImageAs<T>(
   });
 }
 
-export async function addImageAs(actor: ProductActor, productId: string, dto: AddImageRequest) {
-  return changeImageAs(actor, productId, 'images', (audit) => productsService.addImage(productId, dto, audit), dto.url);
+export async function addImageAs(actor: ProductActor, productId: string, dto: AddImageRequest, transaction?: Transaction) {
+  return changeImageAs(actor, productId, 'images', (audit) => productsService.addImage(productId, dto, audit, transaction), dto.url);
 }
 
 /** The product an image belongs to (for the image routes, which carry only the image id). */

@@ -7,6 +7,7 @@ import { env } from '@config/env';
 import { razorpay, razorpayConfigured } from '@config/razorpay';
 import { AppError } from '@core/errors/AppError';
 import { ValidationError } from '@core/errors/ValidationError';
+import type { Transaction } from 'sequelize';
 import { sequelize } from '@database/models';
 import { Order } from '@database/models/order.model';
 import { Coupon } from '@database/models/coupon.model';
@@ -259,6 +260,7 @@ export class PaymentsService {
   async createRazorpayOrderForOrder(
     order: Order,
     amountOverrideRupees?: number,
+    transaction?: Transaction,
   ): Promise<RazorpayCheckoutPayload> {
     if (!razorpayConfigured || !env.RAZORPAY_KEY_ID) {
       throw new AppError(ERROR_MESSAGES.RAZORPAY_NOT_CONFIGURED, 503, ERROR_CODES.RAZORPAY_NOT_CONFIGURED);
@@ -288,7 +290,7 @@ export class PaymentsService {
         : {}),
     } as Parameters<typeof razorpay.orders.create>[0]);
 
-    await order.update({ razorpayOrderId: rzpOrder.id });
+    await order.update({ razorpayOrderId: rzpOrder.id }, { transaction });
 
     return {
       razorpayOrderId: rzpOrder.id,

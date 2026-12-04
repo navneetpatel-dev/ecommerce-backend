@@ -16,7 +16,7 @@ describe('an item in an archived category cannot be bought', { skip: SKIP_ON_DEV
     world.call(
       'POST', '/checkout', world.customer,
       { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' },
-      { 'idempotency-key': unique() },
+      { 'idempotency-key': world.requestId() },
     );
   const archive = (id: string) => world.call('PATCH', `/categories/${id}`, world.admin, { status: 'ARCHIVED', cascade: true });
 

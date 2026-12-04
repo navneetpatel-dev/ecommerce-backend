@@ -997,10 +997,39 @@
           "description": "Checkout and order placement",
           "item": [
             {
-              "name": "Create Checkout",
+              "name": "Review Checkout Quote",
               "request": {
                 "method": "POST",
                 "header": [],
+                "url": "{{baseUrl}}/api/checkout/quote",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"paymentMethod\": \"RAZORPAY\"\n}",
+                  "options": { "raw": { "language": "json" } }
+                }
+              },
+              "response": [],
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test('Quote is ready', () => pm.response.to.have.status(200));",
+                      "if (pm.response.code === 200) {",
+                      "  pm.collectionVariables.set('checkoutQuoteRevision', pm.response.json().data.quoteRevision);",
+                      "  pm.collectionVariables.set('checkoutOperationKey', pm.variables.replaceIn('{{$guid}}'));",
+                      "}"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Create Checkout",
+              "request": {
+                "method": "POST",
+                "header": [{ "key": "Idempotency-Key", "value": "{{checkoutOperationKey}}" }],
                 "url": {
                   "raw": "{{baseUrl}}/api/checkout",
                   "host": [
@@ -1014,7 +1043,7 @@
                 "description": "Create checkout session",
                 "body": {
                   "mode": "raw",
-                  "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"paymentMethod\": \"RAZORPAY\"\n}",
+                  "raw": "{\n  \"addressId\": \"{{addressId}}\",\n  \"paymentMethod\": \"RAZORPAY\",\n  \"quoteRevision\": \"{{checkoutQuoteRevision}}\"\n}",
                   "options": {
                     "raw": {
                       "language": "json"

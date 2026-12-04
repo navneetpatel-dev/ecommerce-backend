@@ -58,8 +58,7 @@ const orderDetailInclude = [
       {
         model: OrderItem,
         as: 'items',
-        // Product name/price are frozen on the line; the image is looked up live
-        // so order views can show a thumbnail without storing a stale URL.
+        // Legacy lines use catalog media and options when their snapshot is absent.
         include: [
           {
             model: ProductVariant,

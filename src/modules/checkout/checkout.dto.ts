@@ -19,6 +19,7 @@ export const CreateCheckoutSchema = z
     giftMessage: z.string().trim().max(500).optional(),
     /** The grand total the customer saw on the last quote (see assertExpectedGrandTotal). */
     expectedGrandTotal: z.coerce.number().min(0).optional(),
+    quoteRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   })
   .transform((body) => {
     const shippingAddressId = body.shippingAddressId ?? body.addressId;
@@ -32,6 +33,7 @@ export const CreateCheckoutSchema = z
       giftWrap: body.giftWrap ?? false,
       giftMessage: body.giftMessage || undefined,
       expectedGrandTotal: body.expectedGrandTotal,
+      ...(body.quoteRevision && { quoteRevision: body.quoteRevision }),
     };
   })
   .refine((body) => Boolean(body.shippingAddressId), {

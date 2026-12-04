@@ -1,3 +1,4 @@
+import { istDateString } from '@modules/pricing/istCalendar';
 import { coerceRupees, roundMoney as roundMoneyValue, toPaise } from '@modules/pricing/money';
 
 export { roundMoneyValue as roundMoney };
@@ -33,10 +34,13 @@ export function formatPdfMoney(amount: unknown, prefix = 'Rs '): string {
   return `${prefix}${formatInrAmount(amount)}`;
 }
 
-export function formatPrintDate(date: Date): string {
-  const iso = date.toISOString().slice(0, 10);
-  const [year, month, day] = iso.split('-').map(Number);
+function formatCalendarDate(date: string): string {
+  const [year, month, day] = date.split('-').map(Number);
   return `${day} ${MONTHS[(month ?? 1) - 1]} ${year}`;
+}
+
+export function formatPrintDate(date: Date): string {
+  return formatCalendarDate(date.toISOString().slice(0, 10));
 }
 
 function underThousand(n: number): string {
@@ -82,7 +86,7 @@ export function rupeesInWords(amount: unknown): string {
 /** Safe cell string for tabular PDF exports. */
 export function formatPdfCellValue(value: unknown, empty = '--'): string {
   if (value == null) return empty;
-  if (value instanceof Date) return formatPrintDate(value);
+  if (value instanceof Date) return formatCalendarDate(istDateString(value));
   if (typeof value === 'number' || typeof value === 'string') {
     const trimmed = typeof value === 'string' ? value.trim() : value;
     if (trimmed !== '' && Number.isFinite(Number(trimmed))) {

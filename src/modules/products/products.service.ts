@@ -242,6 +242,16 @@ async function syncSecondaryCategories(
 export class ProductsService {
   /** `by` records who created it (and that the platform listed it for the vendor). */
   async createProduct(vendorId: string | null, data: CreateProductRequest, by?: { actorId: string; listedByPlatform?: boolean }) {
+    const id = await withProductSlugRetry(() => sequelize.transaction((t) => this.createDraft(vendorId, data, by, t)));
+    return this.getProductById(id);
+  }
+
+  async createDraft(
+    vendorId: string | null,
+    data: CreateProductRequest,
+    by: { actorId: string; listedByPlatform?: boolean } | undefined,
+    t: Transaction,
+  ): Promise<string> {
     // Every product has a seller: orders, invoices, commission and payouts are all filed under one.
     if (!vendorId) throw new ValidationError(ERROR_MESSAGES.PRODUCT_VENDOR_REQUIRED);
     if (by)
@@ -250,42 +260,36 @@ export class ProductsService {
         vendorId,
         canManage: Boolean(by.listedByPlatform),
       });
-    const id = await withProductSlugRetry(() =>
-      sequelize.transaction(async (t) => {
-        const { secondaryCategoryIds = [], ...productFields } = data;
+    const { secondaryCategoryIds = [], ...productFields } = data;
 
-        await assertNameFreeForSeller(vendorId, data.name, null, t);
-        const slug = await productSlugFor(generateSlug(data.name), null, t);
+    await assertNameFreeForSeller(vendorId, data.name, null, t);
+    const slug = await productSlugFor(generateSlug(data.name), null, t);
 
-        assertProductMediaUrls(data);
-        await categoriesService.assertActiveCategory(data.categoryId, t);
-        await assertMrpCoversGstPrices(data.categoryId, [data.basePrice], data.compareAtPrice ?? null);
+    assertProductMediaUrls(data);
+    await categoriesService.assertActiveCategory(data.categoryId, t);
+    await assertMrpCoversGstPrices(data.categoryId, [data.basePrice], data.compareAtPrice ?? null);
 
-        const product = await productsRepository.create(
-          {
-            ...productFields,
-            slug,
-            vendorId,
-            status: PRODUCT_STATUS.DRAFT,
-            avgRating: 0,
-            ...(by && { createdBy: by.actorId, updatedBy: by.actorId, listedByPlatform: Boolean(by.listedByPlatform) }),
-          },
-          { transaction: t },
-        );
-
-        await syncSecondaryCategories(product.id, data.categoryId, secondaryCategoryIds, t);
-        await refreshProductDisplayPrice(product.id, t);
-
-        if (by?.listedByPlatform)
-          await auditOnBehalf(
-            { actorId: by.actorId, action: 'PRODUCT_CREATED_ON_BEHALF', productId: product.id, vendorId, name: product.name },
-            t,
-          );
-        return product.id;
-      }),
+    const product = await productsRepository.create(
+      {
+        ...productFields,
+        slug,
+        vendorId,
+        status: PRODUCT_STATUS.DRAFT,
+        avgRating: 0,
+        ...(by && { createdBy: by.actorId, updatedBy: by.actorId, listedByPlatform: Boolean(by.listedByPlatform) }),
+      },
+      { transaction: t },
     );
-    // Read after the commit: a read outside the transaction cannot see its rows.
-    return this.getProductById(id);
+
+    await syncSecondaryCategories(product.id, data.categoryId, secondaryCategoryIds, t);
+    await refreshProductDisplayPrice(product.id, t);
+
+    if (by?.listedByPlatform)
+      await auditOnBehalf(
+        { actorId: by.actorId, action: 'PRODUCT_CREATED_ON_BEHALF', productId: product.id, vendorId, name: product.name },
+        t,
+      );
+    return product.id;
   }
 
   /** Vendor CSV bulk import (see `productImport.ts`). */
@@ -623,11 +627,16 @@ export class ProductsService {
   deleteVariant = deleteVariant;
 
   // Image management
-  async addImage(productId: string, data: AddImageRequest, audit?: ProductWriteAudit) {
-    return sequelize.transaction(async (t) => {
+  async addImage(productId: string, data: AddImageRequest, audit?: ProductWriteAudit, transaction?: Transaction) {
+    const save = async (t: Transaction) => {
       const product = await productsRepository.findById(productId, { transaction: t, lock: t.LOCK?.UPDATE });
       if (!product) throw new NotFoundError('Product');
 
+      const existing = await ProductImage.findOne({
+        where: { productId, url: data.url, variantId: data.variantId ?? null },
+        transaction: t,
+      });
+      if (existing) return existing;
       await audit?.(t, product);
       await assertCanAddImage(productId, data.url, t);
       const isPrimary = data.isPrimary || (await ProductImage.count({ where: { productId, isPrimary: true }, transaction: t })) === 0;
@@ -653,7 +662,8 @@ export class ProductsService {
       );
 
       return image;
-    });
+    };
+    return transaction ? save(transaction) : sequelize.transaction(save);
   }
 
   async deleteImage(imageId: string, audit?: ProductWriteAudit) {

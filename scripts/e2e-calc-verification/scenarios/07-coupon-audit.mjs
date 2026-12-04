@@ -42,7 +42,12 @@ const add = (c, v, q = 1) => P('/api/cart/items', c.token, { variantId: v.varian
 const cart = async (c) => (await G('/api/cart', c.token)).data;
 const apply = (c, cd) => P('/api/coupons/apply', c.token, { code: cd });
 const quote = (c, x = {}) => P('/api/checkout/quote', c.token, { addressId: c.addr.id, ...x });
-const cod = (c, x = {}) => P('/api/checkout', c.token, { addressId: c.addr.id, paymentMethod: 'COD', ...x });
+const place = async (c, choices) => {
+  const reviewed = await quote(c, choices);
+  if (reviewed.status !== 200) return reviewed;
+  return P('/api/checkout', c.token, { addressId: c.addr.id, ...choices, quoteRevision: reviewed.data.quoteRevision });
+};
+const cod = (c, x = {}) => place(c, { paymentMethod: 'COD', ...x });
 const codesOf = (ct) => ({ couponCodes: (ct.appliedCoupons ?? []).map((x) => x.code) });
 const adminC = (b) => P('/api/coupons', admin, { ...w, type: 'PERCENTAGE', value: 10, ...b });
 const vendRaw = (b) => P('/api/coupons/vendor', ownerA, { ...w, type: 'PERCENTAGE', value: 10, applicableScope: { type: 'vendor', ids: [vA.id] }, ...b });
@@ -267,7 +272,7 @@ const usedCount = (cd) => Number(sql(`select "usedCount" from coupons where code
 
   const c6 = await cust(); await add(c6, a1);
   const g = await adminC({ code: code('GATE'), usageLimitTotal: 3 }); await apply(c6, g.data.code);
-  const gf = await P('/api/checkout', c6.token, { addressId: c6.addr.id, paymentMethod: 'RAZORPAY', ...codesOf(await cart(c6)) });
+  const gf = await place(c6, { paymentMethod: 'RAZORPAY', ...codesOf(await cart(c6)) });
   const ga = await cart(c6);
   check(24, 'failed payment returns items and coupon', gf.status >= 500 && ga.items?.length === 1 && ga.appliedCoupons?.[0]?.code === g.data.code && usedCount(g.data.code) === 0, [gf.status, ga.items?.length, ga.appliedCoupons]);
 

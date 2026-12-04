@@ -1,3 +1,8 @@
+import { creationKey, runResourceCreation } from '@core/http/creationOperation';
+import { ProductImage } from '@database/models/productImage.model';
+import { ProductVariant } from '@database/models/productVariant.model';
+import { NotFoundError } from '@core/errors/NotFoundError';
+import { withProductSlugRetry } from './productNames';
 import { assertImportVendor } from './imports/import.authority';
 import { readAttributeFilters } from '@modules/categories/readAttributeFilters';
 import { Request, Response } from 'express';
@@ -65,16 +70,22 @@ const isSuperAdmin = (req: Request) => req.user?.role.name === ROLES.SUPER_ADMIN
 
 export const createProduct = asyncHandler(async (req: Request, res: Response) => {
   // A product belongs to a store: staff of the platform list one for a vendor through /on-behalf.
-  if (!req.user!.vendorId) throw new ForbiddenError(ERROR_MESSAGES.VENDOR_NOT_LINKED);
+  const { vendorId, id: actorId } = req.user!;
+  if (!vendorId) throw new ForbiddenError(ERROR_MESSAGES.VENDOR_NOT_LINKED);
   const dto = CreateProductSchema.parse(req.body);
-  const product = await productsService.createProduct(req.user!.vendorId, dto, { actorId: req.user!.id });
+  const key = creationKey(req.headers['idempotency-key']);
+  const id = await withProductSlugRetry(() => runResourceCreation({
+    actorId, kind: 'PRODUCT', key, payload: { vendorId, product: dto },
+    create: (t) => productsService.createDraft(vendorId, dto, { actorId }, t),
+  }));
+  const product = await productsService.getProductById(id);
   res.status(201).json(ok(product));
 });
 
 /** A platform admin lists a product for an approved vendor (a draft the vendor can edit and submit). */
 export const createProductForVendor = asyncHandler(async (req: Request, res: Response) => {
   const dto = CreateProductOnBehalfSchema.parse(req.body);
-  res.status(201).json(ok(await createProductOnBehalf(req.user!.id, dto)));
+  res.status(201).json(ok(await createProductOnBehalf(req.user!.id, dto, creationKey(req.headers['idempotency-key']))));
 });
 
 /** A platform admin submits a vendor listing with recorded consent. */
@@ -209,7 +220,16 @@ export const unarchiveProduct = asyncHandler(async (req: Request, res: Response)
 // variants
 export const addVariant = asyncHandler(async (req: Request, res: Response) => {
   const dto = AddVariantSchema.parse(req.body);
-  res.status(201).json(ok(await addVariantAs(await productActor(req), req.params.id!, dto)));
+  const actor = await productActor(req);
+  const productId = req.params.id!;
+  const key = creationKey(req.headers['idempotency-key']);
+  const id = await runResourceCreation({
+    actorId: actor.id, kind: 'PRODUCT_VARIANT', key, payload: { productId, ...dto },
+    create: async (t) => (await addVariantAs(actor, productId, dto, t)).id,
+  });
+  const variant = await ProductVariant.findByPk(id);
+  if (!variant) throw new NotFoundError('ProductVariant');
+  res.status(201).json(ok(variant));
 });
 
 export const updateVariant = asyncHandler(async (req: Request, res: Response) => {
@@ -225,7 +245,16 @@ export const deleteVariant = asyncHandler(async (req: Request, res: Response) =>
 // Images
 export const addImage = asyncHandler(async (req: Request, res: Response) => {
   const dto = AddImageSchema.parse(req.body);
-  res.status(201).json(ok(await addImageAs(await productActor(req), req.params.id!, dto)));
+  const actor = await productActor(req);
+  const productId = req.params.id!;
+  const key = creationKey(req.headers['idempotency-key']);
+  const id = await runResourceCreation({
+    actorId: actor.id, kind: 'PRODUCT_IMAGE', key, payload: { productId, ...dto },
+    create: async (t) => (await addImageAs(actor, productId, dto, t)).id,
+  });
+  const image = await ProductImage.findByPk(id);
+  if (!image) throw new NotFoundError('ProductImage');
+  res.status(201).json(ok(image));
 });
 
 export const deleteImage = asyncHandler(async (req: Request, res: Response) => {

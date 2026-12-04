@@ -56,7 +56,7 @@ app.use(
     ],
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Page-Url'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Page-Url', 'Idempotency-Key'],
     exposedHeaders: ['Set-Cookie'],
     optionsSuccessStatus: 200,
   }),

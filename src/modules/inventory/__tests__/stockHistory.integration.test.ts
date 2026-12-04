@@ -31,7 +31,7 @@ describe('stock history and the inventory list', { skip: SKIP_ON_DEV_DB }, () =>
     await world.call('POST', '/cart/items', world.customer, { variantId: product.variantId, quantity: 2 });
     const order = world.expectStatus(
       await world.call('POST', '/checkout', world.customer,
-        { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': unique() }),
+        { shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD' }, { 'idempotency-key': world.requestId() }),
       201, 'order',
     ).data;
     const [part] = await rows<{ id: string }>('SELECT id FROM sub_orders WHERE "orderId" = :id', { id: order.orderId });

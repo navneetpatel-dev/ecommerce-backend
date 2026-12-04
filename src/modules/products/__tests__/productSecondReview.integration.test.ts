@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { after, afterEach, before, beforeEach, describe, it, mock } from 'node:test';
+import { QueryTypes } from 'sequelize';
+import { sequelize } from '@database/models';
 import { AuditLog } from '@database/models/auditLog.model';
 import { ProductVariant } from '@database/models/productVariant.model';
 import { CategoryAttribute } from '@database/models/categoryAttribute.model';
@@ -14,16 +16,16 @@ const gate = () => {
   });
   return { promise, release };
 };
-async function waitForVariantLock(table = 'product_variants') {
+async function waitForDatabaseLock(pattern: string) {
   for (let i = 0; i < 100; i++) {
     const [result] = await rows<{ n: number }>(
       `SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND query LIKE :pattern`,
-      { pattern: `%${table}%` },
+      { pattern },
     );
     if (result!.n > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-  assert.fail('Checkout did not reach the controlled variant lock');
+  assert.fail('The request did not reach the controlled database lock');
 }
 
 describe('second Products review regressions', { skip: SKIP_ON_DEV_DB }, () => {
@@ -154,7 +156,7 @@ describe('second Products review regressions', { skip: SKIP_ON_DEV_DB }, () => {
     const approval = world.call('POST', `/products/${product.id}/approve`, world.admin, {});
     // The edit holds the product lock until both the change and provenance are durable.
     try {
-      await waitForVariantLock('products');
+      await waitForDatabaseLock('%products%');
     } finally {
       release.release();
     }
@@ -252,18 +254,26 @@ describe('second Products review regressions', { skip: SKIP_ON_DEV_DB }, () => {
     assert.equal(submit.status, 422, submit.text);
   });
 
-  it('charges the committed price after checkout waits for a repricing transaction', async () => {
+  it('requires a fresh quote after checkout waits for a repricing transaction', async () => {
     const product = await world.liveProduct(world.a, { price: 100, stock: 10 });
     await rows('DELETE FROM cart_items WHERE "cartId" IN (SELECT id FROM carts WHERE "userId"=:id) RETURNING id', {
       id: world.customer.id,
     });
     assert.equal((await world.call('POST', '/cart/items', world.customer, { variantId: product.variantId, quantity: 1 })).status, 201);
+    const input = { shippingAddressId: world.addressId, paymentMethod: 'COD' };
+    const getQuote = async () => world.expectStatus(await world.call('POST', '/checkout/quote', world.customer, input), 200, 'quote').data;
+    const originalQuote = await getQuote();
+    let blockerPid: number | undefined;
     const reached = gate();
     const release = gate();
     const original = ProductVariant.prototype.update;
     mock.method(ProductVariant.prototype, 'update', async function (this: ProductVariant, values: any, options: any) {
       const result = await original.call(this, values, options);
       if (this.id === product.variantId && values.price === 200) {
+        const [backend] = await sequelize.query<{ pid: number }>('SELECT pg_backend_pid() AS pid', {
+          type: QueryTypes.SELECT, transaction: options.transaction,
+        });
+        blockerPid = backend!.pid;
         reached.release();
         await release.promise;
       }
@@ -278,21 +288,31 @@ describe('second Products review regressions', { skip: SKIP_ON_DEV_DB }, () => {
       'POST',
       '/checkout',
       world.customer,
-      {
-        shippingAddressId: world.addressId,
-        billingAddressId: world.addressId,
-        paymentMethod: 'COD',
-      },
-      { 'idempotency-key': unique() },
+      { ...input, quoteRevision: originalQuote.quoteRevision },
+      { 'idempotency-key': world.requestId() },
     );
     try {
-      await waitForVariantLock();
+      let blocked = false;
+      for (let attempt = 0; attempt < 100 && !blocked; attempt += 1) {
+        const [result] = await rows<{ blocked: boolean }>(
+          'SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND :pid = ANY(pg_blocking_pids(pid))) AS blocked',
+          { pid: blockerPid! },
+        );
+        blocked = Boolean(result?.blocked);
+        if (!blocked) await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+      assert.equal(blocked, true, 'checkout waits for the editing transaction');
     } finally {
       release.release();
     }
     assert.equal((await repricing).status, 200);
-    const result = await checkout;
-    assert.equal(result.status, 201, result.text);
+    const stale = await checkout;
+    assert.equal(stale.status, 409, stale.text);
+    assert.equal(stale.error.code, 'CHECKOUT_QUOTE_CHANGED');
+    const updated = await getQuote();
+    const result = world.expectStatus(await world.call('POST', '/checkout', world.customer, {
+      ...input, quoteRevision: updated.quoteRevision,
+    }), 201, 'place at the freshly reviewed price');
     const [line] = await rows<{ unitPricePaise: number }>(
       'SELECT oi."unitPricePaise" FROM order_items oi JOIN sub_orders so ON so.id=oi."subOrderId" WHERE so."orderId"=:id AND oi."variantId"=:variantId',
       { id: result.data.orderId, variantId: product.variantId },

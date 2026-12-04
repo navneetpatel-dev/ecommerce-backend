@@ -237,11 +237,11 @@ export function sqlOrderPaymentPaise(alias: string): string {
  * What the customer paid for one order and kept, in paise (alias = orders): the
  * payment (`sqlOrderPaymentPaise`) less refunds on returns of delivered items — each
  * return whose vendor credit note is issued (its refund is done), at the amount
- * refunded. Customer "total spent" and coupon "revenue impact" count this: a
+ * refunded. Coupon "revenue impact" counts this: a
  * customer who bought ₹5,000 and returned ₹4,000 of it spent ₹1,000.
  */
-export function sqlOrderKeptPaymentPaise(alias: string): string {
-  return `GREATEST(0, ${sqlOrderPaymentPaise(alias)} - COALESCE((
+export function sqlOrderKeptPaymentPaise(alias: string, paymentPaise = sqlOrderPaymentPaise(alias)): string {
+  return `GREATEST(0, ${paymentPaise} - COALESCE((
     SELECT SUM(ROUND(rr."refundAmount"::numeric * 100))::bigint
     FROM return_requests rr
     INNER JOIN sub_orders rs ON rs.id = rr."subOrderId" AND rs."orderId" = ${alias}.id
@@ -253,4 +253,22 @@ export function sqlOrderKeptPaymentPaise(alias: string): string {
           AND rcn."deletedAt" IS NULL
       )
   ), 0))`;
+}
+
+export function sqlOrderKeptCollectedPaymentPaise(alias: string): string {
+  // A multi-vendor COD order can have cash collected on individual parcels before
+  // the order-level payment settles.
+  const collectedPaymentPaise = `CASE
+    WHEN ${alias}."paymentStatus" = '${PAYMENT_STATUS.PAID}' THEN ${sqlOrderPaymentPaise(alias)}
+    WHEN ${alias}."paymentMethod" = '${PAYMENT_METHOD.COD}'
+      AND ${alias}."paymentStatus" = '${PAYMENT_STATUS.PENDING}' THEN COALESCE((
+        SELECT SUM(ROUND(sh."codAmount"::numeric * 100))::bigint
+        FROM sub_orders paid_part
+        INNER JOIN shipments sh ON sh."subOrderId" = paid_part.id AND sh."deletedAt" IS NULL
+        WHERE paid_part."orderId" = ${alias}.id AND paid_part."deletedAt" IS NULL
+          AND paid_part.status NOT IN ('${ORDER_STATUS.CANCELLED}', '${ORDER_STATUS.RETURNED}')
+          AND sh."codCollected"
+      ), 0)
+    ELSE 0 END`;
+  return sqlOrderKeptPaymentPaise(alias, collectedPaymentPaise);
 }

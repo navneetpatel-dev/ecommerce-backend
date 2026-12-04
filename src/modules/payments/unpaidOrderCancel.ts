@@ -1,3 +1,4 @@
+import type { Transaction } from 'sequelize';
 import { sequelize } from '@database/models';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
@@ -26,9 +27,10 @@ export const unpaidOrders = {
    */
   async cancel(
     where: { razorpayOrderId: string } | { id: string },
+    transaction?: Transaction,
   ): Promise<string | null> {
     let cancelledOrderId: string | null = null;
-    await sequelize.transaction(async (t) => {
+    const cancel = async (t: Transaction) => {
       const locked = await Order.findOne({
         where,
         transaction: t,
@@ -100,7 +102,9 @@ export const unpaidOrders = {
         { transaction: t },
       );
       cancelledOrderId = order.id;
-    });
+    };
+    if (transaction) await cancel(transaction);
+    else await sequelize.transaction(cancel);
     return cancelledOrderId;
   },
 };

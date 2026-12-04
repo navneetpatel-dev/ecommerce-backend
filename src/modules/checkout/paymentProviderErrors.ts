@@ -1,3 +1,4 @@
+import type { Transaction } from 'sequelize';
 import { AppError } from '@core/errors/AppError';
 import { Order } from '@database/models/order.model';
 import { logger } from '@core/logger';
@@ -31,8 +32,8 @@ export function isProviderUnreachable(error: unknown): boolean {
  * from the provider or an egress proxy). The shopper can fix none of these, so they
  * all get the same clear 503 instead of a generic 500; the real cause goes to the log.
  */
-export async function discardUnreachedOrder(orderId: string, error: unknown): Promise<unknown> {
-  await Order.destroy({ where: { id: orderId, razorpayOrderId: null } });
+export async function discardUnreachedOrder(orderId: string, error: unknown, transaction?: Transaction): Promise<unknown> {
+  await Order.destroy({ where: { id: orderId, razorpayOrderId: null }, ...(transaction && { transaction }) });
   return toPaymentsUnavailable(error, { orderId });
 }
 

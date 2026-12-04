@@ -4,6 +4,7 @@ import {
   formatInrAmount,
   formatPdfMoney,
   formatPrintDate,
+  formatPdfCellValue,
   rupeesInWords,
 } from '../pdfFormatters';
 
@@ -27,4 +28,9 @@ describe('pdfFormatters', () => {
     assert.equal(rupeesInWords(0), 'Rupees Zero Only');
     assert.equal(rupeesInWords('2364.16'), 'Rupees Two Thousand Three Hundred Sixty Four and Sixteen Paise Only');
   });
+});
+
+it('displays historical report timestamps on their India calendar day', () => {
+  assert.equal(formatPdfCellValue(new Date('2026-11-03T18:30:00.000Z')), '4 Nov 2026');
+  assert.equal(formatPdfCellValue(new Date('2026-11-03T18:29:59.999Z')), '3 Nov 2026');
 });
