@@ -54,24 +54,27 @@ export async function prepareCreationIntent(logId: string): Promise<EmailTemplat
       );
       return null;
     }
+    const issuedAt = intent.issuedAt ?? now;
     const template = { ...((log.payload?.templateData as EmailTemplateData) ?? {}) };
     if (intent.action === 'setup' || intent.action === 'reset') {
       if (intent.action === 'setup' && (user!.passwordHash || user!.googleId)) {
         await log.update({ status: 'FAILED', errorCategory: 'SUPERSEDED', error: 'Setup has completed' }, { transaction });
         return null;
       }
-      intent.issuedAt ??= now;
-      await log.update({ payload: { ...log.payload, creationIntent: intent } }, { transaction });
-      const token = signPasswordResetToken(user!, intent.action, intent.issuedAt);
+      if (intent.issuedAt === undefined) {
+        await log.update({ payload: { ...log.payload, creationIntent: { ...intent, issuedAt } } }, { transaction });
+      }
+      const token = signPasswordResetToken(user!, intent.action, issuedAt);
       template.actionUrl = `${env.CLIENT_URL.replace(/\/$/, '')}/reset-password?token=${encodeURIComponent(token)}`;
     } else if (intent.action === 'verification') {
       if (user!.emailVerified) {
         await log.update({ status: 'FAILED', errorCategory: 'SUPERSEDED', error: 'Email is already verified' }, { transaction });
         return null;
       }
-      intent.issuedAt ??= now;
-      await log.update({ payload: { ...log.payload, creationIntent: intent } }, { transaction });
-      template.actionUrl = emailVerifyActionUrl(user!.id, intent.version, intent.issuedAt);
+      if (intent.issuedAt === undefined) {
+        await log.update({ payload: { ...log.payload, creationIntent: { ...intent, issuedAt } } }, { transaction });
+      }
+      template.actionUrl = emailVerifyActionUrl(user!.id, intent.version, issuedAt);
     }
     if (intent.action === 'welcome') {
       if (!user!.emailVerified) {

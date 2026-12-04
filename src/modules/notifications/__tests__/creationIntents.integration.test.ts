@@ -35,7 +35,10 @@ describe('durable creation mail against PostgreSQL', { skip: SKIP_ON_DEV_DB }, (
   });
   it('worker retries retain the same signed URL and original expiry', async () => {
     const { log } = await fixture();
+    const now = Date.now();
+    const clock = mock.method(Date, 'now', () => now);
     const first = await prepareCreationIntent(log.id);
+    clock.mock.mockImplementation(() => now + 1000);
     const second = await prepareCreationIntent(log.id);
     assert.ok(first?.actionUrl);
     assert.equal(first.actionUrl, second?.actionUrl);
