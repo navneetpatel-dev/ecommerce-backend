@@ -22,6 +22,7 @@ export type ReportFilters = {
   vendorId?: string | null;
   categoryId?: string | null;
   status?: string | null;
+  paymentMethod?: string | null;
   bornBy?: string | null;
   entityType?: string | null;
   actor?: string | null;
@@ -59,6 +60,8 @@ export type ReportDefinition = {
   financial: boolean;
   /** Shows things as they are now: the chosen dates do not narrow it. */
   currentOnly?: boolean;
+  /** Canonical status values accepted by this query, or a free-text audit action. */
+  statusFilter?: readonly string[] | 'action';
   columns: ReportColumn[];
   query: (filters: ReportFilters) => Promise<ReportQueryResult>;
   /** Optional keyset/stream page for large exports (avoids deep OFFSET). */

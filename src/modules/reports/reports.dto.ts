@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ERROR_MESSAGES } from '@core/constants/errors';
 import { pageLimitQuerySchema } from '@core/http/pagination';
 import { inclusiveReportFrom, inclusiveReportTo } from './engine/queryHelpers';
 
@@ -14,9 +15,14 @@ export const WriteOffReportSchema = ReportRangeSchema.extend({
   bornBy: z.enum(['PLATFORM', 'VENDOR']).optional(),
 });
 
+const reportRunDate = z.preprocess(
+  (value) => value === null || (typeof value === 'string' && !value.trim()) ? undefined : value,
+  z.coerce.date({ error: ERROR_MESSAGES.REPORT_DATES_REQUIRED }),
+);
+
 export const EngineReportQuerySchema = pageLimitQuerySchema.extend({
-  from: z.coerce.date().transform(inclusiveReportFrom),
-  to: z.coerce.date().transform(inclusiveReportTo),
+  from: reportRunDate.transform(inclusiveReportFrom),
+  to: reportRunDate.transform(inclusiveReportTo),
   format: z.enum(['json', 'xlsx', 'csv', 'pdf']).default('json'),
   vendorId: z.string().uuid().optional().nullable(),
   categoryId: z.string().uuid().optional().nullable(),

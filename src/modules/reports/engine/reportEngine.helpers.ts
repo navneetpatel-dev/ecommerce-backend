@@ -1,4 +1,5 @@
 import { ForbiddenError } from '@core/errors/ForbiddenError';
+import { ValidationError } from '@core/errors/ValidationError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import type { PermissionKey } from '@core/permissions/permissionKeys';
 import { ROLES, VENDOR_ROLES } from '@core/constants/statuses';
@@ -44,6 +45,15 @@ export function assertActorMayRunReport(
     !actorCanAccess(actor.permissions, actor.roleName, def.permissions)
   ) {
     throw new ForbiddenError(ERROR_MESSAGES.REPORT_FORBIDDEN);
+  }
+}
+
+export function assertReportStatus(
+  status: ReportFilters['status'],
+  options: ReportDefinition['statusFilter'],
+): void {
+  if (status && options && options !== 'action' && !options.includes(status)) {
+    throw new ValidationError(ERROR_MESSAGES.REPORT_INVALID_STATUS);
   }
 }
 

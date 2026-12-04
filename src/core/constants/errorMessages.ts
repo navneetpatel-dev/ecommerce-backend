@@ -133,6 +133,8 @@ export const ERROR_MESSAGES = {
   SHOP_UNAVAILABLE: 'This shop is currently unavailable',
   NOT_YOUR_VENDOR_REPORT: 'Not your vendor report',
   REPORT_INVALID_RANGE: 'Report date range is invalid',
+  REPORT_DATES_REQUIRED: 'Select valid From and To dates to run this report.',
+  REPORT_INVALID_STATUS: 'Choose a valid status for this report.',
   REPORT_RECONCILIATION_MISMATCH: 'Settlement reconciliation does not balance for the selected period',
   REPORT_NOT_FOUND: 'Report type not found',
   REPORT_FORBIDDEN: 'You do not have access to this report',

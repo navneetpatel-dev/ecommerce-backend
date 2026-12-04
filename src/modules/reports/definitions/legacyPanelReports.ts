@@ -21,7 +21,18 @@ sqlLedgerOnPaidOrder,
 } from '@modules/pricing/frozenMoneySql';
 import { vendorPayablePaise } from '../engine/vendorPayable';
 import { platformAnalyticsQuery } from './platformAnalyticsReport';
-import { COMMISSION_REFERENCE_TYPE } from '@core/constants/statuses';
+import { COMMISSION_REFERENCE_TYPE, ORDER_STATUS_VALUES } from '@core/constants/statuses';
+
+const analyticsReport = {
+  financial: false,
+  columns: [
+      { key: 'metric', labelKey: 'metric' },
+      { key: 'value', labelKey: 'value' },
+      { key: 'extra', labelKey: 'gmv', format: 'currency' },
+    ],
+    query: platformAnalyticsQuery,
+    exportQuery: createSingleShotExportQuery(platformAnalyticsQuery),
+} satisfies Pick<ReportDefinition, 'financial' | 'columns' | 'query' | 'exportQuery'>;
 
 const WALLET_LIABILITY_KEYSET: KeysetOrderCol[] = [
   { column: 'balance', direction: 'DESC' },
@@ -643,19 +654,22 @@ export const legacyPanelReports: ReportDefinition[] = [
     exportQuery: cashbackWriteOffExport,
   },
   {
+    ...analyticsReport,
     type: 'platform-analytics',
+    statusFilter: ORDER_STATUS_VALUES,
     labelKey: 'reportPlatformAnalytics',
     audience: 'admin_ops',
     permissions: [PERMISSIONS.ANALYTICS_VIEW],
     vendorScoped: false,
-    financial: false,
-    columns: [
-      { key: 'metric', labelKey: 'metric' },
-      { key: 'value', labelKey: 'value' },
-      { key: 'extra', labelKey: 'gmv', format: 'currency' },
-    ],
-    query: platformAnalyticsQuery,
-    exportQuery: createSingleShotExportQuery(platformAnalyticsQuery),
+  },
+  {
+    ...analyticsReport,
+    type: 'vendor-analytics',
+    statusFilter: ORDER_STATUS_VALUES,
+    labelKey: 'reportVendorAnalytics',
+    audience: 'vendor_owner',
+    permissions: [PERMISSIONS.PAYOUT_VIEW],
+    vendorScoped: true,
   },
   {
     type: 'admin-dashboard-summary',

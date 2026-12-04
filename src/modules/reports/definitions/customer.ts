@@ -1,3 +1,4 @@
+import { ORDER_STATUS_VALUES } from '@core/constants/statuses';
 import { Op } from 'sequelize';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
@@ -110,6 +111,7 @@ async function customerOrderHistoryExport(
 export const customerReports: ReportDefinition[] = [
   {
     type: 'customer-order-history',
+    statusFilter: ORDER_STATUS_VALUES,
     labelKey: 'reportCustomerOrderHistory',
     audience: 'customer',
     permissions: [],

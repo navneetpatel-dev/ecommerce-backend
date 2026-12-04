@@ -11,7 +11,7 @@ import {
   pagedSqlQuery, dateBetween, REPORTABLE_ORDER_SQL,
 } from '../engine/queryHelpers';
 import { sqlFrozenPaise, sqlLineSubtotalPaise } from '@modules/pricing/frozenMoneySql';
-import { ORDER_STATUS } from '@core/constants/statuses';
+import { ORDER_STATUS, PRODUCT_STATUS_VALUES, REVIEW_STATUS_VALUES } from '@core/constants/statuses';
 
 function resolveVendorId(filters: ReportFilters): string | null {
   return filters.scopedVendorId ?? filters.vendorId ?? null;
@@ -273,6 +273,7 @@ export const adminCatalogReports: ReportDefinition[] = [
   },
   {
     type: 'product-approval-tat',
+    statusFilter: PRODUCT_STATUS_VALUES,
     labelKey: 'reportProductApprovalTat',
     audience: 'admin_catalog',
     permissions: [PERMISSIONS.PRODUCT_APPROVE],
@@ -292,6 +293,7 @@ export const adminCatalogReports: ReportDefinition[] = [
   },
   {
     type: 'review-rating-summary',
+    statusFilter: REVIEW_STATUS_VALUES,
     labelKey: 'reportReviewRatingSummary',
     audience: 'admin_catalog',
     permissions: [PERMISSIONS.REVIEW_MODERATE],

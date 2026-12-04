@@ -1,3 +1,6 @@
+import { adminService } from '@modules/admin/admin.service';
+import { AdminAnalyticsQuerySchema } from '@modules/admin/admin.dto';
+import { normalizeAnalyticsQuery, sendAnalyticsExport } from '@modules/admin/analyticsHttp';
 import { buildKycChecklist } from './documentRequirements';
 import { detectNameMismatch } from './vendorCategoryHelpers';
 import type { VendorEntityType } from '@core/constants/statuses';
@@ -18,6 +21,7 @@ import {
   UploadDocumentSchema,
   RejectDocumentSchema,
   ResolveDocumentsQuerySchema,
+  VendorAnalyticsQuerySchema,
 } from './vendors.dto';
 
 export const getPublicVendorBySlug = asyncHandler(async (req: Request, res: Response) => {
@@ -184,7 +188,8 @@ export const getAdminVendorDashboardSummary = asyncHandler(async (req: Request, 
 });
 
 export const getAdminVendorDashboardAnalytics = asyncHandler(async (req: Request, res: Response) => {
-  res.json(ok(await vendorsService.getDashboardAnalytics(req.params.id!)));
+  const query = VendorAnalyticsQuerySchema.parse(req.query);
+  res.json(ok(await vendorsService.getDashboardAnalytics(req.params.id!, query)));
 });
 
 export const getDashboardSummary = asyncHandler(async (req: Request, res: Response) => {
@@ -193,8 +198,20 @@ export const getDashboardSummary = asyncHandler(async (req: Request, res: Respon
 });
 
 export const getDashboardAnalytics = asyncHandler(async (req: Request, res: Response) => {
-  const analytics = await vendorsService.getDashboardAnalytics(req.user!.vendorId!);
+  const query = VendorAnalyticsQuerySchema.parse(req.query);
+  const analytics = await vendorsService.getDashboardAnalytics(req.user!.vendorId!, query);
   res.json(ok(analytics));
+});
+
+const VendorWorkspaceAnalyticsQuery = AdminAnalyticsQuerySchema.omit({ vendorId: true });
+
+export const getAnalyticsWorkspace = asyncHandler(async (req: Request, res: Response) => {
+  const query = normalizeAnalyticsQuery(VendorWorkspaceAnalyticsQuery.parse(req.query));
+  res.json(ok(await adminService.getPlatformAnalytics({ ...query, vendorId: req.user!.vendorId! })));
+});
+
+export const exportAnalyticsWorkspace = asyncHandler(async (req: Request, res: Response) => {
+  await sendAnalyticsExport(req, res, 'vendor');
 });
 
 export const getVendorCreationOperation = asyncHandler(async (req: Request, res: Response) => {

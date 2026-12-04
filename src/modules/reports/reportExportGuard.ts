@@ -46,3 +46,9 @@ export const reportExportGuard = asyncHandler(
     next();
   },
 );
+
+/** Endpoints dedicated to downloading a report, including their default format. */
+export const reportDownloadGuard = asyncHandler(async (req: Request, _res: Response, next: NextFunction) => {
+  if (req.user?.id) await assertReportExportRateLimit(req.user.id);
+  next();
+});

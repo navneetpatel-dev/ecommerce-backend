@@ -2,7 +2,7 @@ import { getReportDefinition } from './reportRegistry';
 import { resolveReportColumnLabel } from '../reports.constants';
 import { assertReportRange } from './queryHelpers';
 import { createReportRowIterator, countReportRows } from './export/ReportRowIterator';
-import { assertActorMayRunReport, resolveFiltersForActor } from './reportEngine.helpers';
+import { assertActorMayRunReport, assertReportStatus, resolveFiltersForActor } from './reportEngine.helpers';
 import { documentKeyToPdfTitle } from '@core/export/exportFilenames';
 import type { ExportSource, ExportActor } from '@core/export';
 import { registerExportDomain } from '@core/export';
@@ -12,35 +12,12 @@ import { ERROR_MESSAGES } from '@core/constants/errors';
 import type { ReportFilters } from './types';
 import type { ReportActor } from './reportEngine.types';
 
-/**
- * `POST /api/exports`'s body schema (Step 10) deliberately accepts
- * `filters: z.record(z.unknown())` — a generic, opaque bag, since the
- * `exports` module is domain-agnostic and has no business knowing that a
- * `report` export specifically needs `from`/`to` dates. That's the right
- * call architecturally, but it has a real cost worth naming: unlike the
- * *old* synchronous endpoints (whose Zod schemas — `EngineReportQuerySchema`
- * etc. — validate `from`/`to` as real dates at the HTTP layer, failing the
- * request immediately with a clean 400), a malformed `from`/`to` on this
- * path isn't caught until a worker picks the job up — it fails later, as a
- * job transitioning QUEUED → PROCESSING → FAILED instead of the POST
- * itself being rejected. That slower failure path is an accepted tradeoff
- * of keeping the engine generic (see Step 24's catalog); what would NOT be
- * acceptable is for it to fail *unclearly*. Without the check below,
- * `raw.from` being `undefined` (or any non-date-parseable value) produces
- * an `Invalid Date`, and `Invalid Date > Invalid Date` evaluates to
- * `false` — so `assertReportRange`'s own range check silently passes
- * straight through an invalid range instead of catching it, and the
- * failure only surfaces later as an opaque, unrelated error several layers
- * down (a DB driver rejecting the malformed date, or worse, being coerced
- * into some default). Catching it explicitly, right here, with a real
- * `ValidationError`, is what keeps the eventual `export:failed` message
- * specific ("Invalid date range") instead of generic.
- */
+/** Export jobs accept a generic filter bag, so validate report dates before querying. */
 function toReportFilters(raw: Record<string, unknown>): ReportFilters {
   const from = new Date(String(raw.from));
   const to = new Date(String(raw.to));
   if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) {
-    throw new ValidationError('Invalid date range');
+    throw new ValidationError(ERROR_MESSAGES.REPORT_DATES_REQUIRED);
   }
   return {
     from,
@@ -63,6 +40,7 @@ export async function resolveReportExportSource(
 
   const parsed = toReportFilters(rawFilters);
   assertReportRange(parsed);
+  assertReportStatus(parsed.status, def.statusFilter);
   const filters = resolveFiltersForActor(actor as ReportActor, parsed, def.vendorScoped);
   if (def.audience === 'customer') filters.userId = actor.id;
 

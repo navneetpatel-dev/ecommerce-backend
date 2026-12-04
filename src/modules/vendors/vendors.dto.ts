@@ -4,10 +4,12 @@ import { optionalGstin, optionalPincode } from '@core/validation/creationFields'
 import { newPassword } from '@core/validation/creationFields';
 import { z } from 'zod';
 import {
+  PAYMENT_METHOD_VALUES,
   PAYOUT_FREQUENCY_VALUES,
   VENDOR_DOCUMENT_TYPE_VALUES,
   VENDOR_ENTITY_TYPE_VALUES,
   VENDOR_STATUS_VALUES,
+  WALLET_PAYMENT_METHOD,
 } from '@core/constants/statuses';
 import { DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT } from '@core/constants/http';
 import { optionalPhoneSchema } from '@core/validation/phone';
@@ -190,6 +192,32 @@ export const AdminCreateVendorSchema = RegisterVendorSchema.extend({
   }
 });
 
+const optionalAnalyticsUuid = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.string().uuid().optional(),
+);
+
+const optionalAnalyticsPaymentMethod = z.preprocess(
+  (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+  z.enum([...PAYMENT_METHOD_VALUES, WALLET_PAYMENT_METHOD]).optional(),
+);
+
+/** Query for GET /vendors/dashboard/analytics & GET /vendors/:id/dashboard/analytics. */
+export const VendorAnalyticsQuerySchema = z.object({
+  from: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportFrom(value) : undefined)),
+  to: z.coerce
+    .date()
+    .optional()
+    .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
+  windowDays: z.coerce.number().int().min(1).max(365).optional(),
+  categoryId: optionalAnalyticsUuid,
+  paymentMethod: optionalAnalyticsPaymentMethod,
+  sortBy: z.enum(['revenue', 'units']).default('revenue'),
+});
+
 export type RegisterVendorRequest = z.infer<typeof RegisterVendorSchema>;
 export type AdminCreateVendorRequest = z.infer<typeof AdminCreateVendorSchema>;
 export type UpdateVendorRequest = z.infer<typeof UpdateVendorSchema>;
@@ -201,3 +229,4 @@ export type VendorDirectoryQuery = z.infer<typeof VendorDirectoryQuerySchema>;
 export type UploadDocumentRequest = z.infer<typeof UploadDocumentSchema>;
 export type RejectDocumentRequest = z.infer<typeof RejectDocumentSchema>;
 export type ResolveDocumentsQuery = z.infer<typeof ResolveDocumentsQuerySchema>;
+export type VendorAnalyticsQuery = z.infer<typeof VendorAnalyticsQuerySchema>;

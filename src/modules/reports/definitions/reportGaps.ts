@@ -4,6 +4,8 @@ import {
   PAYMENT_METHOD,
   PAYMENT_STATUS,
   REFUND_STATUS,
+  PRODUCT_STATUS_VALUES,
+  SUPPORT_TICKET_STATUS_VALUES,
 } from '@core/constants/statuses';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { QueryTypes } from 'sequelize';
@@ -1273,6 +1275,7 @@ export const adminOpsGapReports: ReportDefinition[] = [
   },
   {
     type: 'support-ticket-sla',
+    statusFilter: SUPPORT_TICKET_STATUS_VALUES,
     labelKey: 'reportSupportTicketSla',
     audience: 'admin_ops',
     permissions: [PERMISSIONS.ORDER_MANAGE],
@@ -1330,6 +1333,7 @@ export const adminOpsGapReports: ReportDefinition[] = [
 export const adminCatalogGapReports: ReportDefinition[] = [
   {
     type: 'platform-inventory',
+    statusFilter: PRODUCT_STATUS_VALUES,
     labelKey: 'reportPlatformInventory',
     audience: 'admin_catalog',
     permissions: [PERMISSIONS.PRODUCT_MANAGE],

@@ -1,5 +1,5 @@
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import { ORDER_STATUS } from '@core/constants/statuses';
+import { ORDER_STATUS, RETURN_STATUS_VALUES } from '@core/constants/statuses';
 import { sequelize } from '@database/models';
 import { SubOrder } from '@database/models/subOrder.model';
 import { ReturnRequest } from '@database/models/returnRequest.model';
@@ -376,6 +376,7 @@ export const adminOpsReports: ReportDefinition[] = [
   },
   {
     type: 'refund-return',
+    statusFilter: RETURN_STATUS_VALUES,
     labelKey: 'reportRefundReturn',
     audience: 'admin_ops',
     permissions: [PERMISSIONS.ORDER_MANAGE],

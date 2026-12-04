@@ -1,6 +1,6 @@
 import { Op, literal } from 'sequelize';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import { COMMISSION_REFERENCE_TYPE, ORDER_STATUS } from '@core/constants/statuses';
+import { COMMISSION_REFERENCE_TYPE, ORDER_STATUS, ORDER_STATUS_VALUES, PAYOUT_STATUS_VALUES, PRODUCT_STATUS_VALUES, RETURN_STATUS_VALUES } from '@core/constants/statuses';
 import { sequelize } from '@database/models';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { TdsLedger } from '@database/models/tdsLedger.model';
@@ -74,10 +74,7 @@ async function vendorSales(filters: ReportFilters) {
     filters,
   );
 
-  return {
-    rows: rows.map((sub) => mapVendorSalesRow(sub)),
-    total,
-  };
+  return { rows: rows.map(mapVendorSalesRow), total };
 }
 
 function mapVendorSalesRow(sub: SubOrder | Record<string, unknown>) {
@@ -950,6 +947,7 @@ export const vendorOwnerReports: ReportDefinition[] = [
   },
   {
     type: 'vendor-payout-statement',
+    statusFilter: PAYOUT_STATUS_VALUES,
     labelKey: 'reportVendorPayoutStatement',
     audience: 'vendor_owner',
     permissions: [PERMISSIONS.PAYOUT_VIEW],
@@ -1006,6 +1004,7 @@ export const vendorOwnerReports: ReportDefinition[] = [
   },
   {
     type: 'vendor-return-refund',
+    statusFilter: RETURN_STATUS_VALUES,
     labelKey: 'reportVendorReturnRefund',
     audience: 'vendor_owner',
     permissions: [PERMISSIONS.PAYOUT_VIEW],
@@ -1024,6 +1023,7 @@ export const vendorOwnerReports: ReportDefinition[] = [
   },
   {
     type: 'vendor-inventory',
+    statusFilter: PRODUCT_STATUS_VALUES,
     labelKey: 'reportVendorInventory',
     audience: 'vendor_owner',
     permissions: [PERMISSIONS.PAYOUT_VIEW],
@@ -1044,6 +1044,7 @@ export const vendorOwnerReports: ReportDefinition[] = [
   },
   {
     type: 'vendor-fulfillment-sla',
+    statusFilter: ORDER_STATUS_VALUES,
     labelKey: 'reportVendorFulfillmentSla',
     audience: 'vendor_owner',
     permissions: [PERMISSIONS.PAYOUT_VIEW],

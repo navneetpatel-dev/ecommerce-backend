@@ -13,6 +13,7 @@ import { generateReportExport, type DirectExportResult } from './generateReportE
 import {
   actorCanSeeAudience,
   assertActorMayRunReport,
+  assertReportStatus,
   resolveFiltersForActor,
 } from './reportEngine.helpers';
 import type { ReportActor } from './reportEngine.types';
@@ -40,6 +41,7 @@ export class ReportEngine {
     if (!def) throw new NotFoundError(ERROR_MESSAGES.REPORT_NOT_FOUND);
     assertActorMayRunReport(actor, def);
     assertReportRange(rawFilters);
+    assertReportStatus(rawFilters.status, def.statusFilter);
     const filters = resolveFiltersForActor(actor, rawFilters, def.vendorScoped);
     if (def.audience === 'customer') {
       filters.userId = actor.id;

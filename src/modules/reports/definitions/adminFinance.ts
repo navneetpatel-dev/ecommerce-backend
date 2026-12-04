@@ -1,3 +1,4 @@
+import { PAYOUT_STATUS_VALUES } from '@core/constants/statuses';
 import {
   assertReportRange, fromPaise, dateBetween, TCS_LEDGER_ORDER_SQL,
   pagedFindAndCount, pagedSqlQuery, computeReconciliationSummary,
@@ -1154,6 +1155,7 @@ export const adminFinanceReports: ReportDefinition[] = [
   },
   {
     type: 'vendor-settlement',
+    statusFilter: PAYOUT_STATUS_VALUES,
     labelKey: 'reportVendorSettlement',
     audience: 'admin_finance',
     permissions: [PERMISSIONS.COMMISSION_VIEW],
@@ -1226,6 +1228,7 @@ export const adminFinanceReports: ReportDefinition[] = [
   },
   {
     type: 'audit-log',
+    statusFilter: 'action',
     labelKey: 'reportAuditLog',
     audience: 'admin_finance',
     permissions: [PERMISSIONS.AUDIT_VIEW],

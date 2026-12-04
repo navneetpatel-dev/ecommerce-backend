@@ -16,6 +16,8 @@ import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { fromPaise } from '@modules/pricing/money';
 import { payoutRatesFromSettings, vendorPayoutBreakdown } from '@modules/pricing/vendorPayout';
 import { istDateString, istStartOfDay, istStartOfMonth, sqlIstDay } from '@modules/pricing/istCalendar';
+import { groupAnalyticsTrendByMonth } from '@modules/reports/engine/monthlyAnalyticsTrend';
+import { assertReportRange } from '@modules/reports/engine/queryHelpers';
 import { settingsService } from '@modules/settings/settings.service';
 import { subordersService } from '@modules/suborders/suborders.service';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
@@ -869,98 +871,149 @@ export class VendorsService {
 
   /**
    * Vendor sales analytics for `VendorAnalytics` (revenue trend, top products,
-   * fulfillment SLA). Trailing `windowDays` window, defaulting to 30.
+   * fulfillment SLA). Trailing `windowDays` window (default 30) or explicit `from`/`to`
+   * range, with optional category, payment method, and sort filters.
    *
    * Delivery SLA measures 72 hours from order placement to recorded delivery.
    */
   async getDashboardAnalytics(
     vendorId: string,
-    windowDays = 30,
+    options?: number | {
+      from?: Date;
+      to?: Date;
+      windowDays?: number;
+      categoryId?: string;
+      paymentMethod?: string;
+      sortBy?: 'revenue' | 'units';
+    },
   ): Promise<{
     revenue: { date: string; amount: number }[];
+    monthlyRevenue: { date: string; amount: number }[];
     topProducts: { id: string; name: string; unitsSold: number; revenue: number }[];
     fulfillmentSLA: { targetHours: number; deliveredCount: number; onTimePercent: number | null; latePercent: number | null };
   }> {
     const vendor = await vendorsRepository.findById(vendorId);
     if (!vendor) throw new NotFoundError('Vendor');
 
+    const opts = typeof options === 'number' ? { windowDays: options } : (options ?? {});
+    const windowDays = opts.windowDays ?? 30;
+
     // Days in India time: the window starts at midnight IST, and each day's revenue is
     // the sales between IST midnights.
-    const to = new Date();
-    const from = istStartOfDay(new Date(to.getTime() - (windowDays - 1) * 86_400_000));
+    const now = new Date();
+    const to = opts.to ?? now;
+    const from =
+      opts.from ??
+      istStartOfDay(new Date(to.getTime() - (windowDays - 1) * 86_400_000));
+    if (opts.from || opts.to) {
+      assertReportRange({ from, to });
+    }
     const fromDay = istDateString(from);
     const toDay = istDateString(to);
 
-    const revenueRows = await sequelize.query<{ day: string; revenuePaise: string }>(
-      `WITH days AS (
-         SELECT generate_series(:fromDay::date, :toDay::date, interval '1 day')::date AS day
-       ),
-       daily_revenue AS (
-         SELECT ${sqlIstDay('o."createdAt"')}::date AS day,
-                SUM(${sqlGmvPaise('s')}) AS "revenuePaise"
-         FROM sub_orders s
+    const categoryJoin = opts.categoryId
+      ? `INNER JOIN order_items oi ON oi."subOrderId" = s.id AND oi."deletedAt" IS NULL
+         LEFT JOIN product_variants pv ON pv.id = oi."variantId"
+         LEFT JOIN products p ON p.id = pv."productId"`
+      : '';
+    const revenueExpr = opts.categoryId ? sqlLineSubtotalPaise('oi') : sqlGmvPaise('s');
+    const sharedFilters = [
+      's."vendorId" = :vendorId',
+      'o."createdAt" BETWEEN :from AND :to',
+      GMV_SUB_ORDER_SQL,
+      opts.paymentMethod ? 'o."paymentMethod" = :paymentMethod' : '',
+      opts.categoryId ? 'COALESCE(oi."categoryId", p."categoryId") = :categoryId' : '',
+    ]
+      .filter(Boolean)
+      .join(' AND ');
+
+    const commonReplacements = {
+      vendorId,
+      from,
+      to,
+      ...(opts.categoryId ? { categoryId: opts.categoryId } : {}),
+      ...(opts.paymentMethod ? { paymentMethod: opts.paymentMethod } : {}),
+    };
+
+    const topProductsOrderBy =
+      opts.sortBy === 'units'
+        ? '"unitsSold" DESC, "revenuePaise" DESC, pv."productId"'
+        : '"revenuePaise" DESC, pv."productId"';
+
+    const [revenueRows, topProductRows, [sla]] = await Promise.all([
+      sequelize.query<{ day: string; revenuePaise: string }>(
+        `WITH days AS (
+           SELECT generate_series(:fromDay::date, :toDay::date, interval '1 day')::date AS day
+         ),
+         daily_revenue AS (
+           SELECT ${sqlIstDay('o."createdAt"')}::date AS day,
+                  SUM(${revenueExpr}) AS "revenuePaise"
+           FROM sub_orders s
+           INNER JOIN orders o ON o.id = s."orderId"
+           ${categoryJoin}
+           WHERE ${sharedFilters}
+           GROUP BY 1
+         )
+         SELECT d.day::text AS day, COALESCE(r."revenuePaise", 0)::bigint AS "revenuePaise"
+         FROM days d
+         LEFT JOIN daily_revenue r ON r.day = d.day
+         ORDER BY d.day ASC`,
+        { replacements: { ...commonReplacements, fromDay, toDay }, type: QueryTypes.SELECT },
+      ),
+      sequelize.query<{
+        productId: string;
+        name: string;
+        unitsSold: string;
+        revenuePaise: string;
+      }>(
+        `SELECT pv."productId" AS "productId",
+                (ARRAY_AGG(oi."productName" ORDER BY oi."createdAt" DESC))[1] AS "name",
+                SUM(oi.quantity)::int AS "unitsSold",
+                SUM(${sqlLineSubtotalPaise('oi')})::bigint AS "revenuePaise"
+         FROM order_items oi
+         INNER JOIN sub_orders s ON s.id = oi."subOrderId"
          INNER JOIN orders o ON o.id = s."orderId"
+         INNER JOIN product_variants pv ON pv.id = oi."variantId"
+         LEFT JOIN products p ON p.id = pv."productId"
          WHERE s."vendorId" = :vendorId
+           AND oi."deletedAt" IS NULL
            AND o."createdAt" BETWEEN :from AND :to
            AND ${GMV_SUB_ORDER_SQL}
-         GROUP BY 1
-       )
-       SELECT d.day::text AS day, COALESCE(r."revenuePaise", 0)::bigint AS "revenuePaise"
-       FROM days d
-       LEFT JOIN daily_revenue r ON r.day = d.day
-       ORDER BY d.day ASC`,
-      { replacements: { vendorId, from, to, fromDay, toDay }, type: QueryTypes.SELECT },
-    );
-
-    const topProductRows = await sequelize.query<{
-      productId: string;
-      name: string;
-      unitsSold: string;
-      revenuePaise: string;
-    }>(
-      `SELECT pv."productId" AS "productId",
-              (ARRAY_AGG(oi."productName" ORDER BY oi."createdAt" DESC))[1] AS "name",
-              SUM(oi.quantity)::int AS "unitsSold",
-              SUM(${sqlLineSubtotalPaise('oi')})::bigint AS "revenuePaise"
-       FROM order_items oi
-       INNER JOIN sub_orders s ON s.id = oi."subOrderId"
-       INNER JOIN orders o ON o.id = s."orderId"
-       INNER JOIN product_variants pv ON pv.id = oi."variantId"
-       WHERE s."vendorId" = :vendorId
-         AND oi."deletedAt" IS NULL
-         AND o."createdAt" BETWEEN :from AND :to
-         AND ${GMV_SUB_ORDER_SQL}
-       GROUP BY pv."productId"
-       HAVING SUM(oi.quantity) > 0
-       ORDER BY "revenuePaise" DESC, pv."productId"
-       LIMIT 10`,
-      { replacements: { vendorId, from, to }, type: QueryTypes.SELECT },
-    );
-
-    const [sla] = await sequelize.query<{ delivered: string; onTime: string }>(
-      // Use recorded delivery times so subsequent updates cannot change the SLA.
-      `SELECT COUNT(*) AS delivered,
-         COUNT(*) FILTER (
-           WHERE sh."deliveredAt" <= s."createdAt" + :slaHours * interval '1 hour'
-         ) AS "onTime"
-       FROM sub_orders s
-       INNER JOIN shipments sh ON sh."subOrderId" = s.id AND sh."deletedAt" IS NULL
-       WHERE s."vendorId" = :vendorId
-         AND s."deletedAt" IS NULL
-         AND s.status = :delivered
-         AND sh."deliveredAt" >= s."createdAt"
-         AND s."createdAt" BETWEEN :from AND :to`,
-      {
-        replacements: {
-          vendorId,
-          from,
-          to,
-          delivered: ORDER_STATUS.DELIVERED,
-          slaHours: VENDOR_FULFILLMENT_SLA_HOURS,
+           ${opts.paymentMethod ? 'AND o."paymentMethod" = :paymentMethod' : ''}
+           ${opts.categoryId ? 'AND COALESCE(oi."categoryId", p."categoryId") = :categoryId' : ''}
+         GROUP BY pv."productId"
+         HAVING SUM(oi.quantity) > 0
+         ORDER BY ${topProductsOrderBy}
+         LIMIT 10`,
+        { replacements: commonReplacements, type: QueryTypes.SELECT },
+      ),
+      sequelize.query<{ delivered: string; onTime: string }>(
+        // Use recorded delivery times so subsequent updates cannot change the SLA.
+        `SELECT COUNT(DISTINCT s.id) AS delivered,
+           COUNT(DISTINCT s.id) FILTER (
+             WHERE sh."deliveredAt" <= s."createdAt" + :slaHours * interval '1 hour'
+           ) AS "onTime"
+         FROM sub_orders s
+         INNER JOIN orders o ON o.id = s."orderId" AND o."deletedAt" IS NULL
+         INNER JOIN shipments sh ON sh."subOrderId" = s.id AND sh."deletedAt" IS NULL
+         ${categoryJoin}
+         WHERE s."vendorId" = :vendorId
+           AND s."deletedAt" IS NULL
+           AND s.status = :delivered
+           AND sh."deliveredAt" >= s."createdAt"
+           AND s."createdAt" BETWEEN :from AND :to
+           ${opts.paymentMethod ? 'AND o."paymentMethod" = :paymentMethod' : ''}
+           ${opts.categoryId ? 'AND COALESCE(oi."categoryId", p."categoryId") = :categoryId' : ''}`,
+        {
+          replacements: {
+            ...commonReplacements,
+            delivered: ORDER_STATUS.DELIVERED,
+            slaHours: VENDOR_FULFILLMENT_SLA_HOURS,
+          },
+          type: QueryTypes.SELECT,
         },
-        type: QueryTypes.SELECT,
-      },
-    );
+      ),
+    ]);
 
     const deliveredCount = Number(sla?.delivered ?? 0);
     const onTimeCount = Number(sla?.onTime ?? 0);
@@ -972,6 +1025,9 @@ export class VendorsService {
         date: row.day,
         amount: fromPaise(Number(row.revenuePaise ?? 0)),
       })),
+      monthlyRevenue: groupAnalyticsTrendByMonth(
+        revenueRows.map(({ day, revenuePaise }) => ({ date: day, revenuePaise })),
+      ).map(({ date, revenuePaise }) => ({ date, amount: fromPaise(revenuePaise) })),
       topProducts: topProductRows.map((row) => ({
         id: row.productId,
         name: row.name ?? '',

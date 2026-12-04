@@ -4,6 +4,7 @@ import { authenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
+import { reportDownloadGuard } from '@modules/reports/reportExportGuard';
 import { requireVendorContext } from './vendorContext.middleware';
 import {
   RegisterVendorSchema,
@@ -58,6 +59,8 @@ router.get(
   requireVendorContext,
   vendorsController.getDashboardAnalytics,
 );
+router.get('/dashboard/analytics/workspace', authenticate, vendorOwnerAuth, requireVendorContext, vendorsController.getAnalyticsWorkspace);
+router.get('/dashboard/analytics/export', authenticate, vendorOwnerAuth, requireVendorContext, reportDownloadGuard, vendorsController.exportAnalyticsWorkspace);
 router.get('/me', authenticate, vendorDashAuth, requireVendorContext, vendorsController.getMyVendor);
 router.patch('/me', authenticate, vendorOwnerAuth, requireVendorContext, validate(UpdateVendorSchema), vendorsController.updateMyVendor);
 router.get('/me/documents', authenticate, vendorOwnerAuth, requireVendorContext, vendorsController.getMyDocuments);

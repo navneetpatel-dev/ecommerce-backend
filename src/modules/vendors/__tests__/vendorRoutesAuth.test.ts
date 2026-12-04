@@ -60,7 +60,7 @@ describe('vendor store-profile writes', () => {
 });
 
 describe('vendor store reads', () => {
-  for (const path of ['/me', '/dashboard/summary', '/dashboard/analytics', '/me/documents', '/me/kyc-checklist']) {
+  for (const path of ['/me', '/dashboard/summary', '/dashboard/analytics', '/dashboard/analytics/workspace', '/dashboard/analytics/export', '/me/documents', '/me/kyc-checklist']) {
     it(`GET ${path}: the vendor and the Super Admin pass, customers do not`, async () => {
       assert.equal(await guardResult('get', path, ROLES.VENDOR_OWNER), undefined);
       assert.equal(await guardResult('get', path, ROLES.SUPER_ADMIN), undefined);
@@ -87,6 +87,8 @@ describe('every /vendors/me* and vendor-dashboard route requires a store (requir
   const routes: [string, string][] = [
     ['get', '/dashboard/summary'],
     ['get', '/dashboard/analytics'],
+    ['get', '/dashboard/analytics/workspace'],
+    ['get', '/dashboard/analytics/export'],
     ['get', '/me'],
     ['patch', '/me'],
     ['get', '/me/documents'],

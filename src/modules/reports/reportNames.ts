@@ -26,6 +26,7 @@ export const REPORT_NAMES: Record<string, string> = {
   reportNewsletterSubscribers: 'Newsletter subscribers',
   reportOrderSla: 'Order status / SLA',
   reportPaymentGatewayReconciliation: 'Payment gateway reconciliation',
+  reportVendorAnalytics: 'Vendor analytics report',
   reportPlatformAnalytics: 'Platform analytics report',
   reportPlatformInventory: 'Platform inventory snapshot',
   reportProductApprovalTat: 'Product approval turnaround',

@@ -13,7 +13,7 @@ import { resolveReportColumnLabel } from '../reports.constants';
 import { reportExportConfig } from '../reportExportConfig';
 import { emitReportExportMetric } from '../reportExportMetrics';
 import type { ReportActor } from './reportEngine.types';
-import { assertActorMayRunReport, resolveFiltersForActor } from './reportEngine.helpers';
+import { assertActorMayRunReport, assertReportStatus, resolveFiltersForActor } from './reportEngine.helpers';
 
 export type DirectExportResult = {
   buffer: Buffer;
@@ -32,6 +32,7 @@ export async function generateReportExport(
   if (!def) throw new NotFoundError(ERROR_MESSAGES.REPORT_NOT_FOUND);
   assertActorMayRunReport(actor, def);
   assertReportRange(rawFilters);
+  assertReportStatus(rawFilters.status, def.statusFilter);
   const filters = resolveFiltersForActor(actor, rawFilters, def.vendorScoped);
   if (def.audience === 'customer') filters.userId = actor.id;
 

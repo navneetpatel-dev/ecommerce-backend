@@ -167,6 +167,7 @@ export const catalog = asyncHandler(async (req: Request, res: Response) => {
     financial: d.financial,
     vendorScoped: d.vendorScoped,
     currentOnly: Boolean(d.currentOnly),
+    statusFilter: d.statusFilter,
     columns: d.columns,
   }));
   res.json(ok(items));
