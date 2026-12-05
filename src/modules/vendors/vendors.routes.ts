@@ -7,6 +7,7 @@ import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { reportDownloadGuard } from '@modules/reports/reportExportGuard';
 import { requireVendorContext } from './vendorContext.middleware';
+import { requireApprovedVendor } from './vendorApprovalGate';
 import {
   RegisterVendorSchema,
   SignupVendorSchema,
@@ -52,7 +53,7 @@ router.post('/signup', authRateLimiter, validate(SignupVendorSchema), vendorsCon
 router.post('/register', authenticate, validate(RegisterVendorSchema), vendorsController.registerVendor);
 
 // Vendor dashboard
-router.get('/dashboard/summary', authenticate, vendorDashAuth, requireVendorContext, vendorsController.getDashboardSummary);
+router.get('/dashboard/summary', authenticate, vendorDashAuth, requireVendorContext, requireApprovedVendor, vendorsController.getDashboardSummary);
 // authenticate only — service scopes strictly to req.user.vendorId (mirrors payouts'
 // /me-style vendor scoping) and 404s when the caller has no vendor context.
 router.get(
@@ -60,10 +61,11 @@ router.get(
   authenticate,
   authorize(PERMISSIONS.PAYOUT_VIEW),
   requireVendorContext,
+  requireApprovedVendor,
   vendorsController.getDashboardAnalytics,
 );
-router.get('/dashboard/analytics/workspace', authenticate, vendorOwnerAuth, requireVendorContext, vendorsController.getAnalyticsWorkspace);
-router.get('/dashboard/analytics/export', authenticate, vendorOwnerAuth, requireVendorContext, reportDownloadGuard, vendorsController.exportAnalyticsWorkspace);
+router.get('/dashboard/analytics/workspace', authenticate, vendorOwnerAuth, requireVendorContext, requireApprovedVendor, vendorsController.getAnalyticsWorkspace);
+router.get('/dashboard/analytics/export', authenticate, vendorOwnerAuth, requireVendorContext, requireApprovedVendor, reportDownloadGuard, vendorsController.exportAnalyticsWorkspace);
 router.get('/me', authenticate, vendorDashAuth, requireVendorContext, vendorsController.getMyVendor);
 router.patch('/me', authenticate, vendorOwnerAuth, requireVendorContext, validate(UpdateVendorSchema), vendorsController.updateMyVendor);
 router.get('/me/documents', authenticate, vendorOwnerAuth, requireVendorContext, vendorsController.getMyDocuments);

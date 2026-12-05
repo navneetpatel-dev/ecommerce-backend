@@ -3,6 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { authenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
+import { requireApprovedVendor } from '@modules/vendors/vendorApprovalGate';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
@@ -14,7 +15,7 @@ import { createImport, replaceImportSource, validateImport, commitImport, cancel
 import { IMPORT_FIELDS, REQUIRED_IMPORT_FIELDS } from './import.fields';
 import { IMPORT_INSTRUCTIONS, templateCsv, templateWorkbook } from './import.template';
 const router = Router();
-router.use(authenticate, authorize(PERMISSIONS.PRODUCT_CREATE));
+router.use(authenticate, requireApprovedVendor, authorize(PERMISSIONS.PRODUCT_CREATE));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 2 * 1024 * 1024, files: 1, fields: 2 } }).single('file');
 router.param('importId', (req, _res, next, id) => {
   if (!z.string().uuid().safeParse(id).success) return next(new ValidationError('Invalid import session id.'));

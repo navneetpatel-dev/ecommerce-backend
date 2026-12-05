@@ -9,6 +9,7 @@ import { User } from '@database/models/user.model';
 import { PRODUCT_STATUS } from '@core/constants/statuses';
 import { settingsService } from '@modules/settings/settings.service';
 import { vendorsService } from '@modules/vendors/vendors.service';
+import { vendorsRepository } from '@modules/vendors/vendors.repository';
 import { productsRepository } from '../products.repository';
 import { productsService } from '../products.service';
 import { categoriesService } from '@modules/categories/categories.service';
@@ -33,6 +34,7 @@ describe('ProductsService.submitForApproval', () => {
     mock.method(ProductCategory, 'findAll', async () => [] as never);
     mock.method(vendorsService, 'assertCategoriesKycSatisfied', async () => undefined);
     mock.method(categoriesService, 'browsePath', async () => 'open');
+    mock.method(vendorsRepository, 'findById', async () => ({ id: 'v1', status: 'APPROVED' }) as never);
     mock.method(vendorsService, 'assertNotSuspended', async () => undefined);
     mock.method(productsRepository, 'update', async (_id: string, fields: Record<string, unknown>) => {
       updates.push(fields);

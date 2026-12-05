@@ -22,6 +22,7 @@ import { ProductAffinity } from '@database/models/productAffinity.model';
 import { sequelize } from '@database/models';
 import { categoriesService } from '@modules/categories/categories.service';
 import { vendorsService } from '@modules/vendors/vendors.service';
+import { assertVendorApprovedForSelling } from '@modules/vendors/vendorApprovalGate';
 import { shippingService } from '@modules/shipping/shipping.service';
 import type { Transaction } from 'sequelize';
 import { resolvePdpPolicy, resolveCodEligibleAtPrice, type PdpPolicy } from './pdpPolicy';
@@ -254,6 +255,9 @@ export class ProductsService {
   ): Promise<string> {
     // Every product has a seller: orders, invoices, commission and payouts are all filed under one.
     if (!vendorId) throw new ValidationError(ERROR_MESSAGES.PRODUCT_VENDOR_REQUIRED);
+    if (!by?.listedByPlatform) {
+      await assertVendorApprovedForSelling(vendorId);
+    }
     if (by)
       await assertProductMediaOwnership([data.videoUrl, data.sizeChartUrl], {
         id: by.actorId,

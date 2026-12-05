@@ -215,6 +215,7 @@ export type VendorDetailResult = Record<string, unknown> & {
   slug: string;
   entityType: string | null;
   status: string;
+  kycComplete: boolean;
   commissionRate: number | null;
   categoryIds: string[];
   owner: {
@@ -244,7 +245,10 @@ export async function fetchVendorDetailById(vendorId: string): Promise<VendorDet
     }),
     vendor.createdBy ? User.findByPk(vendor.createdBy, { attributes: ['id', 'name', 'email'] }) : Promise.resolve(null),
   ]);
-  const lastInvite = ownerRow ? await fetchLastInviteForUser(ownerRow.id) : null;
+  const [lastInvite, checklist] = await Promise.all([
+    ownerRow ? fetchLastInviteForUser(ownerRow.id) : Promise.resolve(null),
+    buildKycChecklist(vendorId, vendor.entityType, categoryIds),
+  ]);
   return {
     ...plain,
     id: vendor.id,
@@ -252,6 +256,7 @@ export async function fetchVendorDetailById(vendorId: string): Promise<VendorDet
     slug: vendor.slug,
     entityType: vendor.entityType,
     status: vendor.status,
+    kycComplete: checklist.isComplete,
     commissionRate: vendor.commissionRate != null ? Number(vendor.commissionRate) : null,
     categoryIds,
     owner: ownerRow

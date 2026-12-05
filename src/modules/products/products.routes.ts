@@ -5,6 +5,7 @@ import * as productsController from './products.controller';
 import { authenticate, optionalAuthenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
 import { checkOwnership, checkProductImageOwnership, checkProductVariantOwnership } from '@middleware/ownership.middleware';
+import { requireApprovedVendor } from '@modules/vendors/vendorApprovalGate';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { BULK_IMPORT_LIMITS } from '@core/constants/product';
@@ -61,6 +62,7 @@ router.post('/recently-viewed', authenticate, validate(TrackRecentlyViewedSchema
 router.get(
   '/gst-preview',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_CREATE, PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
   validate(GstPreviewQuerySchema, 'query'),
   productsController.getGstPreview,
@@ -73,7 +75,7 @@ router.get('/:id', optionalAuthenticate, productsController.getProductById);
 router.get('/:id/frequently-bought-together', productsController.getFrequentlyBoughtTogether);
 
 // Vendor product management
-router.post('/', authenticate, authorize(PERMISSIONS.PRODUCT_CREATE), validate(CreateProductSchema), productsController.createProduct);
+router.post('/', authenticate, requireApprovedVendor, authorize(PERMISSIONS.PRODUCT_CREATE), validate(CreateProductSchema), productsController.createProduct);
 // Assisted listing: a platform admin lists a product for an approved vendor (needs both powers, so a
 // vendor, who lacks product.manage, cannot reach it) and submits it with the vendor's consent noted.
 router.post(
@@ -104,6 +106,7 @@ router.post(
 router.post(
   '/bulk-import',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_CREATE),
   bulkImportUploadMiddleware,
   productsController.bulkImportProducts,
@@ -111,25 +114,28 @@ router.post(
 router.patch(
   '/:id',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
   checkOwnership('product'),
   validate(UpdateProductSchema),
   productsController.updateProduct,
 );
 // Deleting takes product.delete (the vendor and the Super Admin); product.manage alone can only archive.
-router.delete('/:id', authenticate, authorize(PERMISSIONS.PRODUCT_DELETE), checkOwnership('product'), productsController.deleteProduct);
+router.delete('/:id', authenticate, requireApprovedVendor, authorize(PERMISSIONS.PRODUCT_DELETE), checkOwnership('product'), productsController.deleteProduct);
 router.post(
   '/:id/submit',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE),
   checkOwnership('product'),
   productsController.submitForApproval,
 );
 // Vendors can manage their own listings and Super Admin can act across stores.
-router.post('/:id/pause', authenticate, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.pauseProduct);
+router.post('/:id/pause', authenticate, requireApprovedVendor, authorize(PERMISSIONS.PRODUCT_UPDATE), checkOwnership('product'), productsController.pauseProduct);
 router.post(
   '/:id/resume',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE),
   checkOwnership('product'),
   productsController.resumeProduct,
@@ -158,6 +164,7 @@ router.post('/:id/unarchive', authenticate, authorize(PERMISSIONS.PRODUCT_MANAGE
 router.post(
   '/:id/variants',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
   checkOwnership('product'),
   validate(AddVariantSchema),
@@ -166,6 +173,7 @@ router.post(
 router.patch(
   '/variants/:variantId',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
   checkProductVariantOwnership(),
   validate(UpdateVariantSchema),
@@ -174,6 +182,7 @@ router.patch(
 router.delete(
   '/variants/:variantId',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_DELETE),
   checkProductVariantOwnership(),
   productsController.deleteVariant,
@@ -183,6 +192,7 @@ router.delete(
 router.post(
   '/:id/images',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
   checkOwnership('product'),
   validate(AddImageSchema),
@@ -191,6 +201,7 @@ router.post(
 router.patch(
   '/images/:imageId',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
   checkProductImageOwnership(),
   validate(ReplaceImageSchema),
@@ -199,6 +210,7 @@ router.patch(
 router.delete(
   '/images/:imageId',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
   checkProductImageOwnership(),
   productsController.deleteImage,
@@ -206,6 +218,7 @@ router.delete(
 router.patch(
   '/images/:imageId/primary',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PRODUCT_UPDATE, PERMISSIONS.PRODUCT_MANAGE),
   checkProductImageOwnership(),
   productsController.setPrimaryImage,

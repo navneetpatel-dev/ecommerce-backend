@@ -4,6 +4,7 @@ import { authenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
+import { requireApprovedVendor } from '@modules/vendors/vendorApprovalGate';
 import {
   ReportRangeSchema,
   WriteOffReportSchema,
@@ -15,10 +16,11 @@ import * as reportsController from './reports.controller';
 
 const router = Router();
 
-router.get('/catalog', authenticate, reportsController.catalog);
+router.get('/catalog', authenticate, requireApprovedVendor, reportsController.catalog);
 router.get(
   '/run/:type',
   authenticate,
+  requireApprovedVendor,
   validate(EngineReportQuerySchema, 'query'),
   reportExportGuard,
   reportsController.runReport,
@@ -43,6 +45,7 @@ router.get(
 router.get(
   '/vendor/sub-orders/:subOrderId/invoice',
   authenticate,
+  requireApprovedVendor,
   reportsController.vendorSubOrderInvoice,
 );
 
@@ -104,6 +107,7 @@ router.get(
 router.get(
   '/vendor/:vendorId/summary',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.PAYOUT_VIEW),
   validate(ReportRangeSchema, 'query'),
   reportExportGuard,

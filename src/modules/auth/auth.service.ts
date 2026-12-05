@@ -8,6 +8,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import { env } from '@config/env';
 import { User } from '@database/models/user.model';
+import { Vendor } from '@database/models/vendor.model';
 import { Role } from '@database/models/role.model';
 import { sequelize } from '@database/models';
 import { authRepository as repo } from './auth.repository';
@@ -42,6 +43,7 @@ export type AuthUserPayload = {
   name: string;
   role: string;
   vendorId: string | null;
+  vendorStatus?: string | null;
   permissions: string[];
   mustChangePassword?: boolean;
   /** Set only when this session is an admin impersonating this user. */
@@ -96,6 +98,12 @@ async function generateRefreshToken(userId: string, meta: SessionDeviceMeta = {}
   });
 
   return raw;
+}
+
+async function resolveVendorStatus(vendorId: string | null | undefined): Promise<string | null> {
+  if (!vendorId) return null;
+  const vendor = await Vendor.findByPk(vendorId, { attributes: ['status'] });
+  return vendor?.status ?? null;
 }
 
 function toUserPayload(user: User): JwtPayload {
@@ -166,6 +174,7 @@ export class AuthService {
       roleId: user.roleId,
       role: { name: roleName },
     });
+    const vendorStatus = await resolveVendorStatus(user.vendorId);
 
     return {
       id: user.id,
@@ -174,6 +183,7 @@ export class AuthService {
       phone: user.phone,
       role: roleName,
       vendorId: user.vendorId,
+      vendorStatus,
       emailVerified: user.emailVerified,
       mustChangePassword: Boolean(user.mustChangePassword),
       emailMarketingConsent: user.emailMarketingConsent,
@@ -340,6 +350,7 @@ export class AuthService {
     void recordLoginDevice(user, meta);
     const roleName = roleNameOf(user);
     const permissions = await resolvePermissionsForUser({ roleId: user.roleId, role: { name: roleName } });
+    const vendorStatus = await resolveVendorStatus(user.vendorId);
     return {
       user: {
         id: user.id,
@@ -347,6 +358,7 @@ export class AuthService {
         name: user.name,
         role: roleName,
         vendorId: user.vendorId,
+        vendorStatus,
         permissions,
         mustChangePassword: Boolean(user.mustChangePassword),
       },

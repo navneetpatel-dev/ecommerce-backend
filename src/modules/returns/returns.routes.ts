@@ -3,6 +3,7 @@ import { authenticate } from '@middleware/auth.middleware';
 import { authorize, requireCustomer } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
+import { requireApprovedVendor } from '@modules/vendors/vendorApprovalGate';
 import {
   CreateReturnRequestSchema, TransitionReturnSchema, DisputeReturnSchema, ResolveReturnDisputeSchema,
   FailedReturnPickupSchema, DispatchReplacementSchema,
@@ -18,6 +19,7 @@ router.get('/admin', authenticate, authorize(PERMISSIONS.ORDER_REFUND), returnsC
 router.get(
   '/vendor/me',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.SUBORDER_MANAGE),
   returnsController.listVendor,
 );
@@ -28,23 +30,26 @@ router.get('/:id/credit-note', authenticate, returnsController.downloadCreditNot
 router.get(
   '/:id/debit-note',
   authenticate,
+  requireApprovedVendor,
   // A financial document: the platform's refund permission, or the vendor's payout access.
   authorize(PERMISSIONS.ORDER_REFUND, PERMISSIONS.PAYOUT_VIEW),
   returnsController.downloadDebitNote,
 );
 router.patch('/:id/transition', authenticate, authorize(PERMISSIONS.ORDER_REFUND), validate(TransitionReturnSchema), returnsController.transition);
 router.post('/:id/pickup-failed', authenticate, authorize(PERMISSIONS.ORDER_REFUND), validate(FailedReturnPickupSchema), returnsController.failedPickup);
-router.post('/:id/replacement/dispatch', authenticate, authorize(PERMISSIONS.ORDER_REFUND, PERMISSIONS.SUBORDER_MANAGE), validate(DispatchReplacementSchema), returnsController.dispatchReplacement);
+router.post('/:id/replacement/dispatch', authenticate, requireApprovedVendor, authorize(PERMISSIONS.ORDER_REFUND, PERMISSIONS.SUBORDER_MANAGE), validate(DispatchReplacementSchema), returnsController.dispatchReplacement);
 router.post('/:id/replacement/deliver', authenticate, authorize(PERMISSIONS.ORDER_REFUND), returnsController.deliverReplacement);
 router.post(
   '/:id/restock',
   authenticate,
+  requireApprovedVendor,
   authorize(PERMISSIONS.ORDER_REFUND, PERMISSIONS.SUBORDER_MANAGE),
   returnsController.restock,
 );
 router.post(
   '/:id/dispute',
   authenticate,
+  requireApprovedVendor,
   // Disputing a return puts the customer's refund in question: same gate as the debit note.
   authorize(PERMISSIONS.ORDER_REFUND, PERMISSIONS.PAYOUT_VIEW),
   validate(DisputeReturnSchema),

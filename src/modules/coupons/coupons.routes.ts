@@ -4,6 +4,7 @@ import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
+import { requireApprovedVendor } from '@modules/vendors/vendorApprovalGate';
 import { ROLES } from '@core/constants/statuses';
 import {
   CreateCouponSchema,
@@ -57,29 +58,33 @@ router.post(
   '/vendor',
   authenticate,
   requireVendorOwner,
+  requireApprovedVendor,
   validate(CreateCouponSchema),
   couponsController.createVendorCoupon,
 );
-router.get('/vendor', authenticate, requireVendorOwner, couponsController.listVendorCoupons);
+router.get('/vendor', authenticate, requireVendorOwner, requireApprovedVendor, couponsController.listVendorCoupons);
 router.get(
   '/vendor/absorbed-summary',
   authenticate,
   requireVendorOwner,
+  requireApprovedVendor,
   couponsController.vendorAbsorbedSummary,
 );
 router.patch(
   '/vendor/:id',
   authenticate,
   requireVendorOwner,
+  requireApprovedVendor,
   validate(UpdateCouponSchema),
   couponsController.updateCoupon,
 );
-router.get('/vendor/:id', authenticate, requireVendorOwner, couponsController.getCoupon);
-router.get('/vendor/:id/analytics', authenticate, requireVendorOwner, couponsController.couponAnalytics);
+router.get('/vendor/:id', authenticate, requireVendorOwner, requireApprovedVendor, couponsController.getCoupon);
+router.get('/vendor/:id/analytics', authenticate, requireVendorOwner, requireApprovedVendor, couponsController.couponAnalytics);
 router.patch(
   '/vendor/:id/status',
   authenticate,
   requireVendorOwner,
+  requireApprovedVendor,
   validate(StatusSchema),
   couponsController.setCouponStatus,
 );

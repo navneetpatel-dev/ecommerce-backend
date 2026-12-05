@@ -12,6 +12,7 @@ import { User } from '@database/models/user.model';
 import { sequelize } from '@database/models';
 import { notificationsService } from '@modules/notifications/notifications.service';
 import { vendorsService } from '@modules/vendors/vendors.service';
+import { assertVendorApprovedForSelling } from '@modules/vendors/vendorApprovalGate';
 import { settingsService } from '@modules/settings/settings.service';
 import { logAudit } from '@modules/audit/audit.service';
 import { notifyAdminsOfReviewRequest } from '@modules/notifications/events/listingEvents';
@@ -75,6 +76,7 @@ export async function submitProductForApproval(
     });
     const categoryIds = [product.categoryId, ...secondary.map((row) => row.categoryId)].filter(Boolean);
     if (ownerVendorId) {
+      await assertVendorApprovedForSelling(ownerVendorId);
       await vendorsService.assertNotSuspended(ownerVendorId);
       await vendorsService.assertCategoriesKycSatisfied(ownerVendorId, categoryIds);
     }
