@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate, optionalAuthenticate } from '@middleware/auth.middleware';
-import { authorize } from '@middleware/rbac.middleware';
+import { authorize, requireCustomer } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import {
@@ -21,7 +21,7 @@ router.get(
   authorize(PERMISSIONS.REVIEW_MODERATE),
   productQnaController.moderationQueue,
 );
-router.post('/questions', authenticate, validate(AskQuestionSchema), productQnaController.ask);
+router.post('/questions', authenticate, requireCustomer, validate(AskQuestionSchema), productQnaController.ask);
 router.get('/questions/mine', authenticate, productQnaController.getMyQuestions);
 router.get('/answers/mine', authenticate, productQnaController.getMyAnswers);
 router.get('/admin/vendor/:vendorId/questions', authenticate, authorize(PERMISSIONS.REVIEW_MODERATE), productQnaController.getAdminVendorQuestions);

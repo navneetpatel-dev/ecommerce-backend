@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import * as vendorsController from './vendors.controller';
+import { authRateLimiter } from '@middleware/rateLimiter.middleware';
 import { authenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
@@ -8,6 +9,7 @@ import { reportDownloadGuard } from '@modules/reports/reportExportGuard';
 import { requireVendorContext } from './vendorContext.middleware';
 import {
   RegisterVendorSchema,
+  SignupVendorSchema,
   AdminCreateVendorSchema,
   UpdateVendorSchema,
   ApproveVendorSchema,
@@ -45,7 +47,8 @@ router.get('/document-requirements', validate(ResolveDocumentsQuerySchema, 'quer
 // Approved vendor directory for support ticket vendor picker
 router.get('/directory', authenticate, validate(VendorDirectoryQuerySchema, 'query'), vendorsController.listApprovedDirectory);
 
-// Public vendor registration
+// Public vendor registration (standalone signup with email/password OR upgrade for signed-in customer)
+router.post('/signup', authRateLimiter, validate(SignupVendorSchema), vendorsController.signupVendor);
 router.post('/register', authenticate, validate(RegisterVendorSchema), vendorsController.registerVendor);
 
 // Vendor dashboard

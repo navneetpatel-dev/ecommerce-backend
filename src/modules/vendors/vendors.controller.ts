@@ -9,8 +9,10 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
 import { vendorsService } from './vendors.service';
+import { signupVendorStore } from './vendorSignup';
 import {
   RegisterVendorSchema,
+  SignupVendorSchema,
   AdminCreateVendorSchema,
   UpdateVendorSchema,
   ApproveVendorSchema,
@@ -33,6 +35,12 @@ export const previewRequiredDocuments = asyncHandler(async (req: Request, res: R
   const query = ResolveDocumentsQuerySchema.parse(req.query);
   const result = await vendorsService.previewRequiredDocuments(query);
   res.json(ok(result));
+});
+
+export const signupVendor = asyncHandler(async (req: Request, res: Response) => {
+  const dto = SignupVendorSchema.parse(req.body);
+  const result = await signupVendorStore(dto);
+  res.status(201).json(ok(result));
 });
 
 export const registerVendor = asyncHandler(async (req: Request, res: Response) => {

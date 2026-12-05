@@ -14,7 +14,7 @@ describe('auth DTO schemas', () => {
   it('normalizes email case and whitespace at the validation boundary', () => {
     const parsed = RegisterSchema.parse({
       email: '  User@Example.COM  ',
-      password: 'longenough1',
+      password: 'LongEnough1!',
       name: 'User',
     });
     assert.equal(parsed.email, 'user@example.com');
@@ -45,16 +45,20 @@ describe('auth DTO schemas', () => {
     );
     assert.equal(
       RegisterSchema.safeParse({ email: 'a@b.co', password: '12345678', name: 'N' }).success,
+      false,
+    );
+    assert.equal(
+      RegisterSchema.safeParse({ email: 'a@b.co', password: 'StrongPass1!', name: 'N' }).success,
       true,
     );
   });
 
   it('requires a name on register but allows omitted phone', () => {
     assert.equal(
-      RegisterSchema.safeParse({ email: 'a@b.co', password: '12345678', name: '' }).success,
+      RegisterSchema.safeParse({ email: 'a@b.co', password: 'StrongPass1!', name: '' }).success,
       false,
     );
-    const parsed = RegisterSchema.parse({ email: 'a@b.co', password: '12345678', name: 'N' });
+    const parsed = RegisterSchema.parse({ email: 'a@b.co', password: 'StrongPass1!', name: 'N' });
     assert.equal(parsed.phone, undefined);
   });
 

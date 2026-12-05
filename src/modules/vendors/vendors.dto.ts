@@ -38,6 +38,13 @@ export const RegisterVendorSchema = z.object({
   bankAccountHolderName: z.string().optional(),
 });
 
+export const SignupVendorSchema = RegisterVendorSchema.extend({
+  name: z.string().trim().min(1).max(120),
+  email: z.string().trim().max(255).email().toLowerCase(),
+  password: newPassword,
+});
+export type SignupVendorRequest = z.infer<typeof SignupVendorSchema>;
+
 export const UpdateVendorSchema = z.object({
   businessName: z.string().trim().min(1).max(255).optional(),
   entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES).optional(),

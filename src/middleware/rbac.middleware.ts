@@ -130,6 +130,34 @@ export const clearPermissionCache = () => {
   rolePermissionCache.clear();
   broadcastPermissionCacheInvalidation();
 };
+
+const CUSTOMER_ONLY_MESSAGE =
+  'Vendor and Super Admin accounts cannot access Marketplace customer actions. Please sign in with a Customer account.';
+
+/**
+ * Restricts shopper-only endpoints (cart, checkout, wishlist, customer wallet)
+ * strictly to Customer accounts.
+ */
+export const requireCustomer = (req: Request, _res: Response, next: NextFunction) => {
+  if (!req.user) {
+    return next(new ForbiddenError(ERROR_MESSAGES.AUTH_REQUIRED));
+  }
+  if (req.user.role?.name !== ROLES.CUSTOMER) {
+    return next(new ForbiddenError(CUSTOMER_ONLY_MESSAGE));
+  }
+  return next();
+};
+
+/**
+ * Allows anonymous guests or Customer accounts, rejecting signed-in Vendor and
+ * Super Admin tokens on mixed guest/customer endpoints (e.g. cart).
+ */
+export const requireCustomerOrGuest = (req: Request, _res: Response, next: NextFunction) => {
+  if (req.user && req.user.role?.name !== ROLES.CUSTOMER) {
+    return next(new ForbiddenError(CUSTOMER_ONLY_MESSAGE));
+  }
+  return next();
+};
 /**
  * Test-only helper to seed the local cache directly, bypassing the DB query — NOT the production
  * invalidation signal (that's `clearPermissionCache`, called after a real permission change).

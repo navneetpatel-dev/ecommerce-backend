@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as checkoutController from './checkout.controller';
 import { authenticate } from '@middleware/auth.middleware';
+import { requireCustomer } from '@middleware/rbac.middleware';
 import { blockNewPurchasesDuringMaintenance } from '@middleware/maintenance.middleware';
 import { validate } from '@middleware/validate.middleware';
 import {
@@ -12,6 +13,8 @@ import {
 import { VerifyPaymentSchema } from '@modules/payments/payments.dto';
 
 const router = Router();
+
+router.use(authenticate, requireCustomer);
 
 router.post(
   '/quote',

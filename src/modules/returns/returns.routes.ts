@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '@middleware/auth.middleware';
-import { authorize } from '@middleware/rbac.middleware';
+import { authorize, requireCustomer } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import {
@@ -11,7 +11,7 @@ import * as returnsController from './returns.controller';
 
 const router = Router();
 
-router.post('/', authenticate, validate(CreateReturnRequestSchema), returnsController.create);
+router.post('/', authenticate, requireCustomer, validate(CreateReturnRequestSchema), returnsController.create);
 router.get('/', authenticate, returnsController.list);
 router.get('/estimate', authenticate, returnsController.estimate);
 router.get('/admin', authenticate, authorize(PERMISSIONS.ORDER_REFUND), returnsController.listAdmin);
@@ -23,7 +23,7 @@ router.get(
 );
 router.get('/:id', authenticate, returnsController.getById);
 // The shopper withdraws their own return while it is still only requested.
-router.post('/:id/cancel', authenticate, returnsController.cancelByCustomer);
+router.post('/:id/cancel', authenticate, requireCustomer, returnsController.cancelByCustomer);
 router.get('/:id/credit-note', authenticate, returnsController.downloadCreditNote);
 router.get(
   '/:id/debit-note',

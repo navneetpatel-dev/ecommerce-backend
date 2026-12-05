@@ -2,13 +2,14 @@ import { Router } from 'express';
 import * as cartController from './cart.controller';
 import { validate } from '@middleware/validate.middleware';
 import { authenticate, optionalAuthenticate } from '@middleware/auth.middleware';
+import { requireCustomer, requireCustomerOrGuest } from '@middleware/rbac.middleware';
 import { AddToCartSchema, UpdateCartItemSchema } from './cart.dto';
 
 const router = Router();
 
-router.post('/merge', authenticate, cartController.mergeGuestCart);
+router.post('/merge', authenticate, requireCustomer, cartController.mergeGuestCart);
 
-router.use(optionalAuthenticate);
+router.use(optionalAuthenticate, requireCustomerOrGuest);
 
 router.get('/', cartController.getCart);
 router.post('/items', validate(AddToCartSchema), cartController.addToCart);

@@ -18,4 +18,8 @@ export const optionalPincode = z
 export const newPassword = z
   .string()
   .min(8, 'Password must be at least 8 characters')
-  .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'Password must be at most 72 UTF-8 bytes');
+  .regex(/[A-Z]/, 'Password must include at least one uppercase letter')
+  .regex(/[a-z]/, 'Password must include at least one lowercase letter')
+  .regex(/[0-9]/, 'Password must include at least one number')
+  .regex(/[^A-Za-z0-9]/, 'Password must include at least one special character')
+  .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'Password is too long');

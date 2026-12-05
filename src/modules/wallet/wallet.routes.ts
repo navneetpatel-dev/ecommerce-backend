@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { authenticate } from '@middleware/auth.middleware';
+import { requireCustomer } from '@middleware/rbac.middleware';
 import { blockNewPurchasesDuringMaintenance } from '@middleware/maintenance.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { validateCreateWalletRecharge } from './walletRecharge.middleware';
@@ -10,6 +11,8 @@ import { WalletStatementSchema } from './walletStatement.dto';
 import { ListTransactionsSchema } from './wallet.dto';
 
 const router = Router();
+
+router.use(authenticate, requireCustomer);
 
 router.get('/balance', authenticate, walletController.getBalance);
 

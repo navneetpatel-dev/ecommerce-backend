@@ -3,7 +3,7 @@ import { authenticate } from '@middleware/auth.middleware';
 import { blockNewPurchasesDuringMaintenance } from '@middleware/maintenance.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { authRateLimiter } from '@middleware/rateLimiter.middleware';
-import { authorize } from '@middleware/rbac.middleware';
+import { authorize, requireCustomer } from '@middleware/rbac.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import {
   PurchaseGiftCardSchema,
@@ -22,6 +22,7 @@ const router = Router();
 router.post(
   '/purchase',
   authenticate,
+  requireCustomer,
   blockNewPurchasesDuringMaintenance,
   validate(PurchaseGiftCardSchema),
   giftCardsController.purchaseGiftCard,
@@ -30,6 +31,7 @@ router.post(
 router.post(
   '/verify',
   authenticate,
+  requireCustomer,
   validate(VerifyGiftCardPurchaseSchema),
   giftCardsController.verifyGiftCardPurchase,
 );
@@ -37,13 +39,14 @@ router.post(
 router.post(
   '/redeem',
   authenticate,
+  requireCustomer,
   validate(RedeemGiftCardSchema),
   giftCardsController.redeemGiftCard,
 );
 
 // Named routes before '/:code', which would otherwise take them as a code.
-router.get('/mine', authenticate, giftCardsController.myGiftCards);
-router.post('/:id/resend', authenticate, authRateLimiter, giftCardsController.resendGiftCard);
+router.get('/mine', authenticate, requireCustomer, giftCardsController.myGiftCards);
+router.post('/:id/resend', authenticate, requireCustomer, authRateLimiter, giftCardsController.resendGiftCard);
 router.get(
   '/admin',
   authenticate,
