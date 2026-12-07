@@ -129,11 +129,11 @@ The platform has **three roles** (`src/core/constants/statuses.ts` and the roles
 - **Assisted listing:** *Add product for a vendor* creates a draft for an approved vendor; every platform change is audited as `*_ON_BEHALF` and the vendor is emailed. *Submit for review on vendor's behalf* records how the vendor agreed (10 to 500 characters). Because the Super Admin prepared the listing, approving it needs a written reason (10 to 500 characters), recorded as `PRODUCT_APPROVED_OWN_WORK`. Changing the price, MRP, category, HSN code, COD option or variants of a live vendor product also needs a written reason.
 - **Categories:** a move or commission change that alters GST or commission on live or pending vendor products needs a written reason, and the vendors are emailed.
 - **Money:** payouts, commissions, wallet adjustments, gift cards, cashback offers, platform coupons.
-- **Vendors and users:** approve, reject, suspend and delete stores; verify KYC; block or delete accounts; "log in as user" support sessions (never another super admin), with every action attributed to the Super Admin.
+- **Vendors and users:** approve, reject, suspend and delete stores; verify KYC; block or delete accounts; "log in as user" support sessions (never another super admin), with every action attributed to the Super Admin. On a customer's or store's page the Super Admin can also: block or suspend with a reason and an optional end date, **restrict** the account (it can sign in and look but not start anything new), message them, see and end their sessions, force a password reset, add private notes and tags, act on many at once (bulk tag, message or status, at most 100), export the filtered list as CSV, and **anonymize** them (personal data erased; orders, payouts and tax records kept). For a customer there is also profile and address editing (verify or blacklist an address), wallet and cashback adjustment with a reason code, cart view and assisted checkout, cancelling an order for them, and one-click moderation of all their reviews and questions. For a store: per-document KYC approval with expiry reminders, and approval of any new payout bank account. Full detail in [ADMIN_CONTROLS.md](ADMIN_CONTROLS.md).
 - **Support:** all support tickets and the bug-report queue; platform settings and notifications.
 
 ### 3. End of Lifecycle
-- The sole Super Admin cannot delete their own account, and no one can delete or change a Super Admin through the app.
+- The sole Super Admin cannot delete their own account, and no one can delete, block, restrict, message, sign out or otherwise change a Super Admin through the app.
 
 ---
 

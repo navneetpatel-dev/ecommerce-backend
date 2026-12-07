@@ -99,7 +99,7 @@ export async function userHasPermission(
  * SUPER_ADMIN always passes.
  */
 export const authorize = (...permissionKeys: PermissionKey[]) => {
-  return async (req: Request, _res: Response, next: NextFunction) => {
+  const guard = async (req: Request, _res: Response, next: NextFunction) => {
     const user = req.user;
     if (!user) {
       return next(new ForbiddenError(ERROR_MESSAGES.AUTH_REQUIRED));
@@ -124,6 +124,8 @@ export const authorize = (...permissionKeys: PermissionKey[]) => {
 
     return next(new ForbiddenError(ERROR_MESSAGES.FORBIDDEN));
   };
+  // Lets a test read which permissions a route asks for, so no admin route can ship without one.
+  return Object.assign(guard, { requiresPermissions: permissionKeys });
 };
 
 export const clearPermissionCache = () => {

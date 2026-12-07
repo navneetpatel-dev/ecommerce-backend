@@ -84,6 +84,9 @@ import { initProductAnswerModel, ProductAnswer } from './productAnswer.model';
 import { initExportJobModel, ExportJob } from './exportJob.model';
 import { initShortLinkModel, ShortLink } from './shortLink.model';
 import { initAdminBroadcastModel, AdminBroadcast } from './adminBroadcast.model';
+import { initAdminNoteModel, AdminNote } from './adminNote.model';
+import { initVendorBankChangeRequestModel, VendorBankChangeRequest } from './vendorBankChangeRequest.model';
+import { initAdminEntityTagModel, AdminEntityTag } from './adminEntityTag.model';
 import { initInAppNotificationModel, InAppNotification } from './inAppNotification.model';
 
 const models = {
@@ -163,6 +166,9 @@ const models = {
   ExportJob: initExportJobModel(sequelize),
   ShortLink: initShortLinkModel(sequelize),
   AdminBroadcast: initAdminBroadcastModel(sequelize),
+  AdminNote: initAdminNoteModel(sequelize),
+  VendorBankChangeRequest: initVendorBankChangeRequestModel(sequelize),
+  AdminEntityTag: initAdminEntityTagModel(sequelize),
   InAppNotification: initInAppNotificationModel(sequelize),
 };
 
@@ -207,5 +213,8 @@ export {
   ExportJob,
   ShortLink,
   AdminBroadcast,
+  AdminNote,
+  VendorBankChangeRequest,
+  AdminEntityTag,
   InAppNotification,
 };

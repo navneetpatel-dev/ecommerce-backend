@@ -1,3 +1,6 @@
+import { blockDuringSupportSession } from '@modules/userControls/impersonationGuard';
+import { customerControlsRouter } from '@modules/userControls/customerControls.routes';
+import { userControlsRouter } from '@modules/userControls/entityControls.routes';
 import { Router } from 'express';
 import * as usersController from './users.controller';
 import { authenticate } from '@middleware/auth.middleware';
@@ -16,16 +19,19 @@ import {
 } from './users.dto';
 
 const router = Router();
+// Restrict, message, sessions and the rest of the Super Admin controls live in their own router.
+router.use(userControlsRouter);
+router.use(customerControlsRouter);
 router.get('/creation-operations/:key', authenticate, authorize(PERMISSIONS.USER_MANAGE), usersController.getUserCreationOperation);
 
 // Own profile (aliases: /me and /profile)
 router.get('/me', authenticate, usersController.getProfile);
-router.patch('/me', authenticate, validate(UpdateUserProfileSchema), usersController.updateProfile);
-router.delete('/me', authenticate, usersController.deleteOwnAccount);
+router.patch('/me', authenticate, blockDuringSupportSession, validate(UpdateUserProfileSchema), usersController.updateProfile);
+router.delete('/me', authenticate, blockDuringSupportSession, usersController.deleteOwnAccount);
 router.get('/me/export', authenticate, usersController.exportAccount);
 
 router.get('/profile', authenticate, usersController.getProfile);
-router.patch('/profile', authenticate, validate(UpdateUserProfileSchema), usersController.updateProfile);
+router.patch('/profile', authenticate, blockDuringSupportSession, validate(UpdateUserProfileSchema), usersController.updateProfile);
 
 // Addresses — before `/:id`
 router.get('/addresses', authenticate, usersController.listAddresses);

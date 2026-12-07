@@ -1,3 +1,7 @@
+import { assertVendorSettled } from '@modules/userControls/deletionGuards';
+import { withEditAudit } from '@modules/vendorControls/vendorEditAudit';
+import { hasPendingBankChange, holdBankChange } from '@modules/vendorControls/bankChange';
+import { withVendorAdminFields } from '@modules/vendorControls/vendorAdminFields';
 import { adminService } from '@modules/admin/admin.service';
 import { AdminAnalyticsQuerySchema } from '@modules/admin/admin.dto';
 import { normalizeAnalyticsQuery, sendAnalyticsExport } from '@modules/admin/analyticsHttp';
@@ -78,7 +82,7 @@ export const createVendor = asyncHandler(async (req: Request, res: Response) => 
 export const getVendors = asyncHandler(async (req: Request, res: Response) => {
   const query = GetVendorsQuerySchema.parse(req.query);
   const result = await vendorsService.getVendors(query);
-  res.json(ok(result.vendors, { pagination: result.pagination }));
+  res.json(ok(await withVendorAdminFields(result.vendors as Array<{ id: string }>), { pagination: result.pagination }));
 });
 
 export const listApprovedDirectory = asyncHandler(async (req: Request, res: Response) => {
@@ -95,23 +99,25 @@ export const listStorefrontVendors = asyncHandler(async (req: Request, res: Resp
 
 export const getVendorById = asyncHandler(async (req: Request, res: Response) => {
   const vendor = await vendorsService.getVendorById(req.params.id!);
-  res.json(ok(vendor));
+  res.json(ok((await withVendorAdminFields([vendor as unknown as { id: string }]))[0]));
 });
 
 export const getMyVendor = asyncHandler(async (req: Request, res: Response) => {
   const vendor = await vendorsService.getMyVendor(req.user!.vendorId);
-  res.json(ok(vendor));
+  res.json(ok({ ...vendor, bankChangePending: await hasPendingBankChange(req.user!.vendorId) }));
 });
 
 export const updateMyVendor = asyncHandler(async (req: Request, res: Response) => {
   const dto = UpdateVendorSchema.parse(req.body);
-  const vendor = await vendorsService.updateMyVendor(req.user!.vendorId, dto);
-  res.json(ok(vendor));
+  // A new payout account waits for a Super Admin; the rest of the save goes through.
+  const { rest, pending } = await holdBankChange(req.user!.vendorId, dto, req.user!.id);
+  const vendor = await vendorsService.updateMyVendor(req.user!.vendorId, rest);
+  res.json(ok(pending ? { ...vendor, bankChangePending: true } : vendor));
 });
 
 export const updateVendor = asyncHandler(async (req: Request, res: Response) => {
   const dto = UpdateVendorSchema.parse(req.body);
-  const vendor = await vendorsService.updateVendor(req.params.id!, dto);
+  const vendor = await withEditAudit(req.params.id!, req.user!.id, () => vendorsService.updateVendor(req.params.id!, dto));
   res.json(ok(vendor));
 });
 
@@ -187,6 +193,8 @@ export const getMyDocuments = asyncHandler(async (req: Request, res: Response) =
 });
 
 export const deleteVendor = asyncHandler(async (req: Request, res: Response) => {
+  // A store with open orders, unsettled commission or payouts in flight cannot be deleted.
+  await assertVendorSettled(req.params.id!);
   await vendorsService.deleteVendor(req.params.id!, req.user!.id);
   res.status(204).send();
 });

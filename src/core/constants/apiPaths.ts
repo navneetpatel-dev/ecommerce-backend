@@ -4,6 +4,8 @@ export const API_PREFIX = '/api';
 export const API_MOUNTS = {
   auth: '/auth',
   users: '/users',
+  adminNotes: '/admin-notes',
+  adminTags: '/admin-tags',
   vendors: '/vendors',
   admin: '/admin',
   categories: '/categories',

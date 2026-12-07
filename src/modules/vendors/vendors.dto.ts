@@ -1,3 +1,4 @@
+import { tagFilterQuery } from '@modules/adminTags/adminTags.dto';
 import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
 import { CompleteBankDetailsSchema } from './vendorBankDetails';
 import { optionalGstin, optionalPincode } from '@core/validation/creationFields';
@@ -90,14 +91,30 @@ export const RejectVendorSchema = z.object({
   reason: z.string().min(1),
 });
 
-export const SuspendVendorSchema = z.object({
-  reason: z.string().min(1),
-  cancelActiveOrders: z.boolean().optional().default(false),
-});
+const SUSPENSION_MAX_MS = 366 * 24 * 60 * 60 * 1000;
+
+/** A written reason (the store is told it) and an optional end date, up to a year ahead. */
+export const SuspendVendorSchema = z
+  .object({
+    reason: z.string().trim().min(10, 'Give a reason of at least 10 characters').max(500),
+    cancelActiveOrders: z.boolean().optional().default(false),
+    suspendedUntil: z.coerce.date().optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (!value.suspendedUntil) return;
+    const ahead = value.suspendedUntil.getTime() - Date.now();
+    if (ahead <= 0) ctx.addIssue({ code: 'custom', path: ['suspendedUntil'], message: 'The end date must be in the future' });
+    if (ahead > SUSPENSION_MAX_MS) ctx.addIssue({ code: 'custom', path: ['suspendedUntil'], message: 'Suspend for at most one year, or leave the end date empty' });
+  });
 
 export const GetVendorsQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(MAX_PAGE_LIMIT).default(DEFAULT_PAGE_LIMIT),
+  /** Admin list: only stores carrying this tag, restricted or not, or whose suspension ends by a date. */
+  tag: tagFilterQuery,
+  restricted: z.preprocess((v) => (v === 'true' ? true : v === 'false' ? false : v), z.boolean().optional()),
+  suspendedUntilBefore: z.coerce.date().optional(),
   status: z.enum(VENDOR_STATUS_VALUES).optional(),
   entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES).optional(),
   kycVerified: optionalQueryBoolean,

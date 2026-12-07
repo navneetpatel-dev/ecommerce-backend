@@ -64,8 +64,10 @@ export function defaultCta(type: NotificationType, data: EmailTemplateData): { l
     case 'NEW_DEVICE_LOGIN':
       return { label: EMAIL_COPY.ctaSecureAccount, url: action(`${base}/forgot-password`) };
     case 'ACCOUNT_DEACTIVATED':
+    case 'ACCOUNT_RESTRICTED':
       return { label: 'Contact support', url: action(`${base}/contact`) };
     case 'ACCOUNT_REACTIVATED':
+    case 'ACCOUNT_RESTRICTION_LIFTED':
       return { label: 'Sign in', url: action(`${base}/login`) };
     case 'WELCOME':
     case 'NEWSLETTER_WELCOME':
@@ -107,6 +109,7 @@ export function defaultCta(type: NotificationType, data: EmailTemplateData): { l
     case 'DELIVERY_ATTEMPT_FAILED':
       return { label: EMAIL_COPY.ctaTrackShipment, url: action(`${base}/orders/tracking`) };
     case 'ADMIN_NEW_VENDOR_PENDING':
+    case 'ADMIN_VENDOR_BANK_CHANGE_PENDING':
       return { label: EMAIL_COPY.ctaOpenAdmin, url: action(`${base}/admin/vendors`) };
     case 'ADMIN_RETURN_ESCALATION':
       return { label: EMAIL_COPY.ctaOpenAdmin, url: action(`${base}/admin/returns`) };

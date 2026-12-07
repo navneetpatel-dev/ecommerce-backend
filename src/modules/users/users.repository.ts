@@ -2,6 +2,7 @@ import { escapeLikePattern } from '@modules/search/search.utils';
 import { BaseRepository } from '@core/repository/BaseRepository';
 import { User } from '@database/models/user.model';
 import { Op } from 'sequelize';
+import { extraUserConditions, type UserListExtras } from './userListFilters';
 import type { UserStatus } from '@core/constants/statuses';
 
 export class UsersRepository extends BaseRepository<User> {
@@ -19,6 +20,7 @@ export class UsersRepository extends BaseRepository<User> {
     emailMarketingConsent?: boolean;
     createdFrom?: Date;
     createdTo?: Date;
+    extras?: UserListExtras;
     limit: number;
     offset: number;
   }) {
@@ -61,6 +63,9 @@ export class UsersRepository extends BaseRepository<User> {
         { phone: { [Op.iLike]: `%${like}%` } },
       ];
     }
+
+    const narrowing = extraUserConditions(filters.extras ?? {});
+    if (narrowing.length) where[Op.and] = narrowing;
 
     return this.model.findAndCountAll({
       where,

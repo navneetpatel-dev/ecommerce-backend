@@ -5,6 +5,7 @@ import { blockNewPurchasesDuringMaintenance } from '@middleware/maintenance.midd
 import { validate } from '@middleware/validate.middleware';
 import { validateCreateWalletRecharge } from './walletRecharge.middleware';
 import { reportExportGuard } from '@modules/reports/reportExportGuard';
+import { blockWhenRestricted } from '@modules/userControls/restrictMode';
 import * as walletController from './wallet.controller';
 import { VerifyWalletRechargeSchema, WalletRechargePreviewSchema } from './walletRecharge.dto';
 import { WalletStatementSchema } from './walletStatement.dto';
@@ -19,6 +20,7 @@ router.get('/balance', authenticate, walletController.getBalance);
 router.post(
   '/recharge',
   authenticate,
+  blockWhenRestricted('customer'),
   blockNewPurchasesDuringMaintenance,
   validateCreateWalletRecharge,
   walletController.createRecharge,

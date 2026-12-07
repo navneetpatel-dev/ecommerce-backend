@@ -6,6 +6,7 @@ import { ERROR_MESSAGES } from '@core/constants/errors';
 import { categoriesService } from '@modules/categories/categories.service';
 import { taxService } from '@modules/tax/tax.service';
 import { ProductVariant } from '@database/models/productVariant.model';
+import { vendorsRepository } from '@modules/vendors/vendors.repository';
 import { productsRepository } from '../products.repository';
 import { productsService } from '../products.service';
 import { Product } from '@database/models/product.model';
@@ -27,6 +28,7 @@ describe('MRP includes GST', () => {
   function stub() {
     mock.method(sequelize, 'transaction', async (callback: (t: unknown) => Promise<unknown>) => callback({}));
     // Neither the name nor its address is taken.
+    mock.method(vendorsRepository, 'findById', async () => ({ id: 'vendor-1', status: 'APPROVED' }) as never);
     mock.method(Product, 'count', async () => 0 as never);
     mock.method(categoriesService, 'assertActiveCategory', async () => undefined);
     mock.method(taxService, 'getGstRateRule', async () => ({ gstPercentage: 18, gstPriceBand: null }));

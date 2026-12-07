@@ -1,3 +1,4 @@
+import { getRequestContext } from '@core/context/requestContext';
 import { Op } from 'sequelize';
 import { randomUUID } from 'crypto';
 import { NotificationLog, type NotificationType } from '@database/models/notificationLog.model';
@@ -164,7 +165,12 @@ export class NotificationsService {
       type: 'ORDER_CONFIRMATION',
       referenceType: 'Order',
       referenceId: orderId,
-      templateData: { ...templateData, orderId },
+      templateData: {
+        ...templateData,
+        orderId,
+        // An order a Super Admin placed for the customer says so, for transparency.
+        supportNote: getRequestContext()?.assistedBy ? ' This order was placed for you by our support team, at your request.' : '',
+      },
     });
   }
 
@@ -346,6 +352,11 @@ export class NotificationsService {
       referenceId: vendorId,
       templateData,
     });
+  }
+
+  /** To the address an erased customer had; the address is removed from the log as soon as the mail is sent. */
+  sendAccountAnonymized(to: string, userId: string) {
+    return this.enqueue({ to: { email: to }, type: 'USER_ANONYMIZED', referenceType: 'User', referenceId: userId, templateData: {} });
   }
 
   sendVendorSuspended(userId: string, vendorId: string, templateData: EmailTemplateData = {}) {

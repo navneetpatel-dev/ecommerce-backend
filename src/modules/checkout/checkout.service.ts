@@ -1,3 +1,4 @@
+import { assertAddressDeliverable } from '@modules/userControls/adminAddresses';
 import type { Transaction } from 'sequelize';
 import { runResourceCreation } from '@core/http/creationOperation';
 import { assertCheckoutQuote, checkoutQuoteRevision } from './checkoutQuoteRevision';
@@ -155,6 +156,7 @@ export class CheckoutService {
       throw new NotFoundError('Shipping address');
     }
     assertDeliverablePincode(shippingAddress.pincode);
+    assertAddressDeliverable(shippingAddress);
 
     const availableItems = cart.items.filter(isLineSellable);
     const quoteCart = { ...cart, items: availableItems } as CartWithItems;
@@ -366,6 +368,7 @@ export class CheckoutService {
         throw new NotFoundError('Shipping address');
       }
       assertDeliverablePincode(shippingAddress.pincode);
+      assertAddressDeliverable(shippingAddress);
 
       const settings = await settingsService.getPlatformSettings();
       const itemById = new Map(cart.items.map((item) => [String(item.id), item]));

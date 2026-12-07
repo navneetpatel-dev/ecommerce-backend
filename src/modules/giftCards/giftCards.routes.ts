@@ -15,6 +15,7 @@ import {
   ExtendGiftCardExpirySchema,
   AdminIssueGiftCardSchema,
 } from './giftCards.dto';
+import { blockWhenRestricted } from '@modules/userControls/restrictMode';
 import * as giftCardsController from './giftCards.controller';
 
 const router = Router();
@@ -23,6 +24,7 @@ router.post(
   '/purchase',
   authenticate,
   requireCustomer,
+  blockWhenRestricted('customer'),
   blockNewPurchasesDuringMaintenance,
   validate(PurchaseGiftCardSchema),
   giftCardsController.purchaseGiftCard,

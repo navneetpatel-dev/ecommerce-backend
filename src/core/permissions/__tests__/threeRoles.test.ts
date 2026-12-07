@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import path from 'node:path';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import type { NextFunction, Request, Response, Router } from 'express';
 import { clearPermissionCache, setPermissionCache } from '@middleware/rbac.middleware';
 import { PERMISSIONS, PERMISSION_KEYS, ROLE_PERMISSIONS } from '../permissionKeys';
+import { vendorsRepository } from '@modules/vendors/vendors.repository';
 import { ADMIN_ROLES, ROLES, ROLE_LABELS, ROLE_VALUES, VENDOR_ROLES } from '@core/constants/statuses';
 
 const requireJs = createRequire(__filename);
@@ -79,15 +80,26 @@ async function guard(file: string, method: string, route: string, role: string):
   const roleId = `role-${role}`;
   setPermissionCache(roleId, permsOf(role));
   const req = { user: { id: 'u1', roleId, role: { name: role }, vendorId: role === ROLES.VENDOR_OWNER ? 'v1' : null } } as unknown as Request;
+  // After `authenticate` comes the store approval gate on vendor routes, then the permission check; run those and stop.
   let outcome: unknown = 'not-called';
-  await layer.route.stack[1]!.handle(req, {} as Response, ((err?: unknown) => {
-    outcome = err;
-  }) as NextFunction);
+  for (const handler of layer.route.stack.slice(1)) {
+    await handler.handle(req, {} as Response, ((err?: unknown) => {
+      outcome = err;
+    }) as NextFunction);
+    if (outcome !== undefined || handler.name !== 'requireApprovedVendor') break;
+  }
   return outcome;
 }
 
 describe('who passes each permission guard', () => {
-  afterEach(() => clearPermissionCache());
+  // The vendor approval gate looks the store up by id; these guards only care about the role, so the store is an approved one.
+  beforeEach(() => {
+    mock.method(vendorsRepository, 'findById', async () => ({ id: 'v1', status: 'APPROVED' }) as never);
+  });
+  afterEach(() => {
+    mock.restoreAll();
+    clearPermissionCache();
+  });
 
   const adminOnly: Array<[string, string, string]> = [
     ['@modules/wallet/wallet.admin.routes', 'post', '/:userId/adjust'],

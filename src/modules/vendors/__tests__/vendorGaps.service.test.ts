@@ -362,6 +362,8 @@ describe('Vendor Modules Gap Fixes Verification', () => {
       mock.method(vendorsService, 'assertCategoriesKycSatisfied', async () => {});
       mock.method(categoriesService, 'browsePath', async () => 'open');
       mock.method(vendorsService, 'assertNotSuspended', async () => undefined);
+      // The approval gate looks the store up by id; this store is an approved one.
+      mock.method(vendorsRepository, 'findById', async () => ({ id: 'vendor-1', status: 'APPROVED' }) as never);
 
       let updatedFields: any = null;
       mock.method(productsRepository, 'update', async (_id: string, fields: any) => {

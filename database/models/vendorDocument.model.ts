@@ -14,6 +14,10 @@ export class VendorDocument extends Model<InferAttributes<VendorDocument>, Infer
   declare verifiedById: string | null;
   declare rejectionReason: string | null;
   declare rejectedAt: Date | null;
+  /** The day the document lapses (a licence, a certificate); null when it does not. */
+  declare expiresAt: CreationOptional<string | null>;
+  /** How far the expiry reminders have got: 0 none, 1 thirty days out, 2 a week out, 3 expired. */
+  declare expiryAlertStage: CreationOptional<number>;
   declare createdBy: string | null;
   declare updatedBy: string | null;
   declare deletedBy: string | null;
@@ -38,6 +42,8 @@ export const initVendorDocumentModel = (sequelize: Sequelize) => {
       verifiedById: { type: DataTypes.UUID, allowNull: true },
       rejectionReason: { type: DataTypes.TEXT, allowNull: true },
       rejectedAt: { type: DataTypes.DATE, allowNull: true },
+      expiresAt: { type: DataTypes.DATEONLY, allowNull: true },
+      expiryAlertStage: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
       createdBy: { type: DataTypes.UUID, allowNull: true },
       updatedBy: { type: DataTypes.UUID, allowNull: true },
       deletedBy: { type: DataTypes.UUID, allowNull: true },

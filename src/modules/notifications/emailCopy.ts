@@ -1,3 +1,4 @@
+import { ADMIN_CONTROL_BODIES, ADMIN_CONTROL_SUBJECTS } from './emailCopyAdminControls';
 import type { NotificationType } from '@database/models/notificationLog.model';
 
 /** Centralized email copy — no inline subject/body strings at call sites. */
@@ -99,6 +100,7 @@ export const EMAIL_COPY = {
     NEW_DEVICE_LOGIN: 'New sign-in to your account',
     ACCOUNT_DEACTIVATED: 'Your account has been deactivated',
     ACCOUNT_REACTIVATED: 'Your account is active again',
+    ...ADMIN_CONTROL_SUBJECTS,
     NEWSLETTER_CONFIRM: 'Confirm your subscription',
     NEWSLETTER_WELCOME: 'You are subscribed — welcome',
     NEWSLETTER_UNSUBSCRIBED: 'You have been unsubscribed',
@@ -159,7 +161,7 @@ export const EMAIL_COPY = {
     LOGIN_OTP:
       'Use {code} to sign in. This code expires in {expiresInMinutes} minutes and can only be used once.',
     WELCOME: 'Your email is verified. Thanks for joining {brand}. Happy shopping!',
-    ORDER_CONFIRMATION: 'Your order #{orderNumber} is confirmed. Total: ₹{total}.',
+    ORDER_CONFIRMATION: 'Your order #{orderNumber} is confirmed. Total: ₹{total}.{supportNote}',
     VENDOR_NEW_ORDER: 'You have a new order #{orderNumber}. Subtotal: ₹{subtotal}.',
     PAYMENT_RECEIPT: 'We received payment for order #{orderNumber}. Amount: ₹{total}.',
     PAYMENT_FAILED:
@@ -181,7 +183,7 @@ export const EMAIL_COPY = {
       'We received your vendor application for {businessName}. We will review it shortly.',
     VENDOR_APPROVED: 'Congratulations — {businessName} is approved. You can start listing products.',
     VENDOR_REJECTED: 'Your vendor application for {businessName} was not approved. Reason: {reason}',
-    VENDOR_SUSPENDED: 'Your vendor account {businessName} has been suspended. Reason: {reason}. You cannot sign in while it is suspended, and our team looks after orders already placed. Reply to support if you think this is a mistake.',
+    VENDOR_SUSPENDED: 'Your vendor account {businessName} has been suspended. Reason: {reason}.{untilSuffix} You cannot sign in while it is suspended, and our team looks after orders already placed. Reply to support if you think this is a mistake.',
     PRODUCT_APPROVED: 'Your product "{productName}" was approved. {availability}',
     PRODUCT_REJECTED: 'Your product "{productName}" was rejected. Note: {reason}',
     PRODUCT_LISTED_BY_PLATFORM: 'Our team created a draft listing for "{productName}" on your behalf. Review it on your products page; nothing is published until it is submitted and approved.',
@@ -222,8 +224,9 @@ export const EMAIL_COPY = {
     ADMIN_BROADCAST: '{message}',
     PASSWORD_CHANGED: 'The password on your account was just changed. If you made this change, no action is needed.',
     NEW_DEVICE_LOGIN: 'We noticed a sign-in to your account from a device we have not seen before.',
-    ACCOUNT_DEACTIVATED: 'Your account has been deactivated{reasonSuffix}. You will not be able to sign in until it is reactivated.',
+    ACCOUNT_DEACTIVATED: 'Your account has been deactivated{reasonSuffix}.{untilSuffix} You will not be able to sign in until it is reactivated.',
     ACCOUNT_REACTIVATED: 'Good news — your account has been reactivated and you can sign in again.',
+    ...ADMIN_CONTROL_BODIES,
     NEWSLETTER_CONFIRM: 'Please confirm your email address to start receiving offers, new arrivals and shopping ideas from {brand}.',
     NEWSLETTER_WELCOME: 'Thanks for confirming. You will now hear from us about new arrivals, offers and the best of {brand}.',
     NEWSLETTER_UNSUBSCRIBED: 'You will no longer receive marketing email from {brand}. Order and account emails will continue.',

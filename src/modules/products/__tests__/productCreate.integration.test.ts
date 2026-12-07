@@ -59,7 +59,7 @@ describe('creating and changing products over HTTP', { skip: SKIP_ON_DEV_DB }, (
 
   it('changing a user answers with the new values (E2)', async () => {
     const target = await world.createActor('CUSTOMER');
-    const reply = await world.call('PATCH', `/users/${target.id}/status`, world.admin, { status: 'BLOCKED' });
+    const reply = await world.call('PATCH', `/users/${target.id}/status`, world.admin, { status: 'BLOCKED', reason: 'Blocked in a test to check the answer' });
     assert.equal(reply.status, 200, reply.text);
     assert.equal(reply.data.status, 'BLOCKED');
   });

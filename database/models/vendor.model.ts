@@ -30,6 +30,13 @@ export class Vendor extends Model<InferAttributes<Vendor>, InferCreationAttribut
   declare status: VendorStatus;
   declare rejectionReason: string | null;
   declare suspensionReason: string | null;
+  /** A timed suspension ends by itself on this date; null means until an admin lifts it. */
+  declare suspendedUntil: CreationOptional<Date | null>;
+  /** Restrict mode: the store keeps selling what it has, but cannot list anything new. */
+  declare restrictedAt: CreationOptional<Date | null>;
+  declare restrictedReason: CreationOptional<string | null>;
+  declare restrictedBy: CreationOptional<string | null>;
+  declare anonymizedAt: CreationOptional<Date | null>;
   /** Per-vendor override of the platform default commission %; null follows the platform default. */
   declare commissionRate: CreationOptional<number | null>;
   declare performanceScore: CreationOptional<number>;
@@ -86,6 +93,11 @@ export const initVendorModel = (sequelize: Sequelize) => {
       },
       rejectionReason: { type: DataTypes.TEXT, allowNull: true },
       suspensionReason: { type: DataTypes.TEXT, allowNull: true },
+      suspendedUntil: { type: DataTypes.DATE, allowNull: true },
+      restrictedAt: { type: DataTypes.DATE, allowNull: true },
+      restrictedReason: { type: DataTypes.TEXT, allowNull: true },
+      restrictedBy: { type: DataTypes.UUID, allowNull: true },
+      anonymizedAt: { type: DataTypes.DATE, allowNull: true },
       commissionRate: { type: DataTypes.DECIMAL(5, 2), allowNull: true, defaultValue: null },
       performanceScore: { type: DataTypes.DECIMAL(5, 2), defaultValue: 0 },
       returnShippingFee: { type: DataTypes.DECIMAL(10, 2), allowNull: true },

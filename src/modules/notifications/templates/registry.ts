@@ -43,6 +43,7 @@ function greeting(data: EmailTemplateData): string {
 const OPTIONAL_VARS = new Set([
   'trackingSuffix', 'businessNameSuffix', 'reason', 'reasonSuffix', 'orderSuffix', 'messageSuffix',
   'expiresSuffix', 'nextStep', 'progressSuffix', 'replyWindow', 'message',
+  'untilSuffix', 'supportNote', 'noteSuffix',
 ]);
 
 /**

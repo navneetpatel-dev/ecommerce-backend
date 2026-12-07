@@ -1,0 +1,133 @@
+import { z } from 'zod';
+import { sequelize } from '@database/models';
+import { Address } from '@database/models/address.model';
+import { User } from '@database/models/user.model';
+import { NotFoundError, ValidationError } from '@core/errors';
+import { optionalPhoneSchema } from '@core/validation/phone';
+import { logAudit } from '@modules/audit/audit.service';
+import { changesOf } from '@modules/audit/auditDiff';
+import { assertCustomerVisible, assertNotSuperAdmin } from './adminTarget';
+import { adminReason } from './userControls.dto';
+
+export const AddressParamsSchema = z.object({ id: z.string().uuid(), addressId: z.string().uuid() }).strict();
+
+const EDITABLE = ['line1', 'line2', 'city', 'state', 'pincode', 'recipientName', 'recipientPhone', 'deliveryInstructions'] as const;
+
+export const EditAddressSchema = z
+  .object({
+    line1: z.string().trim().min(1).max(255).optional(),
+    line2: z.string().trim().max(255).nullable().optional(),
+    city: z.string().trim().min(1).max(100).optional(),
+    state: z.string().trim().min(1).max(100).optional(),
+    pincode: z.string().trim().regex(/^\d{6}$/, 'A pincode has 6 digits').optional(),
+    recipientName: z.string().trim().max(120).nullable().optional(),
+    recipientPhone: optionalPhoneSchema.optional().nullable(),
+    deliveryInstructions: z.string().trim().max(500).nullable().optional(),
+    reason: adminReason,
+  })
+  .strict()
+  .refine((value) => EDITABLE.some((key) => value[key] !== undefined), { message: 'Change at least one detail' });
+export const BlacklistAddressSchema = z.object({ reason: adminReason }).strict();
+export const VerifyAddressSchema = z.object({ reason: adminReason.optional() }).strict();
+
+export type EditAddressRequest = z.infer<typeof EditAddressSchema>;
+type Actor = { id: string };
+
+export type AdminAddress = {
+  id: string;
+  line1: string;
+  line2: string | null;
+  city: string;
+  state: string;
+  pincode: string;
+  country: string;
+  recipientName: string | null;
+  recipientPhone: string | null;
+  deliveryInstructions: string | null;
+  isDefault: boolean;
+  verifiedAt: Date | null;
+  blacklistedAt: Date | null;
+  blacklistedReason: string | null;
+};
+
+const view = (a: Address): AdminAddress => ({
+  id: a.id,
+  line1: a.line1,
+  line2: a.line2,
+  city: a.city,
+  state: a.state,
+  pincode: a.pincode,
+  country: a.country,
+  recipientName: a.recipientName ?? null,
+  recipientPhone: a.recipientPhone ?? null,
+  deliveryInstructions: a.deliveryInstructions ?? null,
+  isDefault: Boolean(a.isDefault),
+  verifiedAt: a.verifiedAt ?? null,
+  blacklistedAt: a.blacklistedAt ?? null,
+  blacklistedReason: a.blacklistedReason ?? null,
+});
+
+export async function listCustomerAddresses(userId: string): Promise<AdminAddress[]> {
+  if (!(await User.findByPk(userId, { attributes: ['id'] }))) throw new NotFoundError('User');
+  await assertCustomerVisible(userId);
+  return (await Address.findAll({ where: { userId }, order: [['isDefault', 'DESC'], ['createdAt', 'ASC']] })).map(view);
+}
+
+async function lockAddress(userId: string, addressId: string, t: import('sequelize').Transaction): Promise<Address> {
+  await assertNotSuperAdmin(userId, t);
+  const address = await Address.findOne({ where: { id: addressId, userId }, transaction: t, lock: t.LOCK.UPDATE });
+  if (!address) throw new NotFoundError('Address');
+  return address;
+}
+
+const audit = (actor: Actor, action: string, userId: string, addressId: string, extra: Record<string, unknown>, t: import('sequelize').Transaction) =>
+  logAudit({ actorId: actor.id, action, entityType: 'Address', entityId: addressId, metadata: { userId, ...extra }, transaction: t });
+
+/** Corrects a saved address. Any change takes the "verified" mark off, since what was checked is no longer what is saved. */
+export async function editCustomerAddress(userId: string, addressId: string, data: EditAddressRequest, actor: Actor): Promise<AdminAddress> {
+  return sequelize.transaction(async (t) => {
+    const address = await lockAddress(userId, addressId, t);
+    const { reason, ...patch } = data;
+    const before = view(address) as unknown as Record<string, unknown>;
+    await address.update({ ...patch, verifiedAt: null, verifiedBy: null, updatedBy: actor.id }, { transaction: t });
+    const after = view(address) as unknown as Record<string, unknown>;
+    await audit(actor, 'ADDRESS_EDITED_BY_ADMIN', userId, addressId, { reason, ...changesOf(before, after, EDITABLE) }, t);
+    return view(address);
+  });
+}
+
+export async function verifyCustomerAddress(userId: string, addressId: string, actor: Actor): Promise<AdminAddress> {
+  return sequelize.transaction(async (t) => {
+    const address = await lockAddress(userId, addressId, t);
+    if (address.blacklistedAt) throw new ValidationError('Take this address off the blacklist before verifying it');
+    await address.update({ verifiedAt: new Date(), verifiedBy: actor.id }, { transaction: t });
+    await audit(actor, 'ADDRESS_VERIFIED', userId, addressId, { before: { verified: false }, after: { verified: true } }, t);
+    return view(address);
+  });
+}
+
+/** A blacklisted address can no longer be delivered to: checkout refuses it. The customer is not told why. */
+export async function blacklistCustomerAddress(userId: string, addressId: string, reason: string, actor: Actor): Promise<AdminAddress> {
+  return sequelize.transaction(async (t) => {
+    const address = await lockAddress(userId, addressId, t);
+    if (address.blacklistedAt) throw new ValidationError('This address is already blacklisted');
+    await address.update({ blacklistedAt: new Date(), blacklistedReason: reason, blacklistedBy: actor.id, verifiedAt: null, verifiedBy: null }, { transaction: t });
+    await audit(actor, 'ADDRESS_BLACKLISTED', userId, addressId, { reason, before: { blacklisted: false }, after: { blacklisted: true } }, t);
+    return view(address);
+  });
+}
+
+export async function unblacklistCustomerAddress(userId: string, addressId: string, actor: Actor): Promise<AdminAddress> {
+  return sequelize.transaction(async (t) => {
+    const address = await lockAddress(userId, addressId, t);
+    if (!address.blacklistedAt) throw new ValidationError('This address is not blacklisted');
+    await address.update({ blacklistedAt: null, blacklistedReason: null, blacklistedBy: null }, { transaction: t });
+    await audit(actor, 'ADDRESS_UNBLACKLISTED', userId, addressId, { before: { blacklisted: true }, after: { blacklisted: false } }, t);
+    return view(address);
+  });
+}
+
+/** Checkout calls this on the address it is about to ship to. The message never says why. */
+export function assertAddressDeliverable(address: Pick<Address, 'blacklistedAt'>): void {
+  if (address.blacklistedAt) throw new ValidationError({ shippingAddressId: ['We cannot deliver to this address. Please choose another one.'] });
+}
