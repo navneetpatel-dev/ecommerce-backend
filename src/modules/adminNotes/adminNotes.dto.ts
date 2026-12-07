@@ -3,7 +3,11 @@ import { pageLimitQuerySchema } from '@core/http/pagination';
 
 export const NOTE_MAX_LENGTH = 2000;
 
-const noteBody = z.string().trim().min(1, 'Write a note').max(NOTE_MAX_LENGTH);
+const noteBody = z
+  .string()
+  .trim()
+  .min(1, 'Write a note')
+  .max(NOTE_MAX_LENGTH, `Note cannot exceed ${NOTE_MAX_LENGTH} characters`);
 
 export const CreateNoteSchema = z.object({ body: noteBody, pinned: z.boolean().optional() }).strict();
 

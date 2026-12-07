@@ -10,8 +10,16 @@ import { findVendorOwnerUserId } from '@modules/notifications/orderNotifications
 
 export const AdminMessageSchema = z
   .object({
-    subject: z.string().trim().min(3, 'Write a subject').max(120),
-    message: z.string().trim().min(10, 'Write at least a sentence').max(2000),
+    subject: z
+      .string()
+      .trim()
+      .min(3, 'Write a subject of at least 3 characters')
+      .max(120, 'Subject cannot exceed 120 characters'),
+    message: z
+      .string()
+      .trim()
+      .min(10, 'Write at least 10 characters')
+      .max(2000, 'Message cannot exceed 2000 characters'),
     /** Where it goes: the person's inbox, their in-app notifications, or both. */
     channels: z.array(z.enum(['EMAIL', 'IN_APP'])).min(1).max(2).default(['EMAIL', 'IN_APP']),
   })

@@ -33,7 +33,10 @@ export const RegisterVendorSchema = z.object({
   gstNumber: optionalGstin,
   state: z.string().trim().min(2).max(100).optional(),
   bankDetails: CompleteBankDetailsSchema,
-  description: z.string().optional(),
+  description: z
+    .string()
+    .max(2000, 'Description cannot exceed 2000 characters')
+    .optional(),
   /** Optional soft-check fields (not stored separately; mirrored into bankDetails when present). */
   panHolderName: z.string().optional(),
   bankAccountHolderName: z.string().optional(),
@@ -47,7 +50,12 @@ export const SignupVendorSchema = RegisterVendorSchema.extend({
 export type SignupVendorRequest = z.infer<typeof SignupVendorSchema>;
 
 export const UpdateVendorSchema = z.object({
-  businessName: z.string().trim().min(1).max(255).optional(),
+  businessName: z
+    .string()
+    .trim()
+    .min(1, 'Business name is required')
+    .max(255, 'Business name cannot exceed 255 characters')
+    .optional(),
   entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES).optional(),
   categoryIds: z.array(z.string().uuid()).min(1).optional(),
   gstNumber: optionalGstin,
@@ -56,7 +64,10 @@ export const UpdateVendorSchema = z.object({
   city: z.string().max(100).optional().nullable(),
   pincode: optionalPincode.nullable(),
   bankDetails: z.record(z.string(), z.unknown()).optional(),
-  description: z.string().optional(),
+  description: z
+    .string()
+    .max(2000, 'Description cannot exceed 2000 characters')
+    .optional(),
   logoUrl: z.string().url().optional(),
   bannerUrl: z.string().url().optional(),
   /** Optional override of platform returnShippingFee (rupees). Null clears override. */

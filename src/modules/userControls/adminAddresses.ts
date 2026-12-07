@@ -15,14 +15,44 @@ const EDITABLE = ['line1', 'line2', 'city', 'state', 'pincode', 'recipientName',
 
 export const EditAddressSchema = z
   .object({
-    line1: z.string().trim().min(1).max(255).optional(),
-    line2: z.string().trim().max(255).nullable().optional(),
-    city: z.string().trim().min(1).max(100).optional(),
-    state: z.string().trim().min(1).max(100).optional(),
+    line1: z
+      .string()
+      .trim()
+      .min(1, 'Address line 1 is required')
+      .max(255, 'Address line 1 cannot exceed 255 characters')
+      .optional(),
+    line2: z
+      .string()
+      .trim()
+      .max(255, 'Address line 2 cannot exceed 255 characters')
+      .nullable()
+      .optional(),
+    city: z
+      .string()
+      .trim()
+      .min(1, 'City is required')
+      .max(100, 'City cannot exceed 100 characters')
+      .optional(),
+    state: z
+      .string()
+      .trim()
+      .min(1, 'State is required')
+      .max(100, 'State cannot exceed 100 characters')
+      .optional(),
     pincode: z.string().trim().regex(/^\d{6}$/, 'A pincode has 6 digits').optional(),
-    recipientName: z.string().trim().max(120).nullable().optional(),
+    recipientName: z
+      .string()
+      .trim()
+      .max(120, 'Recipient name cannot exceed 120 characters')
+      .nullable()
+      .optional(),
     recipientPhone: optionalPhoneSchema.optional().nullable(),
-    deliveryInstructions: z.string().trim().max(500).nullable().optional(),
+    deliveryInstructions: z
+      .string()
+      .trim()
+      .max(500, 'Delivery instructions cannot exceed 500 characters')
+      .nullable()
+      .optional(),
     reason: adminReason,
   })
   .strict()

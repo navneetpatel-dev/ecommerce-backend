@@ -15,9 +15,20 @@ const reason = z.string().trim().min(10, 'Give a reason of at least 10 character
 
 export const AdminProfileSchema = z
   .object({
-    name: z.string().trim().min(1).max(120).optional(),
+    name: z
+      .string()
+      .trim()
+      .min(1, 'Name is required')
+      .max(120, 'Name cannot exceed 120 characters')
+      .optional(),
     phone: optionalPhoneSchema.optional().nullable(),
-    email: z.string().trim().max(255).email().toLowerCase().optional(),
+    email: z
+      .string()
+      .trim()
+      .max(255, 'Email cannot exceed 255 characters')
+      .email('Enter a valid email address')
+      .toLowerCase()
+      .optional(),
     reason,
   })
   .strict()
