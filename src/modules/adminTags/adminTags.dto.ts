@@ -25,7 +25,7 @@ export const ReplaceTagsSchema = z
 export const TagSuggestionsQuerySchema = z
   .object({
     entityType: z.enum(['user', 'vendor']).transform((kind) => (kind === 'user' ? ('USER' as const) : ('VENDOR' as const))),
-    q: z.string().trim().max(30).optional(),
+    q: z.string().trim().max(30, 'Tag query must be at most 30 characters').optional(),
   })
   .strict();
 

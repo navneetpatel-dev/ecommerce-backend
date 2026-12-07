@@ -33,9 +33,9 @@ export const StockHistoryQuerySchema = pageLimitQuerySchema;
 
 export const CreateStockAlertSchema = z.object({
   variantId: z.string().uuid(),
-  guestEmail: z.string().email().optional(),
+  guestEmail: z.string().trim().max(255, 'Email address must be at most 255 characters').email('Enter a valid email address').optional(),
 });
 
 export type CreateStockAlertRequest = z.infer<typeof CreateStockAlertSchema>;
 
-export const CancelStockAlertSchema = z.object({ token: z.string().min(1).max(2000) });
+export const CancelStockAlertSchema = z.object({ token: z.string().trim().min(1).max(2000) });

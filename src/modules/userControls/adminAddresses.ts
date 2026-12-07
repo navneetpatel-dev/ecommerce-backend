@@ -43,7 +43,8 @@ export const EditAddressSchema = z
     recipientName: z
       .string()
       .trim()
-      .max(120, 'Recipient name cannot exceed 120 characters')
+      .min(1, 'Recipient name is required')
+      .max(100, 'Recipient name must be at most 100 characters')
       .nullable()
       .optional(),
     recipientPhone: optionalPhoneSchema.optional().nullable(),

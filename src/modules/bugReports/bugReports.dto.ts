@@ -10,7 +10,7 @@ import {
 import { keysetQuerySchema } from '@core/http/keysetPagination';
 
 const AttachmentSchema = z.object({
-  url: z.string().url(),
+  url: z.string().trim().max(2048).url(),
   type: z.enum(BUG_ATTACHMENT_TYPE_VALUES),
   durationSeconds: z.number().int().positive().nullable().optional(),
 });
@@ -59,7 +59,7 @@ export const BugCommentSchema = z.object({
 });
 
 export const AdminBugListQuerySchema = keysetQuerySchema.extend({
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(120).optional(),
   status: z.enum(BUG_REPORT_STATUS_VALUES).optional(),
   severity: z.enum(BUG_REPORT_SEVERITY_VALUES).optional(),
   affectedModule: z.enum(BUG_AFFECTED_MODULE_VALUES).optional(),
@@ -68,7 +68,7 @@ export const AdminBugListQuerySchema = keysetQuerySchema.extend({
 
 /** Reporter list — status/severity filters only (no admin-only fields). */
 export const MineBugListQuerySchema = keysetQuerySchema.extend({
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(120).optional(),
   status: z.enum(BUG_REPORT_STATUS_VALUES).optional(),
   severity: z.enum(BUG_REPORT_SEVERITY_VALUES).optional(),
 });

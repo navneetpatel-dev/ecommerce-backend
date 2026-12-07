@@ -6,7 +6,8 @@ const ACCOUNT_NUMBER = /^\d{9,18}$/;
 /** 4 letters, a zero, then 6 letters or digits. */
 const IFSC = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
-const optionalText = (max: number) => z.string().trim().max(max).optional();
+const optionalText = (label: string, max: number) =>
+  z.string().trim().max(max, `${label} must be at most ${max} characters`).optional();
 
 /**
  * Shape of the bank account a payout is sent to. Only enforced when the details actually
@@ -15,8 +16,8 @@ const optionalText = (max: number) => z.string().trim().max(max).optional();
  */
 export const BankDetailsSchema = z
   .object({
-    accountHolderName: optionalText(120),
-    bankName: optionalText(120),
+    accountHolderName: optionalText('Account holder name', 120),
+    bankName: optionalText('Bank name', 120),
     accountNumber: z.string().trim().regex(ACCOUNT_NUMBER, 'Account number must be 9 to 18 digits').optional(),
     ifscCode: z
       .string()
@@ -29,8 +30,16 @@ export const BankDetailsSchema = z
 
 /** New stores and explicit account replacement require a complete payout account. */
 export const CompleteBankDetailsSchema = BankDetailsSchema.extend({
-  accountHolderName: z.string().trim().min(1).max(120),
-  bankName: z.string().trim().min(1).max(120),
+  accountHolderName: z
+    .string()
+    .trim()
+    .min(1, 'Account holder name is required')
+    .max(120, 'Account holder name must be at most 120 characters'),
+  bankName: z
+    .string()
+    .trim()
+    .min(1, 'Bank name is required')
+    .max(120, 'Bank name must be at most 120 characters'),
   accountNumber: z.string().trim().regex(ACCOUNT_NUMBER, 'Account number must be 9 to 18 digits'),
   ifscCode: z
     .string()

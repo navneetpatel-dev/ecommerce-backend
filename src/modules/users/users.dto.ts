@@ -7,6 +7,7 @@ import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { PINCODE_PATTERN } from '@core/constants/pincode';
 import { optionalPhoneSchema } from '@core/validation/phone';
 import { ERROR_MESSAGES } from '@core/constants/errors';
+import { emailField, optionalTextField, searchField, textField, urlField, uuidField } from '@core/http/textValidation';
 
 const optionalQueryBoolean = z.preprocess(
   (value) => (typeof value === 'boolean' ? String(value) : value),
@@ -17,11 +18,11 @@ const optionalQueryBoolean = z.preprocess(
 );
 
 export const UpdateUserProfileSchema = z.object({
-  name: z.string().min(1).max(120).optional(),
+  name: textField('Name', { max: 120 }).optional(),
   phone: optionalPhoneSchema.optional().nullable(),
   emailMarketingConsent: z.boolean().optional(),
   /** Phase 2 attach — URL from POST /api/uploads (users/avatar). */
-  avatarUrl: z.string().url().optional().nullable(),
+  avatarUrl: urlField('Avatar URL', 255).optional().nullable(),
 });
 
 const ONE_YEAR_MS = 366 * 24 * 60 * 60 * 1000;
@@ -33,7 +34,7 @@ const ONE_YEAR_MS = 366 * 24 * 60 * 60 * 1000;
 export const UpdateUserStatusSchema = z
   .object({
     status: z.enum(USER_STATUS_VALUES),
-    reason: z.string().trim().min(10, 'Give a reason of at least 10 characters').max(500).optional(),
+    reason: textField('Reason', { min: 10, max: 500 }).optional(),
     blockedUntil: z.coerce.date().optional(),
   })
   .strict()
@@ -53,9 +54,9 @@ export const UpdateUserStatusSchema = z
 export const GetUsersQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
-  roleId: z.string().uuid().optional(),
+  roleId: uuidField('role ID').optional(),
   status: z.enum(USER_STATUS_VALUES).optional(),
-  search: z.string().trim().max(120).optional(),
+  search: searchField(120),
   unlinkedOnly: optionalQueryBoolean,
   accountType: z.enum(['unlinked', 'vendor_linked']).optional(),
   emailVerified: optionalQueryBoolean,
@@ -77,23 +78,23 @@ export const GetUsersQuerySchema = z.object({
 
 export const CreateAddressSchema = z.object({
   /** Who receives the parcel; the account holder's name when left out. */
-  recipientName: z.string().trim().min(1).max(100).optional(),
+  recipientName: textField('Recipient name', { max: 100 }).optional(),
   recipientPhone: optionalPhoneSchema.optional(),
-  line1: z.string().min(1).max(255),
-  line2: z.string().max(255).optional().nullable(),
-  city: z.string().min(1).max(100),
-  state: z.string().min(1).max(100),
-  country: z.string().min(1).max(100).default('India'),
+  line1: textField('Address line 1', { max: 255 }),
+  line2: optionalTextField('Address line 2', 255).nullable(),
+  city: textField('City', { max: 100 }),
+  state: textField('State', { max: 100 }),
+  country: textField('Country', { max: 100 }).default('India'),
   pincode: z.string().trim().regex(PINCODE_PATTERN, ERROR_MESSAGES.PINCODE_INVALID),
   gstin: z
     .string()
     .trim()
-    .max(20)
+    .max(20, 'GSTIN must be at most 20 characters')
     .optional()
     .nullable()
     .transform((v) => (v ? v.toUpperCase() : v)),
   isDefault: z.boolean().optional().default(false),
-  deliveryInstructions: z.string().trim().max(500).optional().nullable(),
+  deliveryInstructions: optionalTextField('Delivery instructions', 500).nullable(),
   // Optional device GPS fix. A 6-digit address can be saved when the browser
   // denies or fails geolocation; coordinates are stored when capture succeeds.
   lat: z.number().min(-90).max(90).optional().nullable(),
@@ -104,8 +105,8 @@ export const UpdateAddressSchema = CreateAddressSchema.partial();
 
 export const AdminCreateUserSchema = z
   .object({
-    name: z.string().trim().min(1, 'Name is required').max(120),
-    email: z.string().trim().max(255).email('Valid email is required').toLowerCase(),
+    name: textField('Name', { max: 120 }),
+    email: emailField('Email address').toLowerCase(),
     phone: optionalPhoneSchema.optional().nullable(),
     onboardingMode: z.enum(['INVITE', 'PASSWORD']).default('INVITE'),
     password: newPassword.optional(),
@@ -130,9 +131,9 @@ export const ListAssigneesQuerySchema = z.object({
   permission: z.enum([PERMISSIONS.TICKET_MANAGE, PERMISSIONS.BUG_REPORT_MANAGE]),
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
-  search: z.string().trim().max(120).optional(),
+  search: searchField(120),
   /** When set with TICKET_MANAGE, also include that vendor's account. */
-  vendorId: z.string().uuid().optional(),
+  vendorId: uuidField('vendor ID').optional(),
 });
 
 export type UpdateUserProfileRequest = z.infer<typeof UpdateUserProfileSchema>;

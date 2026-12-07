@@ -14,7 +14,16 @@ import { adminReason } from '@modules/userControls/userControls.dto';
 import { DELETED_USER_NAME, scrubCustomerData } from '@modules/userControls/anonymizeScrub';
 import { assertVendorSettled } from '@modules/userControls/deletionGuards';
 
-export const AnonymizeVendorSchema = z.object({ confirmName: z.string().trim().min(1).max(200), reason: adminReason }).strict();
+export const AnonymizeVendorSchema = z
+  .object({
+    confirmName: z
+      .string()
+      .trim()
+      .min(1, 'Store name is required')
+      .max(200, 'Store name must be at most 200 characters'),
+    reason: adminReason,
+  })
+  .strict();
 export type AnonymizeVendorRequest = z.infer<typeof AnonymizeVendorSchema>;
 
 /** Store names and public addresses are unique, so each erased store keeps a short, meaningless tag of its own. */

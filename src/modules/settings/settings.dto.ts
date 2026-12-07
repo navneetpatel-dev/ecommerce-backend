@@ -26,7 +26,7 @@ const BaseUpdateSettingsSchema = z.object({
   payoutCycle: z.enum(['DAILY', 'WEEKLY', 'BIWEEKLY', 'MONTHLY']),
   freeShippingThreshold: z.number().min(0),
   returnShippingFee: z.number().min(0).default(0),
-  supportEmail: z.string().trim().email(),
+  supportEmail: z.string().trim().max(255).email(),
   supportHours: z.string().trim().min(1).max(200),
   /** Required on admin save so omitted fields cannot silently reset to defaults. */
   ticketReopenWindowDays: z.number().int().positive().max(365),
@@ -45,15 +45,15 @@ const BaseUpdateSettingsSchema = z.object({
   /** Master switch for the automated weekly admin report email digest. */
   scheduledReportsEnabled: z.boolean().default(false),
   /** Report catalog `type` keys (see reports.constants ADMIN_SCHEDULABLE_REPORT_TYPES) to include. */
-  scheduledReportsTypes: z.array(z.string()).default(['reconciliation', 'gmv-sales']),
+  scheduledReportsTypes: z.array(z.string().trim().min(1).max(64)).default(['reconciliation', 'gmv-sales']),
   /** Explicit recipient email addresses (v1: no role-based fan-out). */
-  scheduledReportsRecipients: z.array(z.string().trim().toLowerCase().email()).max(25).default([]),
+  scheduledReportsRecipients: z.array(z.string().trim().max(255).toLowerCase().email()).max(25).default([]),
   /** 0=Sunday..6=Saturday. Checked by the job body against the fixed hourly trigger. */
   scheduledReportsDayOfWeek: z.number().int().min(0).max(6).default(1),
   scheduledReportsHourUtc: z.number().int().min(0).max(23).default(6),
   maintenanceEnabled: z.boolean().default(false),
   maintenanceMessage: z.string().trim().max(500).default(''),
-  maintenanceUntil: z.string().datetime({ offset: true }).nullable().default(null),
+  maintenanceUntil: z.string().trim().datetime({ offset: true }).nullable().default(null),
   welcomeOfferEnabled: z.boolean().default(true),
   welcomeOfferPercent: z.number().min(1).max(100).default(10),
   welcomeOfferMaxDiscount: z.number().min(0).default(200),

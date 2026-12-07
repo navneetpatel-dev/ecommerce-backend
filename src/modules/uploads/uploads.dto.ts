@@ -11,7 +11,7 @@ const UploadFileSchema = z.object({
   /** `data:<mime>;base64,...` — same pattern as the former avatar endpoint. */
   dataUrl: z.string().min(1),
   /** Original client filename — used only for extension hint, never stored in the key. */
-  filename: z.string().min(1).max(255).optional(),
+  filename: z.string().trim().min(1).max(255).optional(),
 });
 
 export const UploadSingleSchema = z.object({
@@ -31,8 +31,8 @@ export const UploadBulkSchema = z.object({
 });
 
 export const PresignFileSchema = z.object({
-  filename: z.string().min(1).max(255),
-  contentType: z.string().min(1).max(128),
+  filename: z.string().trim().min(1).max(255),
+  contentType: z.string().trim().min(1).max(128),
   /** Exact byte length of the body that will be PUT — signed into the URL. */
   contentLength: z.number().int().positive(),
 });
@@ -42,8 +42,8 @@ export const PresignSingleSchema = z.object({
   /** Every uploadable entity has a UUID id; drafts use crypto.randomUUID() on the client. */
   entityId: z.string().uuid(),
   purpose: z.enum(S3_PURPOSE_VALUES),
-  filename: z.string().min(1).max(255),
-  contentType: z.string().min(1).max(128),
+  filename: z.string().trim().min(1).max(255),
+  contentType: z.string().trim().min(1).max(128),
   /** Exact byte length of the body that will be PUT — signed into the URL. */
   contentLength: z.number().int().positive(),
 });
@@ -65,7 +65,7 @@ export const PresignBulkSchema = z
 
 /** A direct-to-S3 upload to check after the client's PUT: the `key` presign returned. */
 export const VerifyUploadSchema = z.object({
-  key: z.string().min(1).max(512),
+  key: z.string().trim().min(1).max(512),
 });
 
 export type UploadSingleRequest = z.infer<typeof UploadSingleSchema>;

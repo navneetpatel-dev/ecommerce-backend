@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { PAYOUT_STATUS_VALUES } from '@core/constants/statuses';
 import { pageLimitQuerySchema } from '@core/http/pagination';
 import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
+import { optionalTextField, searchField, textField, urlField, uuidField } from '@core/http/textValidation';
 
 export const PAYOUT_PAYMENT_METHOD_VALUES = [
   'NEFT',
@@ -15,21 +16,21 @@ export const PAYOUT_PAYMENT_METHOD_VALUES = [
 
 export const MarkPayoutPaidSchema = z.object({
   paymentMethod: z.enum(PAYOUT_PAYMENT_METHOD_VALUES),
-  paymentReferenceNumber: z.string().trim().min(1).max(120),
+  paymentReferenceNumber: textField('Payment reference number', { max: 120 }),
   paidAt: z.coerce.date().max(new Date(), 'Paid date cannot be in the future').optional(),
-  proofOfPaymentUrl: z.string().url().optional(),
-  remarks: z.string().trim().max(2000).optional(),
+  proofOfPaymentUrl: urlField('Proof of payment URL', 255).optional(),
+  remarks: optionalTextField('Remarks', 2000),
 });
 
 export const MarkPayoutFailedSchema = z.object({
-  reason: z.string().trim().min(1).max(2000),
+  reason: textField('Reason', { max: 2000 }),
 });
 
 export const PayoutListQuerySchema = pageLimitQuerySchema.extend({
-  search: z.string().trim().max(120).optional(),
+  search: searchField(120),
   status: z.enum(PAYOUT_STATUS_VALUES).optional(),
   paymentMethod: z.enum(PAYOUT_PAYMENT_METHOD_VALUES).optional(),
-  vendorId: z.string().uuid().optional(),
+  vendorId: uuidField('vendor ID').optional(),
   from: z.coerce
     .date()
     .optional()

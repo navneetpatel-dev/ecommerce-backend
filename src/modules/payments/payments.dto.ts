@@ -2,12 +2,12 @@ import { z } from 'zod';
 
 export const VerifyPaymentSchema = z
   .object({
-    razorpay_order_id: z.string().min(1).optional(),
-    razorpay_payment_id: z.string().min(1).optional(),
-    razorpay_signature: z.string().min(1).optional(),
-    razorpayOrderId: z.string().min(1).optional(),
-    razorpayPaymentId: z.string().min(1).optional(),
-    razorpaySignature: z.string().min(1).optional(),
+    razorpay_order_id: z.string().trim().min(1).max(255).optional(),
+    razorpay_payment_id: z.string().trim().min(1).max(255).optional(),
+    razorpay_signature: z.string().trim().min(1).max(255).optional(),
+    razorpayOrderId: z.string().trim().min(1).max(255).optional(),
+    razorpayPaymentId: z.string().trim().min(1).max(255).optional(),
+    razorpaySignature: z.string().trim().min(1).max(255).optional(),
   })
   .transform((body) => {
     const razorpayOrderId = body.razorpay_order_id ?? body.razorpayOrderId;

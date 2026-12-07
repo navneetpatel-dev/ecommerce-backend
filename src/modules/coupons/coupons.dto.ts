@@ -23,7 +23,7 @@ const ExcludedItemsSchema = z
 const UserRestrictionSchema = z
   .object({
     type: z.enum(['all', 'firstOrder', 'specific', 'segment']),
-    value: z.union([z.string(), z.array(z.string())]).optional(),
+    value: z.union([z.string().trim().max(120), z.array(z.string().trim().max(120)).max(500)]).optional(),
   })
   .optional();
 
@@ -61,11 +61,15 @@ const couponObjectSchema = z.object({
   usageLimitPerUser: z.number().int().positive().optional().nullable(),
   startDate: z
     .string()
+    .trim()
     .min(1, 'Start date is required')
+    .max(64, 'Start date is invalid')
     .refine((v) => !Number.isNaN(Date.parse(v)), 'Start date is invalid'),
   endDate: z
     .string()
+    .trim()
     .min(1, 'End date is required')
+    .max(64, 'End date is invalid')
     .refine((v) => !Number.isNaN(Date.parse(v)), 'End date is invalid'),
   stackable: z.boolean().optional(),
   priority: z.number().int().optional(),
@@ -92,12 +96,12 @@ export function assertValidCouponShape(data: CouponShape, opts: { endMustBeFutur
 }
 
 export const ApplyCouponSchema = z.object({
-  code: z.string().trim().min(1, 'Code is required'),
+  code: z.string().trim().min(1, 'Code is required').max(64, 'Code must be 64 characters or fewer'),
 });
 
 /** DELETE /coupons/remove?code=XYZ — omit `code` to clear the entire stack. */
 export const RemoveCouponQuerySchema = z.object({
-  code: z.string().trim().min(1).optional(),
+  code: z.string().trim().min(1, 'Code is required').max(64, 'Code must be 64 characters or fewer').optional(),
 });
 
 export const StatusSchema = z

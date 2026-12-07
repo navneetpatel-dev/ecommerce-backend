@@ -30,7 +30,7 @@ function toVendorIdList(value: string | string[]): string[] {
 
 export const GetServiceabilitySchema = z.object({
   pincode: z.string().trim().regex(PINCODE_PATTERN, ERROR_MESSAGES.PINCODE_INVALID),
-  state: z.string().trim().optional(),
+  state: z.string().trim().max(100).optional(),
   vendorIds: z
     .union([z.string(), z.array(z.string())])
     .optional()
@@ -39,15 +39,15 @@ export const GetServiceabilitySchema = z.object({
 });
 
 export const CreateZoneSchema = z.object({
-  name: z.string().min(1),
-  states: z.array(z.string()).optional(),
-  pincodePrefixes: z.array(z.string()).optional(),
+  name: z.string().trim().min(1, 'Zone name is required').max(120, 'Zone name must be at most 120 characters'),
+  states: z.array(z.string().trim().min(1).max(100)).optional(),
+  pincodePrefixes: z.array(z.string().trim().min(1).max(12)).optional(),
 });
 
 export const UpdateZoneSchema = z.object({
-  name: z.string().min(1).optional(),
-  states: z.array(z.string()).optional(),
-  pincodePrefixes: z.array(z.string()).optional(),
+  name: z.string().trim().min(1, 'Zone name is required').max(120, 'Zone name must be at most 120 characters').optional(),
+  states: z.array(z.string().trim().min(1).max(100)).optional(),
+  pincodePrefixes: z.array(z.string().trim().min(1).max(12)).optional(),
 });
 
 export const CreateRateSchema = z.object({
@@ -68,7 +68,7 @@ export const UpdateRateSchema = CreateRateSchema.partial().extend({
 
 export { RescheduleDeliverySchema } from './redeliverySlot';
 
-export const ConfirmRedeliverySchema = z.object({ slot: z.string().min(1).max(64) });
+export const ConfirmRedeliverySchema = z.object({ slot: z.string().trim().min(1).max(64) });
 
 /** Statuses an admin can move a shipment to by hand (`adminShipmentStatusService.updateStatus`). */
 export const ADMIN_SHIPMENT_STATUSES = [
@@ -91,8 +91,8 @@ export const AdminShipmentStatusSchema = z
   .strict();
 
 export const WebhookPayloadSchema = z.object({
-  trackingNumber: z.string().min(1),
-  status: z.string().min(1),
+  trackingNumber: z.string().trim().min(1).max(120),
+  status: z.string().trim().min(1).max(64),
   codCollectedAmount: z.number().nonnegative().optional(),
 });
 

@@ -10,16 +10,16 @@ export const CreateCheckoutSchema = z
   .object({
     shippingAddressId: z.string().uuid().optional(),
     addressId: z.string().uuid().optional(),
-    couponCode: z.string().optional().nullable(),
-    couponCodes: z.array(z.string()).optional(),
+    couponCode: z.string().trim().max(64).optional().nullable(),
+    couponCodes: z.array(z.string().trim().min(1).max(64)).optional(),
     paymentMethod: PaymentMethodInput.default('RAZORPAY'),
     walletAmountToUse: z.coerce.number().min(0).optional().default(0),
-    shippingMethodByVendor: z.record(z.string(), z.string()).optional(),
+    shippingMethodByVendor: z.record(z.string().trim().max(64), z.string().trim().max(64)).optional(),
     giftWrap: z.boolean().optional().default(false),
     giftMessage: z.string().trim().max(500).optional(),
     /** The grand total the customer saw on the last quote (see assertExpectedGrandTotal). */
     expectedGrandTotal: z.coerce.number().min(0).optional(),
-    quoteRevision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+    quoteRevision: z.string().trim().regex(/^[a-f0-9]{64}$/).optional(),
   })
   .transform((body) => {
     const shippingAddressId = body.shippingAddressId ?? body.addressId;
@@ -45,10 +45,10 @@ export const CheckoutQuoteSchema = z
   .object({
     shippingAddressId: z.string().uuid().optional(),
     addressId: z.string().uuid().optional(),
-    couponCode: z.string().optional().nullable(),
-    couponCodes: z.array(z.string()).optional(),
+    couponCode: z.string().trim().max(64).optional().nullable(),
+    couponCodes: z.array(z.string().trim().min(1).max(64)).optional(),
     walletAmountToUse: z.coerce.number().min(0).optional().default(0),
-    shippingMethodByVendor: z.record(z.string(), z.string()).optional(),
+    shippingMethodByVendor: z.record(z.string().trim().max(64), z.string().trim().max(64)).optional(),
     giftWrap: z.boolean().optional().default(false),
     giftMessage: z.string().trim().max(500).optional(),
     /** The method the customer picked, so offers limited to a payment method can show. */

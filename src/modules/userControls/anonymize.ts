@@ -17,8 +17,17 @@ import { DELETED_USER_NAME, scrubCustomerData } from './anonymizeScrub';
 
 export const AnonymizeSchema = z
   .object({
-    confirmEmail: z.string().trim().toLowerCase().email(),
-    reason: z.string().trim().min(10, 'Give a reason of at least 10 characters').max(500),
+    confirmEmail: z
+      .string()
+      .trim()
+      .max(255, 'Email address must be at most 255 characters')
+      .toLowerCase()
+      .email('Enter a valid email address'),
+    reason: z
+      .string()
+      .trim()
+      .min(10, 'Give a reason of at least 10 characters')
+      .max(500, 'Reason must be at most 500 characters'),
   })
   .strict();
 export type AnonymizeRequest = z.infer<typeof AnonymizeSchema>;

@@ -3,8 +3,8 @@ import { ORDER_STATUS_VALUES } from '@core/constants/statuses';
 
 export const UpdateSubOrderStatusSchema = z.object({
   status: z.enum(ORDER_STATUS_VALUES),
-  trackingId: z.string().optional(),
-  cancellationReason: z.string().trim().max(500).optional(),
+  trackingId: z.string().trim().min(1, 'Tracking ID is required').max(120, 'Tracking ID must be at most 120 characters').optional(),
+  cancellationReason: z.string().trim().max(500, 'Cancellation reason must be at most 500 characters').optional(),
 });
 
 export type UpdateSubOrderStatusRequest = z.infer<typeof UpdateSubOrderStatusSchema>;
@@ -13,7 +13,7 @@ export const GetSubOrdersQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
   status: z.enum(ORDER_STATUS_VALUES).optional(),
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(120, 'Search query must be at most 120 characters').optional(),
   vendorId: z.string().uuid().optional(),
 });
 

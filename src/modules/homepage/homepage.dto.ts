@@ -55,7 +55,7 @@ const optionalDate = z.preprocess(
 export const CreatePromoBannerSchema = z
   .object({
     title: z.string().trim().min(1).max(PROMO_BANNER_TITLE_MAX_LENGTH),
-    imageUrl: z.string().url(),
+    imageUrl: z.string().trim().max(2048).url(),
     linkType: z.enum(PROMO_BANNER_LINK_TYPE_VALUES),
     linkTargetId: optionalUuid,
     linkUrl: optionalUrl,
@@ -81,7 +81,7 @@ export const CreatePromoBannerSchema = z
 export const UpdatePromoBannerSchema = z
   .object({
     title: z.string().trim().min(1).max(PROMO_BANNER_TITLE_MAX_LENGTH).optional(),
-    imageUrl: z.string().url().optional(),
+    imageUrl: z.string().trim().max(2048).url().optional(),
     linkType: z.enum(PROMO_BANNER_LINK_TYPE_VALUES).optional(),
     linkTargetId: optionalUuid,
     linkUrl: optionalUrl,

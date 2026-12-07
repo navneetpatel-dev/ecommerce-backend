@@ -28,5 +28,5 @@ export function isValidPhoneNumber(value: string): boolean {
 export const optionalPhoneSchema = z
   .string()
   .trim()
-  .max(20)
+  .max(20, 'Phone number must be at most 20 characters')
   .refine((value) => value === '' || isValidPhoneNumber(value), PHONE_INVALID);

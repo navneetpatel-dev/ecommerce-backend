@@ -22,7 +22,7 @@ export const GetOrdersQuerySchema = z.object({
     .date()
     .optional()
     .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(120, 'Search query must be at most 120 characters').optional(),
   /** Admin-only: filter orders belonging to a specific user (e.g. admin user detail page). Ignored for non-admin callers. */
   userId: z.string().uuid().optional(),
 });

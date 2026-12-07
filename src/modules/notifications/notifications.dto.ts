@@ -3,25 +3,25 @@ import { ROLE_VALUES } from '@core/constants/statuses';
 import { hasBroadcastTarget } from './broadcastTarget';
 
 export const ListNotificationLogsQuerySchema = z.object({
-  search: z.string().trim().optional(),
-  type: z.string().trim().min(1).optional(),
+  search: z.string().trim().max(120).optional(),
+  type: z.string().trim().min(1).max(64).optional(),
   channel: z.enum(['EMAIL', 'SMS', 'PUSH']).optional(),
   status: z.enum(['PENDING', 'SENT', 'FAILED', 'BOUNCED', 'COMPLAINED']).optional(),
   errorCategory: z.enum(['TEMPORARY', 'PERMANENT', 'RENDER', 'RECIPIENT', 'CONFIG', 'UNCERTAIN']).optional(),
-  referenceId: z.string().trim().min(1).optional(),
+  referenceId: z.string().trim().min(1).max(128).optional(),
 });
 export type ListNotificationLogsQuery = z.infer<typeof ListNotificationLogsQuerySchema>;
 
 export const BulkResendLogsSchema = z.object({
   ids: z.array(z.string().uuid()).max(500).optional(),
-  referenceId: z.string().trim().min(1).optional(),
-  type: z.string().trim().min(1).optional(),
+  referenceId: z.string().trim().min(1).max(128).optional(),
+  type: z.string().trim().min(1).max(64).optional(),
   errorCategory: z.enum(['TEMPORARY', 'PERMANENT', 'RENDER', 'RECIPIENT', 'CONFIG', 'UNCERTAIN']).optional(),
   includeStuckPending: z.boolean().optional(),
 });
 
 export const ClearSuppressionSchema = z.object({
-  email: z.string().trim().email(),
+  email: z.string().trim().max(255).email(),
 });
 
 const RoleEnum = z.enum(ROLE_VALUES);
@@ -32,7 +32,7 @@ export const BroadcastTargetConfigSchema = z.object({
   role: RoleEnum.optional(),
   roles: z.array(RoleEnum).max(20).optional(),
   userIds: z.array(z.string().uuid()).max(1000).optional(),
-  emails: z.array(z.string().email()).max(1000).optional(),
+  emails: z.array(z.string().trim().max(255).email()).max(1000).optional(),
   userSegment: z
     .object({
       status: z.enum(['ACTIVE', 'BLOCKED', 'ALL']).optional(),
@@ -68,7 +68,7 @@ export const BroadcastNotificationSchema = BroadcastTargetConfigSchema.extend({
   classification: z.enum(['operational', 'marketing']).optional(),
   priority: z.enum(['standard', 'high']).optional(),
   channels: z.array(z.enum(['EMAIL', 'PUSH', 'IN_APP'])).min(1).max(3).optional(),
-  scheduledAt: z.string().datetime().nullable().optional(),
+  scheduledAt: z.string().trim().datetime().nullable().optional(),
 }).refine(hasBroadcastTarget, {
   message: 'Select a role, specific users, or segment to target.',
   path: ['role'],
@@ -84,10 +84,10 @@ export const BroadcastPreviewSchema = z.object({
 });
 
 export const BroadcastRenderPreviewSchema = z.object({
-  subject: z.string().max(200),
-  message: z.string().max(5000),
-  ctaLabel: z.string().max(80).optional(),
-  ctaUrl: z.string().max(500).optional(),
+  subject: z.string().trim().max(200),
+  message: z.string().trim().max(5000),
+  ctaLabel: z.string().trim().max(80).optional(),
+  ctaUrl: z.string().trim().max(500).optional(),
   classification: z.enum(['operational', 'marketing']).optional(),
   theme: z.enum(['light', 'dark']).optional(),
 });

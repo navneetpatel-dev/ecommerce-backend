@@ -3,7 +3,11 @@ import { z } from 'zod';
 export const AdjustWalletSchema = z.object({
   direction: z.enum(['CREDIT', 'DEBIT']),
   amount: z.coerce.number().positive(),
-  reason: z.string().min(3).max(255),
+  reason: z
+    .string()
+    .trim()
+    .min(3, 'Reason must be at least 3 characters')
+    .max(255, 'Reason must be at most 255 characters'),
   pointSource: z.enum(['PURCHASED', 'PROMOTIONAL']).optional(),
 });
 

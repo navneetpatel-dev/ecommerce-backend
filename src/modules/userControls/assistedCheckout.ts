@@ -76,9 +76,9 @@ export const AssistedOrderSchema = z
   .object({
     shippingAddressId: z.string().uuid(),
     payWith: z.enum(['COD', 'WALLET']),
-    couponCode: z.string().trim().max(64).optional(),
+    couponCode: z.string().trim().max(64, 'Coupon code must be at most 64 characters').optional(),
     giftWrap: z.boolean().optional().default(false),
-    giftMessage: z.string().trim().max(500).optional(),
+    giftMessage: z.string().trim().max(500, 'Gift message must be at most 500 characters').optional(),
     /** The total the admin saw on the quote; the order is refused if it moved. */
     expectedGrandTotal: z.coerce.number().min(0).optional(),
     reason: adminReason,

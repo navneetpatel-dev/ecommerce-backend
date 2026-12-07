@@ -12,7 +12,11 @@ export const PurchaseGiftCardSchema = z.object({
       .positive('Amount must be greater than zero')
       .max(500000, 'Maximum gift card amount is ₹500000'),
   ),
-  recipientEmail: z.string().trim().email('Enter a valid recipient email'),
+  recipientEmail: z
+    .string()
+    .trim()
+    .max(255, 'Recipient email must be at most 255 characters')
+    .email('Enter a valid recipient email'),
   recipientName: z
     .string()
     .trim()
@@ -34,12 +38,12 @@ const GiftCardExpirySchema = z.union([
 
 export const VerifyGiftCardPurchaseSchema = z
   .object({
-    razorpay_order_id: z.string().min(1).optional(),
-    razorpay_payment_id: z.string().min(1).optional(),
-    razorpay_signature: z.string().min(1).optional(),
-    razorpayOrderId: z.string().min(1).optional(),
-    razorpayPaymentId: z.string().min(1).optional(),
-    razorpaySignature: z.string().min(1).optional(),
+    razorpay_order_id: z.string().trim().min(1).max(255).optional(),
+    razorpay_payment_id: z.string().trim().min(1).max(255).optional(),
+    razorpay_signature: z.string().trim().min(1).max(255).optional(),
+    razorpayOrderId: z.string().trim().min(1).max(255).optional(),
+    razorpayPaymentId: z.string().trim().min(1).max(255).optional(),
+    razorpaySignature: z.string().trim().min(1).max(255).optional(),
     giftCardId: z.string().uuid().optional(),
   })
   .transform((body) => ({
@@ -96,7 +100,11 @@ export const AdminIssueGiftCardSchema = z.object({
       .positive('Amount must be greater than zero')
       .max(500000, 'Maximum gift card amount is ₹500000'),
   ),
-  recipientEmail: z.string().trim().email('Enter a valid recipient email'),
+  recipientEmail: z
+    .string()
+    .trim()
+    .max(255, 'Recipient email must be at most 255 characters')
+    .email('Enter a valid recipient email'),
   recipientName: z.string().trim().max(120, 'Recipient name must be 120 characters or fewer').optional(),
   message: z.string().trim().max(500, 'Message must be 500 characters or fewer').optional(),
   reason: z.string().trim().min(3, 'Give a reason (at least 3 characters)').max(500),

@@ -3,6 +3,7 @@ import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/
 import { CompleteBankDetailsSchema } from './vendorBankDetails';
 import { optionalGstin, optionalPincode } from '@core/validation/creationFields';
 import { newPassword } from '@core/validation/creationFields';
+import { emailField, optionalTextField, searchField, textField, urlField, uuidField } from '@core/http/textValidation';
 import { z } from 'zod';
 import {
   PAYMENT_METHOD_VALUES,
@@ -24,52 +25,41 @@ const optionalQueryBoolean = z.preprocess(
 );
 
 export const RegisterVendorSchema = z.object({
-  businessName: z.string().trim().min(1).max(255),
+  businessName: textField('Business name', { max: 255 }),
   entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES),
   categoryIds: z
-    .array(z.string().uuid())
-    .min(1)
+    .array(uuidField('category ID'))
+    .min(1, 'Select at least one category')
     .transform((ids) => [...new Set(ids)].sort()),
   gstNumber: optionalGstin,
-  state: z.string().trim().min(2).max(100).optional(),
+  state: textField('State', { min: 2, max: 100 }).optional(),
   bankDetails: CompleteBankDetailsSchema,
-  description: z
-    .string()
-    .max(2000, 'Description cannot exceed 2000 characters')
-    .optional(),
+  description: optionalTextField('Description', 2000),
   /** Optional soft-check fields (not stored separately; mirrored into bankDetails when present). */
-  panHolderName: z.string().optional(),
-  bankAccountHolderName: z.string().optional(),
+  panHolderName: optionalTextField('PAN holder name', 120),
+  bankAccountHolderName: optionalTextField('Account holder name', 120),
 });
 
 export const SignupVendorSchema = RegisterVendorSchema.extend({
-  name: z.string().trim().min(1).max(120),
-  email: z.string().trim().max(255).email().toLowerCase(),
+  name: textField('Name', { max: 120 }),
+  email: emailField('Email address').toLowerCase(),
   password: newPassword,
 });
 export type SignupVendorRequest = z.infer<typeof SignupVendorSchema>;
 
 export const UpdateVendorSchema = z.object({
-  businessName: z
-    .string()
-    .trim()
-    .min(1, 'Business name is required')
-    .max(255, 'Business name cannot exceed 255 characters')
-    .optional(),
+  businessName: textField('Business name', { max: 255 }).optional(),
   entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES).optional(),
-  categoryIds: z.array(z.string().uuid()).min(1).optional(),
+  categoryIds: z.array(uuidField('category ID')).min(1, 'Select at least one category').optional(),
   gstNumber: optionalGstin,
-  state: z.string().trim().min(2).max(100).optional(),
-  addressLine1: z.string().max(255).optional().nullable(),
-  city: z.string().max(100).optional().nullable(),
+  state: textField('State', { min: 2, max: 100 }).optional(),
+  addressLine1: optionalTextField('Address line 1', 255).nullable(),
+  city: optionalTextField('City', 100).nullable(),
   pincode: optionalPincode.nullable(),
   bankDetails: z.record(z.string(), z.unknown()).optional(),
-  description: z
-    .string()
-    .max(2000, 'Description cannot exceed 2000 characters')
-    .optional(),
-  logoUrl: z.string().url().optional(),
-  bannerUrl: z.string().url().optional(),
+  description: optionalTextField('Description', 2000),
+  logoUrl: urlField('Logo URL', 255).optional(),
+  bannerUrl: urlField('Banner URL', 255).optional(),
   /** Optional override of platform returnShippingFee (rupees). Null clears override. */
   returnShippingFee: z.number().min(0).nullable().optional(),
   codEnabled: z.boolean().optional(),
@@ -99,7 +89,7 @@ export const ApproveVendorSchema = z.object({
 });
 
 export const RejectVendorSchema = z.object({
-  reason: z.string().min(1),
+  reason: textField('Reason', { max: 500 }),
 });
 
 const SUSPENSION_MAX_MS = 366 * 24 * 60 * 60 * 1000;
@@ -107,7 +97,7 @@ const SUSPENSION_MAX_MS = 366 * 24 * 60 * 60 * 1000;
 /** A written reason (the store is told it) and an optional end date, up to a year ahead. */
 export const SuspendVendorSchema = z
   .object({
-    reason: z.string().trim().min(10, 'Give a reason of at least 10 characters').max(500),
+    reason: textField('Reason', { min: 10, max: 500 }),
     cancelActiveOrders: z.boolean().optional().default(false),
     suspendedUntil: z.coerce.date().optional(),
   })
@@ -131,7 +121,7 @@ export const GetVendorsQuerySchema = z.object({
   kycVerified: optionalQueryBoolean,
   codEnabled: optionalQueryBoolean,
   payoutFrequency: z.enum(PAYOUT_FREQUENCY_VALUES).optional(),
-  state: z.string().trim().max(100).optional(),
+  state: optionalTextField('State', 100),
   createdFrom: z.coerce
     .date()
     .optional()
@@ -140,30 +130,30 @@ export const GetVendorsQuerySchema = z.object({
     .date()
     .optional()
     .transform((value) => (value ? inclusiveReportTo(value) : undefined)),
-  search: z.string().trim().max(120).optional(),
+  search: searchField(120),
 });
 
 export const VendorDirectoryQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(MAX_PAGE_LIMIT).default(DEFAULT_PAGE_LIMIT),
-  search: z.string().optional(),
+  search: searchField(120),
   /** Look up one approved vendor by id (the picker resolves the name of an already-selected vendor). */
-  id: z.string().uuid().optional(),
+  id: uuidField('vendor ID').optional(),
 });
 
 export const UploadDocumentSchema = z.object({
   type: z.enum(VENDOR_DOCUMENT_TYPE_VALUES),
-  url: z.string().url(),
+  url: urlField('Document URL', 255),
 });
 
 export const RejectDocumentSchema = z.object({
-  reason: z.string().min(1),
+  reason: textField('Reason', { max: 500 }),
 });
 
 export const ResolveDocumentsQuerySchema = z.object({
   entityType: z.enum(VENDOR_ENTITY_TYPE_VALUES),
   categoryIds: z
-    .union([z.string(), z.array(z.string())])
+    .union([z.string().max(2000), z.array(z.string().max(64)).max(50)])
     .optional()
     .transform((value) => {
       if (!value) return [] as string[];
@@ -174,8 +164,8 @@ export const ResolveDocumentsQuerySchema = z.object({
 
 export const AdminCreateVendorOwnerSchema = z
   .object({
-    name: z.string().trim().min(1, 'Owner name is required').max(120),
-    email: z.string().trim().max(255).email('Valid owner email is required').toLowerCase(),
+    name: textField('Owner name', { max: 120 }),
+    email: emailField('Owner email').toLowerCase(),
     phone: optionalPhoneSchema.optional().nullable(),
     onboardingMode: z.enum(['INVITE', 'PASSWORD']).default('INVITE'),
     password: newPassword.optional(),
@@ -195,10 +185,10 @@ export const AdminCreateVendorOwnerSchema = z
 export const AdminCreateVendorSchema = RegisterVendorSchema.extend({
   bankDetails: CompleteBankDetailsSchema,
   ownerMode: z.enum(['NEW_USER', 'EXISTING_USER']),
-  existingUserId: z.string().uuid().optional(),
+  existingUserId: uuidField('user ID').optional(),
   owner: AdminCreateVendorOwnerSchema.optional(),
-  addressLine1: z.string().max(255).optional().nullable(),
-  city: z.string().max(100).optional().nullable(),
+  addressLine1: optionalTextField('Address line 1', 255).nullable(),
+  city: optionalTextField('City', 100).nullable(),
   pincode: optionalPincode.nullable(),
   returnShippingFee: z.number().min(0).nullable().optional(),
   codEnabled: z.boolean().optional(),

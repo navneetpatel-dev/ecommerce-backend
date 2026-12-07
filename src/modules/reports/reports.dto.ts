@@ -26,7 +26,7 @@ export const EngineReportQuerySchema = pageLimitQuerySchema.extend({
   format: z.enum(['json', 'xlsx', 'csv', 'pdf']).default('json'),
   vendorId: z.string().uuid().optional().nullable(),
   categoryId: z.string().uuid().optional().nullable(),
-  status: z.string().optional().nullable(),
+  status: z.string().trim().max(64).optional().nullable(),
   bornBy: z.enum(['PLATFORM', 'VENDOR']).optional().nullable(),
   entityType: z.string().trim().max(120).optional().nullable(),
   actor: z.string().trim().max(120).optional().nullable(),

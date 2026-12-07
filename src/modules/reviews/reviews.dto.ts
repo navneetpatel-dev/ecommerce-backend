@@ -15,7 +15,7 @@ const reviewBody = z
 const ReviewAttachmentsSchema = z
   .array(
     z.object({
-      url: z.string().url(),
+      url: z.string().trim().max(2048).url(),
       type: z.enum(TICKET_ATTACHMENT_TYPE_VALUES),
       durationSeconds: z.number().positive().nullable().optional(),
     }),
@@ -47,7 +47,7 @@ export const VoteReviewSchema = z.object({
 });
 
 export const RespondReviewSchema = z.object({
-  response: z.string().max(2000),
+  response: z.string().trim().min(1, 'Response is required').max(2000, 'Response must be at most 2000 characters'),
 });
 
 export const FlagReviewSchema = z.object({

@@ -8,7 +8,7 @@ import {
 import { keysetQuerySchema } from '@core/http/keysetPagination';
 
 const AttachmentSchema = z.object({
-  url: z.string().url(),
+  url: z.string().trim().max(2048).url(),
   type: z.enum(TICKET_ATTACHMENT_TYPE_VALUES),
   durationSeconds: z.number().int().positive().nullable().optional(),
 });
@@ -46,7 +46,7 @@ export const UpdatePrioritySchema = z.object({
 });
 
 export const AdminTicketListQuerySchema = keysetQuerySchema.extend({
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(120).optional(),
   status: z.enum(SUPPORT_TICKET_STATUS_VALUES).optional(),
   priority: z.enum(SUPPORT_TICKET_PRIORITY_VALUES).optional(),
   category: z.enum(SUPPORT_TICKET_CATEGORY_VALUES).optional(),
@@ -54,7 +54,7 @@ export const AdminTicketListQuerySchema = keysetQuerySchema.extend({
 });
 
 export const VendorTicketListQuerySchema = keysetQuerySchema.extend({
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(120).optional(),
   status: z.enum(SUPPORT_TICKET_STATUS_VALUES).optional(),
   priority: z.enum(SUPPORT_TICKET_PRIORITY_VALUES).optional(),
   category: z.enum(SUPPORT_TICKET_CATEGORY_VALUES).optional(),

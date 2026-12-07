@@ -8,4 +8,4 @@ export const SubscribeNewsletterSchema = z
 
 export type SubscribeNewsletterRequest = z.infer<typeof SubscribeNewsletterSchema>;
 
-export const NewsletterTokenSchema = z.object({ token: z.string().min(10).max(2000) }).strict();
+export const NewsletterTokenSchema = z.object({ token: z.string().trim().min(10).max(2000) }).strict();

@@ -3,7 +3,7 @@ import { PINCODE_PATTERN } from '@core/constants/pincode';
 export const optionalGstin = z
   .string()
   .trim()
-  .max(15)
+  .max(15, 'GSTIN must be at most 15 characters')
   .refine(
     (value) => !value || /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(value.toUpperCase()),
     'Enter a valid 15-character GSTIN',
@@ -13,6 +13,7 @@ export const optionalGstin = z
 export const optionalPincode = z
   .string()
   .trim()
+  .max(12, 'Pincode must be at most 12 characters')
   .refine((value) => !value || PINCODE_PATTERN.test(value), 'Enter a valid 6-digit delivery pincode')
   .optional();
 export const newPassword = z

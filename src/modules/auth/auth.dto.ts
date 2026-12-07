@@ -1,24 +1,28 @@
 import { newPassword } from '@core/validation/creationFields';
 import { z } from 'zod';
 import { optionalPhoneSchema } from '@core/validation/phone';
+import { emailField, textField, uuidField } from '@core/http/textValidation';
 
 /**
  * Emails are stored and looked up lowercase everywhere (see `User` model's
  * `beforeValidate` hook) — normalize at the validation boundary too, so a
  * differently-cased login/OTP/reset request still matches the stored account.
  */
-const emailSchema = z.string().trim().max(255).email().toLowerCase();
+const emailSchema = emailField('Email address').toLowerCase();
 
 export const RegisterSchema = z.object({
   email: emailSchema,
   password: newPassword,
-  name: z.string().trim().min(1).max(120),
+  name: textField('Name', { max: 120 }),
   phone: optionalPhoneSchema.optional(),
 });
 
 export const LoginSchema = z.object({
   email: emailSchema,
-  password: z.string(),
+  password: z
+    .string()
+    .min(1, 'Password is required')
+    .max(128, 'Password must be at most 128 characters'),
 });
 
 export const RequestOtpSchema = z.object({
@@ -26,11 +30,14 @@ export const RequestOtpSchema = z.object({
 });
 
 export const VerifyOtpSchema = RequestOtpSchema.extend({
-  code: z.string().regex(/^\d{6}$/),
+  code: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit verification code'),
 });
 
 export const RefreshSchema = z.object({
-  refreshToken: z.string(),
+  refreshToken: z
+    .string()
+    .min(1, 'Refresh token is required')
+    .max(2048, 'Refresh token is invalid'),
 });
 
 export const ForgotPasswordSchema = z.object({
@@ -38,13 +45,20 @@ export const ForgotPasswordSchema = z.object({
 });
 
 export const ResetPasswordSchema = z.object({
-  token: z.string(),
+  token: z
+    .string()
+    .trim()
+    .min(1, 'Reset token is required')
+    .max(512, 'Reset token is invalid'),
   newPassword,
 });
 
 export const ChangePasswordSchema = z
   .object({
-    currentPassword: z.string(),
+    currentPassword: z
+      .string()
+      .min(1, 'Current password is required')
+      .max(128, 'Password must be at most 128 characters'),
     newPassword,
   })
   // B-52: "changing" to the same password used to succeed silently.
@@ -54,7 +68,11 @@ export const ChangePasswordSchema = z
   });
 
 export const VerifyEmailSchema = z.object({
-  token: z.string().min(1),
+  token: z
+    .string()
+    .trim()
+    .min(1, 'Verification token is required')
+    .max(512, 'Verification token is invalid'),
 });
 
 export const ResendVerificationByEmailSchema = z.object({
@@ -66,9 +84,9 @@ export type LoginRequest = z.infer<typeof LoginSchema>;
 export type RequestOtpRequest = z.infer<typeof RequestOtpSchema>;
 export type VerifyOtpRequest = z.infer<typeof VerifyOtpSchema>;
 export type RefreshRequest = z.infer<typeof RefreshSchema>;
-export const ImpersonateParamsSchema = z.object({ userId: z.string().uuid() }).strict();
+export const ImpersonateParamsSchema = z.object({ userId: uuidField('user ID') }).strict();
 /** A support session needs a written reason: it is kept in the audit log next to who started it and who it was for. */
-export const ImpersonateBodySchema = z.object({ reason: z.string().trim().min(10, 'Give a reason of at least 10 characters').max(500) }).strict();
+export const ImpersonateBodySchema = z.object({ reason: textField('Reason', { min: 10, max: 500 }) }).strict();
 
 export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordSchema>;
 export type ResetPasswordRequest = z.infer<typeof ResetPasswordSchema>;

@@ -134,7 +134,7 @@ export const GetProductsQuerySchema = z
     categoryId: z.string().uuid().optional(),
     vendorId: z.string().uuid().optional(),
     status: z.enum(PRODUCT_STATUS_VALUES).optional(),
-    search: z.string().optional(),
+    search: z.string().trim().max(120, 'Search query must be at most 120 characters').optional(),
     minPrice: z.coerce.number().min(0).optional(),
     maxPrice: z.coerce.number().min(0).optional(),
     /** Only products with at least one variant in stock (B-23). */
@@ -178,7 +178,7 @@ export const GstPreviewQuerySchema = z.object({
 
 export const RejectProductSchema = z.object({
   rejectionNote: z.string().trim().min(1).max(ADMIN_NOTE_LIMITS.MAX),
-  reviewRevision: z.string().regex(/^[a-f0-9]{64}$/),
+  reviewRevision: z.string().trim().regex(/^[a-f0-9]{64}$/),
 });
 
 const variantAttributes = z
@@ -226,14 +226,14 @@ export const UpdateVariantSchema = z
   });
 
 export const AddImageSchema = z.object({
-  url: z.string().url(),
+  url: z.string().trim().max(2048, 'Image URL must be at most 2048 characters').url('Enter a valid image URL'),
   isPrimary: z.boolean().default(false),
   variantId: z.string().uuid().nullable().optional(),
 });
 
 export const ReplaceImageSchema = z
   .object({
-    url: z.string().url().optional(),
+    url: z.string().trim().max(2048, 'Image URL must be at most 2048 characters').url('Enter a valid image URL').optional(),
     isPrimary: z.boolean().optional(),
     variantId: z.string().uuid().nullable().optional(),
   })

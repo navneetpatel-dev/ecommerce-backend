@@ -9,7 +9,7 @@ import { ADMIN_NOTE_LIMITS } from '@core/constants/product';
 
 const optionalImageUrl = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
-  z.string().url().nullable().optional(),
+  z.string().trim().max(2048, 'Image URL must be at most 2048 characters').url('Enter a valid image URL').nullable().optional(),
 );
 
 const optionalParentId = z.preprocess(
@@ -19,12 +19,12 @@ const optionalParentId = z.preprocess(
 
 const optionalSeo = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
-  z.string().max(255).nullable().optional(),
+  z.string().trim().max(255).nullable().optional(),
 );
 
 const optionalSeoDescription = z.preprocess(
   (value) => (typeof value === 'string' && value.trim() === '' ? null : value),
-  z.string().max(2000).nullable().optional(),
+  z.string().trim().max(2000).nullable().optional(),
 );
 
 const optionalCommissionRate = z.preprocess(
@@ -190,7 +190,7 @@ export const FacetNarrowingSchema = z.object({
 });
 
 export const GetCategoriesPaginatedQuerySchema = pageLimitQuerySchema.extend({
-  search: z.string().trim().optional(),
+  search: z.string().trim().max(100, 'Search query must be at most 100 characters').optional(),
   status: z.enum(CATEGORY_STATUS_VALUES).optional(),
 });
 

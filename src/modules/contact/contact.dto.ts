@@ -20,7 +20,7 @@ export const CreateContactMessageSchema = z
     subject: z.string().trim().min(3).max(200),
     message: z.string().trim().min(10).max(5000),
     /** Honeypot: real visitors never see or fill this field. */
-    website: z.string().optional(),
+    website: z.string().max(255).optional(),
   })
   .strict();
 

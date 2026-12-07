@@ -24,7 +24,7 @@ export function buildCreateWalletRechargeSchema(limits: WalletRechargeSchemaLimi
           });
         }
       }),
-    idempotencyKey: z.string().min(8).max(64).optional(),
+    idempotencyKey: z.string().trim().min(8).max(64).optional(),
   });
 }
 
@@ -36,12 +36,12 @@ export const CreateWalletRechargeSchema = buildCreateWalletRechargeSchema({
 
 export const VerifyWalletRechargeSchema = z
   .object({
-    razorpay_order_id: z.string().min(1).optional(),
-    razorpay_payment_id: z.string().min(1).optional(),
-    razorpay_signature: z.string().min(1).optional(),
-    razorpayOrderId: z.string().min(1).optional(),
-    razorpayPaymentId: z.string().min(1).optional(),
-    razorpaySignature: z.string().min(1).optional(),
+    razorpay_order_id: z.string().trim().min(1).max(255).optional(),
+    razorpay_payment_id: z.string().trim().min(1).max(255).optional(),
+    razorpay_signature: z.string().trim().min(1).max(255).optional(),
+    razorpayOrderId: z.string().trim().min(1).max(255).optional(),
+    razorpayPaymentId: z.string().trim().min(1).max(255).optional(),
+    razorpaySignature: z.string().trim().min(1).max(255).optional(),
     rechargeId: z.string().uuid().optional(),
   })
   .transform((body) => ({
