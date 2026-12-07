@@ -42,6 +42,8 @@ Object.assign(CODE_TO_PUBLIC_MESSAGE, {
 // A minimum-order refusal says how much more to add ("Add ₹820.00 more…"), worked out per
 // cart, so its own message goes out rather than the generic one for its code.
 delete CODE_TO_PUBLIC_MESSAGE[ERROR_CODES.COUPON_MIN_ORDER];
+// Likewise a block says why it happened and until when (to someone who has just signed in), so its own message goes out.
+delete CODE_TO_PUBLIC_MESSAGE[ERROR_CODES.ACCOUNT_BLOCKED];
 
 const KNOWN_SAFE_MESSAGES = new Set<string>(Object.values(ERROR_MESSAGES));
 

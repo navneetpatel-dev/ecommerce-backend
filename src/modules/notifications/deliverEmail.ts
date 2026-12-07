@@ -30,8 +30,13 @@ export const IN_FLIGHT_WINDOW_MS = 15 * 60 * 1000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Mail sent to an address whose owner just had their data erased: the address must not stay in the log once the mail has settled. */
+const ERASED_ADDRESS_TYPES = new Set<string>(['USER_ANONYMIZED']);
+const erasedFields = (log: NotificationLog) => (ERASED_ADDRESS_TYPES.has(log.type) ? { recipientEmail: null, payload: null } : {});
+const TERMINAL_FAILURES = new Set<MailErrorCategory>(['RECIPIENT', 'RENDER', 'UNCERTAIN'] as MailErrorCategory[]);
+
 async function fail(log: NotificationLog, category: MailErrorCategory, message: string): Promise<void> {
-  await log.update({ status: NOTIFICATION_STATUS.FAILED, errorCategory: category, error: sanitizeMailError(message), sendingAt: null });
+  await log.update({ status: NOTIFICATION_STATUS.FAILED, errorCategory: category, error: sanitizeMailError(message), sendingAt: null, ...(TERMINAL_FAILURES.has(category) ? erasedFields(log) : {}) });
 }
 
 /** The email has gone out; the row must say so. Never throws: a resend would mail the customer twice. */
@@ -43,6 +48,7 @@ async function recordSent(log: NotificationLog, messageId: string): Promise<void
     error: null,
     errorCategory: null,
     sendingAt: null,
+    ...erasedFields(log),
   };
   for (let attempt = 1; attempt <= 3; attempt += 1) {
     try {

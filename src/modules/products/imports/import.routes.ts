@@ -1,3 +1,4 @@
+import { blockWhenRestricted } from '@modules/userControls/restrictMode';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -49,6 +50,7 @@ router.get(
 );
 router.post(
   '/',
+  blockWhenRestricted('vendor'),
   uploadFile,
   asyncHandler(async (req, res) => {
     const vendorId = req.body.vendorId ? z.string().uuid().parse(req.body.vendorId) : undefined;

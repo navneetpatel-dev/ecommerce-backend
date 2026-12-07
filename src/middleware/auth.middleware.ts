@@ -1,3 +1,4 @@
+import { isImpersonationRevoked } from '@modules/auth/impersonation';
 import { enforceCredentialPolicy } from './credentialPolicy';
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
@@ -32,6 +33,10 @@ export async function loadUserFromBearer(authHeader: string) {
     const decoded = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'] }) as JwtPayload;
 
     // Role, ownership and credential state are authoritative in the database, not stale JWT claims.
+    if (decoded.impersonatedBy && (await isImpersonationRevoked(decoded.jti))) {
+      return { error: { code: ERROR_CODES.UNAUTHORIZED, message: ERROR_MESSAGES.INVALID_TOKEN } as const };
+    }
+
     const current = await User.findByPk(decoded.sub, {
       include: [{ model: Role, as: 'role' }],
       attributes: ['id', 'email', 'roleId', 'vendorId', 'status', 'mustChangePassword', 'sessionVersion'],

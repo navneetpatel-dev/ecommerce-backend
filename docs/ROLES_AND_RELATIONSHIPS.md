@@ -4,7 +4,7 @@ The marketplace has three roles. The full lifecycle of each is in [ROLE_LIFECYCL
 
 | Role | Who it is | What they do |
 |---|---|---|
-| **Super Admin** (`SUPER_ADMIN`) | The company that runs the marketplace (one account) | Approves vendors and products, manages categories, tax and shipping, handles orders, returns, support, payouts and settings |
+| **Super Admin** (`SUPER_ADMIN`) | The company that runs the marketplace (one account) | Approves vendors and products, manages categories, tax and shipping, handles orders, returns, support, payouts and settings, and controls customer and store accounts (block, restrict, sessions, support sessions, notes, bulk actions, anonymize; see [ADMIN_CONTROLS.md](ADMIN_CONTROLS.md)) |
 | **Vendor** (`VENDOR_OWNER`) | A business selling on the marketplace (one login per store) | Lists products, fulfils orders, restocks and disputes returns, runs store coupons, reads payouts and reports |
 | **Customer** (`CUSTOMER`) | A shopper | Browses, buys, pays by card/UPI, wallet or cash on delivery, returns items, reviews, raises tickets |
 

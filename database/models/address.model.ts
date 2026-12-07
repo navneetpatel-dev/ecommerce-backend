@@ -21,6 +21,12 @@ export class Address extends Model<InferAttributes<Address>, InferCreationAttrib
   /** Device-captured GPS fix at save time — powers the live-ETA distance calc. */
   declare lat: CreationOptional<number | null>;
   declare lng: CreationOptional<number | null>;
+  /** Set by a Super Admin: the address was checked, or may no longer be delivered to. */
+  declare verifiedAt: CreationOptional<Date | null>;
+  declare verifiedBy: CreationOptional<string | null>;
+  declare blacklistedAt: CreationOptional<Date | null>;
+  declare blacklistedReason: CreationOptional<string | null>;
+  declare blacklistedBy: CreationOptional<string | null>;
   declare createdBy: string | null;
   declare updatedBy: string | null;
   declare deletedBy: string | null;
@@ -51,6 +57,11 @@ export const initAddressModel = (sequelize: Sequelize) => {
       recipientPhone: { type: DataTypes.STRING(20), allowNull: true },
       lat: { type: DataTypes.DECIMAL(9, 6), allowNull: true },
       lng: { type: DataTypes.DECIMAL(9, 6), allowNull: true },
+      verifiedAt: { type: DataTypes.DATE, allowNull: true },
+      verifiedBy: { type: DataTypes.UUID, allowNull: true },
+      blacklistedAt: { type: DataTypes.DATE, allowNull: true },
+      blacklistedReason: { type: DataTypes.TEXT, allowNull: true },
+      blacklistedBy: { type: DataTypes.UUID, allowNull: true },
       createdBy: { type: DataTypes.UUID, allowNull: true },
       updatedBy: { type: DataTypes.UUID, allowNull: true },
       deletedBy: { type: DataTypes.UUID, allowNull: true },

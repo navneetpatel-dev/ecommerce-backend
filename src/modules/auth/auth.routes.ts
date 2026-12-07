@@ -1,10 +1,11 @@
+import { blockDuringSupportSession } from '@modules/userControls/impersonationGuard';
 import { Router } from 'express';
 import { validate } from '@middleware/validate.middleware';
 import { authenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
 import { authRateLimiter, otpRequestRateLimiter } from '@middleware/rateLimiter.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import { RegisterSchema, LoginSchema, RequestOtpSchema, VerifyOtpSchema, ForgotPasswordSchema, ResetPasswordSchema, ChangePasswordSchema, VerifyEmailSchema, ResendVerificationByEmailSchema } from './auth.dto';
+import { RegisterSchema, LoginSchema, RequestOtpSchema, VerifyOtpSchema, ForgotPasswordSchema, ResetPasswordSchema, ChangePasswordSchema, VerifyEmailSchema, ResendVerificationByEmailSchema, ImpersonateParamsSchema, ImpersonateBodySchema } from './auth.dto';
 import * as controller from './auth.controller';
 
 const router = Router();
@@ -28,15 +29,19 @@ router.post(
   controller.resendVerificationByEmail,
 );
 router.post('/resend-verification', authenticate, authRateLimiter, controller.resendVerification);
-router.post('/change-password', authenticate, validate(ChangePasswordSchema), controller.changePassword);
+router.post('/change-password', authenticate, blockDuringSupportSession, validate(ChangePasswordSchema), controller.changePassword);
 router.get('/me', authenticate, controller.me);
 
 router.post(
   '/impersonate/:userId',
   authenticate,
   authorize(PERMISSIONS.USER_IMPERSONATE),
+  validate(ImpersonateParamsSchema, 'params'),
+  validate(ImpersonateBodySchema),
   controller.impersonate,
 );
+// Called with the support session's own token, so it needs no permission beyond being signed in as one.
+router.post('/impersonation/stop', authenticate, controller.stopImpersonation);
 
 router.get('/sessions', authenticate, controller.listSessions);
 router.delete('/sessions/:family', authenticate, controller.revokeSession);

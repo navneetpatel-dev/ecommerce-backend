@@ -1,3 +1,5 @@
+import { vendorExtrasRouter } from '@modules/vendorControls/vendorExtras.routes';
+import { vendorControlsRouter } from '@modules/userControls/entityControls.routes';
 import { Router } from 'express';
 import * as vendorsController from './vendors.controller';
 import { authRateLimiter } from '@middleware/rateLimiter.middleware';
@@ -24,6 +26,9 @@ import {
 } from './vendors.dto';
 
 const router = Router();
+// Restrict, message, sessions and the rest of the Super Admin controls live in their own router.
+router.use(vendorControlsRouter);
+router.use(vendorExtrasRouter);
 router.get('/creation-operations/:key', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.getVendorCreationOperation);
 
 const vendorDashAuth = authorize(

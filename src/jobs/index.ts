@@ -3,6 +3,8 @@ import type { Worker } from 'bullmq';
 import { areQueuesReady } from '@config/queue';
 import { logger } from '@core/logger';
 import { startEmailWorkers, stopEmailWorkers } from './email.processor';
+import { startAdminExpirySweeper, stopAdminExpirySweeper } from './adminExpiry.job';
+import { startKycExpiryJob, stopKycExpiryJob } from './kycExpiry.job';
 import { startEmailSweeper, stopEmailSweeper } from './emailSweeper.job';
 import { startNotificationScheduler, stopNotificationScheduler } from './notificationScheduler.job';
 import { startProductAffinityScheduler, stopProductAffinityScheduler } from './productAffinity.processor';
@@ -35,6 +37,8 @@ export async function startBackgroundWorkers(): Promise<void> {
   startNotificationScheduler();
   void refreshPricesOnStart();
   startEmailSweeper();
+  startAdminExpirySweeper();
+  startKycExpiryJob();
   startProductAffinityScheduler();
   workersStarted = true;
   logger.info('Background workers ready');
@@ -44,6 +48,8 @@ export async function stopBackgroundWorkers(): Promise<void> {
   stopProductImportWorker();
   stopNotificationScheduler();
   stopEmailSweeper();
+  stopAdminExpirySweeper();
+  stopKycExpiryJob();
   stopProductAffinityScheduler();
   await stopEmailWorkers(emailWorkers);
   await stopReportExportWorker(reportExportWorker);

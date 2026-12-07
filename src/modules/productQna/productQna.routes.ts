@@ -1,3 +1,4 @@
+import { blockWhenRestricted } from '@modules/userControls/restrictMode';
 import { Router } from 'express';
 import { authenticate, optionalAuthenticate } from '@middleware/auth.middleware';
 import { authorize, requireCustomer } from '@middleware/rbac.middleware';
@@ -22,7 +23,7 @@ router.get(
   authorize(PERMISSIONS.REVIEW_MODERATE),
   productQnaController.moderationQueue,
 );
-router.post('/questions', authenticate, requireCustomer, validate(AskQuestionSchema), productQnaController.ask);
+router.post('/questions', authenticate, requireCustomer, blockWhenRestricted('customer'), validate(AskQuestionSchema), productQnaController.ask);
 router.get('/questions/mine', authenticate, productQnaController.getMyQuestions);
 router.get('/answers/mine', authenticate, productQnaController.getMyAnswers);
 router.get('/admin/vendor/:vendorId/questions', authenticate, authorize(PERMISSIONS.REVIEW_MODERATE), productQnaController.getAdminVendorQuestions);

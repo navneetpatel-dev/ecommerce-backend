@@ -1,3 +1,4 @@
+import { extraVendorConditions, type VendorListExtras } from './vendorListFilters';
 import { escapeLikePattern } from '@modules/search/search.utils';
 import { BaseRepository } from '@core/repository/BaseRepository';
 import { Vendor } from '@database/models/vendor.model';
@@ -24,10 +25,13 @@ export class VendorsRepository extends BaseRepository<Vendor> {
     id?: string;
     /** Picker mode: only id and name, sorted by name (stable with the id), so pages never repeat. */
     light?: boolean;
+    extras?: VendorListExtras;
     limit: number;
     offset: number;
   }) {
     const where: Record<string | symbol, unknown> = {};
+    const narrowing = extraVendorConditions(filters.extras ?? {});
+    if (narrowing.length) where[Op.and] = narrowing;
 
     if (filters.id) {
       where.id = filters.id;

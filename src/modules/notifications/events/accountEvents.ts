@@ -129,7 +129,18 @@ export async function notifyPasswordChanged(userId: string, how: 'changed' | 're
 }
 
 /** An admin blocked or restored the account. */
-export async function notifyAccountStatusChange(userId: string, previous: string, next: string, reason?: string | null): Promise<void> {
+/** A calendar date the way the person reads it (Indian time), for "restored on 20 Dec 2026". */
+export function formatBlockDate(date: Date): string {
+  return date.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' });
+}
+
+export async function notifyAccountStatusChange(
+  userId: string,
+  previous: string,
+  next: string,
+  reason?: string | null,
+  until?: Date | null,
+): Promise<void> {
   const deactivated = next === 'BLOCKED';
   const reactivated = previous === 'BLOCKED' && next === 'ACTIVE';
   if (!deactivated && !reactivated) return;
@@ -139,7 +150,11 @@ export async function notifyAccountStatusChange(userId: string, previous: string
       type: deactivated ? 'ACCOUNT_DEACTIVATED' : 'ACCOUNT_REACTIVATED',
       referenceType: 'AccountStatus',
       referenceId: `${userId}-${Date.now()}`,
-      templateData: { reasonSuffix: reason ? ` (${reason})` : '', reason: reason ?? '' },
+      templateData: {
+        reasonSuffix: reason ? ` (${reason})` : '',
+        reason: reason ?? '',
+        untilSuffix: until ? ` It will be restored automatically on ${formatBlockDate(until)}.` : '',
+      },
     })
     .catch((error) => logger.warn('Account status email failed', { userId, error: error instanceof Error ? error.message : error }));
 }

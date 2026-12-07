@@ -174,7 +174,8 @@ describe('product purchase lifecycle across vendor, superadmin, and customer', {
     assert.equal(replay.orderId, placed.orderId);
     const recovery = `/checkout/operations/${placeKey['idempotency-key']}/recover`;
     assert.equal((await checked(200, 'POST', recovery)).orderId, placed.orderId);
-    assert.equal(await checked(200, 'POST', recovery, world.b.owner), null);
+    // Checkout is a shopper route: a store owner is refused outright, so it can never read another person's order.
+    await checked(403, 'POST', recovery, world.b.owner);
 
     await checked(200, 'PATCH', `/products/variants/${variant.id}`, world.a.owner, { attributes: { Color: 'Red' } });
     await checked(200, 'PATCH', `/products/images/${image.id}`, world.a.owner, { url: revisedImage });

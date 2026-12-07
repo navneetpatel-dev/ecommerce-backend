@@ -2,6 +2,8 @@ import { Router } from 'express';
 import { API_MOUNTS } from '@core/constants/apiPaths';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import authRoutes from '@modules/auth/auth.routes';
+import adminNotesRoutes from '@modules/adminNotes/adminNotes.routes';
+import adminTagsRoutes from '@modules/adminTags/adminTags.routes';
 import usersRoutes from '@modules/users/users.routes';
 import vendorsRoutes from '@modules/vendors/vendors.routes';
 import adminRoutes from '@modules/admin/admin.routes';
@@ -52,6 +54,8 @@ const router = Router();
 
 router.use(API_MOUNTS.auth, authRoutes);
 router.use(API_MOUNTS.users, usersRoutes);
+router.use(API_MOUNTS.adminNotes, adminNotesRoutes);
+router.use(API_MOUNTS.adminTags, adminTagsRoutes);
 router.use(API_MOUNTS.vendors, vendorsRoutes);
 router.use(API_MOUNTS.admin, adminRoutes);
 router.use(API_MOUNTS.categories, categoriesRoutes);

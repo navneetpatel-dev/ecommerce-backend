@@ -1,3 +1,4 @@
+import { blockWhenRestricted } from '@modules/userControls/restrictMode';
 import { Router } from 'express';
 import { authenticate, optionalAuthenticate } from '@middleware/auth.middleware';
 import { authorize, requireCustomer } from '@middleware/rbac.middleware';
@@ -10,7 +11,7 @@ import * as reviewsController from './reviews.controller';
 const router = Router();
 
 router.get('/moderation', authenticate, authorize(PERMISSIONS.REVIEW_MODERATE), reviewsController.listPending);
-router.post('/', authenticate, requireCustomer, validate(CreateReviewSchema), reviewsController.create);
+router.post('/', authenticate, requireCustomer, blockWhenRestricted('customer'), validate(CreateReviewSchema), reviewsController.create);
 router.get('/product/:productId', optionalAuthenticate, reviewsController.getByProduct);
 router.get('/product/:productId/eligibility', authenticate, reviewsController.getMyEligibility);
 router.get('/my-reviews', authenticate, reviewsController.getMyReviews);

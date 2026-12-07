@@ -66,6 +66,10 @@ export type LoginRequest = z.infer<typeof LoginSchema>;
 export type RequestOtpRequest = z.infer<typeof RequestOtpSchema>;
 export type VerifyOtpRequest = z.infer<typeof VerifyOtpSchema>;
 export type RefreshRequest = z.infer<typeof RefreshSchema>;
+export const ImpersonateParamsSchema = z.object({ userId: z.string().uuid() }).strict();
+/** A support session needs a written reason: it is kept in the audit log next to who started it and who it was for. */
+export const ImpersonateBodySchema = z.object({ reason: z.string().trim().min(10, 'Give a reason of at least 10 characters').max(500) }).strict();
+
 export type ForgotPasswordRequest = z.infer<typeof ForgotPasswordSchema>;
 export type ResetPasswordRequest = z.infer<typeof ResetPasswordSchema>;
 export type ChangePasswordRequest = z.infer<typeof ChangePasswordSchema>;

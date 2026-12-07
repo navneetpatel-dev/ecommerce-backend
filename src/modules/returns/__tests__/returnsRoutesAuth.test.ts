@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
-import { afterEach, before, describe, it } from 'node:test';
+import { afterEach, before, beforeEach, describe, it, mock } from 'node:test';
 import type { NextFunction, Request, Response, Router } from 'express';
 import { clearPermissionCache, setPermissionCache } from '@middleware/rbac.middleware';
 import { ROLE_PERMISSIONS } from '@core/permissions/permissionKeys';
 import { ROLES } from '@core/constants/statuses';
+import { vendorsRepository } from '@modules/vendors/vendors.repository';
 
 type Layer = {
   route?: { path: string; methods: Record<string, boolean>; stack: { handle: (...a: unknown[]) => unknown }[] };
@@ -13,17 +14,28 @@ let router: Router;
 before(async () => {
   router = (await import('../returns.routes')).default;
 });
-afterEach(() => clearPermissionCache());
+// The vendor approval gate looks the store up by id; these guards only care about the role, so the store is an approved one.
+beforeEach(() => {
+  mock.method(vendorsRepository, 'findById', async () => ({ id: 'v1', status: 'APPROVED' }) as never);
+});
+afterEach(() => {
+  mock.restoreAll();
+  clearPermissionCache();
+});
 
 async function guard(method: string, path: string, role: string): Promise<unknown> {
   const layer = (router as unknown as { stack: Layer[] }).stack.find((l) => l.route?.path === path && l.route.methods[method]);
   assert.ok(layer?.route, `route ${method} ${path} not found`);
   setPermissionCache(`role-${role}`, [...(ROLE_PERMISSIONS[role] ?? [])]);
   const req = { user: { id: 'u1', roleId: `role-${role}`, role: { name: role }, vendorId: role.startsWith('VENDOR') ? 'v1' : null } } as unknown as Request;
+  // After `authenticate` comes the store approval gate on vendor routes, then the permission check; run those and stop.
   let outcome: unknown = 'not-called';
-  await layer.route.stack[1]!.handle(req, {} as Response, ((err?: unknown) => {
-    outcome = err;
-  }) as NextFunction);
+  for (const handler of layer.route.stack.slice(1)) {
+    await handler.handle(req, {} as Response, ((err?: unknown) => {
+      outcome = err;
+    }) as NextFunction);
+    if (outcome !== undefined || handler.name !== 'requireApprovedVendor') break;
+  }
   return outcome;
 }
 

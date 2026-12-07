@@ -143,3 +143,19 @@ export const couponQuoteRateLimiter: RequestHandler = (req, res, next) => {
   couponQuoteLimiter ??= buildCouponQuoteLimiter();
   return couponQuoteLimiter(req, res, next);
 };
+
+/**
+ * Admin actions that end sessions, reset credentials, restrict, erase or message a person. Counted
+ * per admin, so one stolen admin token cannot be used to sweep through accounts at speed.
+ */
+export const sensitiveAdminRateLimiter = rateLimit({
+  store: redisRateLimitStore('sensitive-admin'),
+  passOnStoreError: true,
+  windowMs: 10 * 60 * 1000,
+  limit: isDev ? 1000 : 60,
+  keyGenerator: (req) => req.user?.id ?? 'unauthenticated',
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: jsonRateLimitHandler,
+  message: ERROR_MESSAGES.RATE_LIMITED,
+});

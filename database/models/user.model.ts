@@ -18,6 +18,18 @@ export class User extends Model<InferAttributes<User>, InferCreationAttributes<U
   declare emailVerificationVersion: CreationOptional<number>;
   declare emailVerified: CreationOptional<boolean>;
   declare mustChangePassword: CreationOptional<boolean>;
+  /** Why an admin blocked the account, and until when (null means until an admin unblocks it). */
+  declare blockedReason: CreationOptional<string | null>;
+  declare blockedAt: CreationOptional<Date | null>;
+  declare blockedUntil: CreationOptional<Date | null>;
+  declare blockedBy: CreationOptional<string | null>;
+  declare lastLoginAt: CreationOptional<Date | null>;
+  /** Restrict mode: the person can sign in and look, but cannot start anything new. */
+  declare restrictedAt: CreationOptional<Date | null>;
+  declare restrictedReason: CreationOptional<string | null>;
+  declare restrictedBy: CreationOptional<string | null>;
+  /** Set when an admin erased this person's details; the account keeps its orders but no personal data. */
+  declare anonymizedAt: CreationOptional<Date | null>;
   declare inviteRevokedAt: CreationOptional<Date | null>;
   declare emailMarketingConsent: CreationOptional<boolean>;
   declare emailSuppressed: CreationOptional<boolean>;
@@ -58,6 +70,15 @@ export const initUserModel = (sequelize: Sequelize) => {
       emailVerificationVersion: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
       emailVerified: { type: DataTypes.BOOLEAN, defaultValue: false },
       mustChangePassword: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+      blockedReason: { type: DataTypes.TEXT, allowNull: true },
+      blockedAt: { type: DataTypes.DATE, allowNull: true },
+      blockedUntil: { type: DataTypes.DATE, allowNull: true },
+      blockedBy: { type: DataTypes.UUID, allowNull: true },
+      lastLoginAt: { type: DataTypes.DATE, allowNull: true },
+      restrictedAt: { type: DataTypes.DATE, allowNull: true },
+      restrictedReason: { type: DataTypes.TEXT, allowNull: true },
+      restrictedBy: { type: DataTypes.UUID, allowNull: true },
+      anonymizedAt: { type: DataTypes.DATE, allowNull: true },
       inviteRevokedAt: { type: DataTypes.DATE, allowNull: true },
       emailMarketingConsent: { type: DataTypes.BOOLEAN, defaultValue: false },
       emailSuppressed: { type: DataTypes.BOOLEAN, defaultValue: false },
