@@ -27,9 +27,10 @@ import { recordLoginDevice } from './loginDevices';
 
 import { otpService } from './otp.service';
 
+import { startImpersonation } from './impersonation';
+import { blockedAccountError, withExpiredBlockLifted } from '@modules/userControls/blockedAccount';
 import { assertSellerMaySignIn } from './sellerStanding';
 
-import { logAudit } from '@modules/audit/audit.service';
 
 export type SessionDeviceMeta = {
   userAgent?: string | null;
@@ -116,9 +117,6 @@ function toUserPayload(user: User): JwtPayload {
     sessionVersion: user.sessionVersion ?? 0,
   };
 }
-
-/** Short-lived and deliberately not renewable — impersonation should never silently persist. */
-const IMPERSONATION_TOKEN_EXPIRY = '30m';
 
 export type ImpersonationResult = {
   user: AuthUserPayload;
@@ -303,10 +301,6 @@ export class AuthService {
       throw new AppError(ERROR_MESSAGES.INVALID_CREDENTIALS, 422, ERROR_CODES.INVALID_CREDENTIALS);
     }
 
-    if (user.status === USER_STATUS.BLOCKED) {
-      throw new ForbiddenError(ERROR_MESSAGES.ACCOUNT_BLOCKED);
-    }
-
     if (!user.emailVerified) {
       throw new AppError(ERROR_MESSAGES.EMAIL_NOT_VERIFIED, 403, ERROR_CODES.EMAIL_NOT_VERIFIED);
     }
@@ -327,7 +321,11 @@ export class AuthService {
       throw new AppError(ERROR_MESSAGES.INVALID_CREDENTIALS, 422, ERROR_CODES.INVALID_CREDENTIALS);
     }
 
-    return this.issueSession(user, meta);
+    // Only someone with the right password learns the account is blocked, and why.
+    const current = await withExpiredBlockLifted(user);
+    if (current.status === USER_STATUS.BLOCKED) throw await blockedAccountError(current);
+
+    return this.issueSession(current, meta);
   }
 
   async requestLoginOtp(email: string): Promise<void> {
@@ -348,6 +346,10 @@ export class AuthService {
     await assertSellerMaySignIn(user.vendorId);
     const tokens = await generateTokens(user, meta);
     void recordLoginDevice(user, meta);
+    // silent: this is not an edit of the account, so its updatedAt stays put.
+    void User.update({ lastLoginAt: new Date() }, { where: { id: user.id }, silent: true }).catch((error) =>
+      logger.warn('Could not record last sign-in', { userId: user.id, error: error instanceof Error ? error.message : error }),
+    );
     const roleName = roleNameOf(user);
     const permissions = await resolvePermissionsForUser({ roleId: user.roleId, role: { name: roleName } });
     const vendorStatus = await resolveVendorStatus(user.vendorId);
@@ -537,67 +539,8 @@ export class AuthService {
    * this token is active is attributed back to `actingAdminId` via the request
    * context (see `logAudit` in the audit module), not just this initiating call.
    */
-  async impersonateUser(actingAdmin: { id: string; role?: { name: string } } | string, targetUserId: string): Promise<ImpersonationResult> {
-    const actingAdminId = typeof actingAdmin === 'string' ? actingAdmin : actingAdmin.id;
-    if (actingAdminId === targetUserId) {
-      throw new ValidationError({ userId: ['You cannot impersonate your own account'] });
-    }
-
-    const target = await User.findByPk(targetUserId, { include: [{ model: Role, as: 'role' }] });
-    if (!target) {
-      throw new NotFoundError('User');
-    }
-
-    const roleName = roleNameOf(target);
-    if (roleName === ROLES.SUPER_ADMIN) {
-      throw new ForbiddenError('Super admin accounts cannot be impersonated');
-    }
-    await assertSellerMaySignIn(target.vendorId);
-
-    let actingAdminRoleName: string | undefined = typeof actingAdmin !== 'string' ? actingAdmin.role?.name : undefined;
-    if (!actingAdminRoleName) {
-      const actingUser = await User.findByPk(actingAdminId, { include: [{ model: Role, as: 'role' }] });
-      actingAdminRoleName = actingUser ? roleNameOf(actingUser) : undefined;
-    }
-
-    if (actingAdminRoleName !== ROLES.SUPER_ADMIN) {
-      throw new ForbiddenError('Only the super admin can impersonate an account');
-    }
-
-    const payload: JwtPayload = {
-      sub: target.id,
-      email: target.email,
-      roleId: target.roleId,
-      vendorId: target.vendorId,
-      roleName,
-      impersonatedBy: actingAdminId,
-    };
-    const accessToken = jwt.sign(payload, env.JWT_SECRET, {
-      expiresIn: IMPERSONATION_TOKEN_EXPIRY,
-    } as jwt.SignOptions);
-
-    const permissions = await resolvePermissionsForUser({ roleId: target.roleId, role: { name: roleName } });
-
-    await logAudit({
-      actorId: actingAdminId,
-      action: 'IMPERSONATION_STARTED',
-      entityType: 'User',
-      entityId: target.id,
-      metadata: { targetEmail: target.email },
-    });
-
-    return {
-      accessToken,
-      user: {
-        id: target.id,
-        email: target.email,
-        name: target.name,
-        role: roleName,
-        vendorId: target.vendorId,
-        permissions,
-        impersonatedBy: actingAdminId,
-      },
-    };
+  impersonateUser(actingAdmin: { id: string; role?: { name: string } } | string, targetUserId: string, reason?: string): Promise<ImpersonationResult> {
+    return startImpersonation(actingAdmin, targetUserId, reason);
   }
 }
 

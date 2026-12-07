@@ -1,4 +1,5 @@
 import { sequelize } from '@database/models';
+import { blockedAccountError, withExpiredBlockLifted } from '@modules/userControls/blockedAccount';
 import { stageCreationIntent } from '@modules/notifications/creationIntents';
 import crypto from 'crypto';
 import { env } from '@config/env';
@@ -126,18 +127,20 @@ export async function findOrCreateGoogleUser(profile: GoogleUserInfo): Promise<U
     include: [{ model: Role, as: 'role' }],
   });
   if (byGoogle) {
-    if (byGoogle.status === USER_STATUS.BLOCKED) {
-      throw new ForbiddenError(ERROR_MESSAGES.ACCOUNT_BLOCKED);
-    }
-    return byGoogle;
+    const current = await withExpiredBlockLifted(byGoogle);
+    // Signing in with the linked Google identity proves who they are, so they may be told why.
+    if (current.status === USER_STATUS.BLOCKED) throw await blockedAccountError(current);
+    return current;
   }
 
   const email = profile.email!.trim().toLowerCase();
   const existing = await repo.findByEmailIncludingDeleted(email);
 
   if (existing && !existing.deletedAt) {
-    if (existing.status === USER_STATUS.BLOCKED) {
-      throw new ForbiddenError(ERROR_MESSAGES.ACCOUNT_BLOCKED);
+    const current = await withExpiredBlockLifted(existing);
+    if (current.status === USER_STATUS.BLOCKED) {
+      // An unverified Google email proves nothing about who owns this account, so no reason is given.
+      throw profile.email_verified === true ? await blockedAccountError(current) : new ForbiddenError(ERROR_MESSAGES.ACCOUNT_BLOCKED);
     }
     // Google's contract makes `email_verified: false` rare but not impossible (e.g. a
     // Workspace-provisioned address before confirmation) — never auto-link an unverified Google

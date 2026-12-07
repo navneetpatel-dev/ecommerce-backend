@@ -460,7 +460,7 @@ describe(
       for (const row of wildcard.data) assert.ok(row.businessName.includes('%'), 'a typed % matches only a literal %');
     });
 
-    it('GET /categories/picker: vendors and the Super Admin page through the tree with GST; customers are refused', async () => {
+    it('GET /categories/picker: the active category tree is public; vendors and the Super Admin page through it with GST', async () => {
       for (const role of [ROLES.VENDOR_OWNER, ROLES.SUPER_ADMIN]) {
         const first = await call('/api/categories/picker?limit=5&page=1', role);
         assert.equal(first.status, 200, role);
@@ -496,8 +496,9 @@ describe(
         'search finds it',
       );
       assert.equal((await call('/api/categories/picker?limit=51', ROLES.SUPER_ADMIN)).status, 422, 'page size is capped');
-      assert.equal((await call('/api/categories/picker', ROLES.CUSTOMER)).status, 403);
-      assert.equal((await call('/api/categories/picker')).status, 401, 'visitors are refused');
+      // Public on purpose (vendor sign-up and product forms read it before anyone has a store): no sign-in needed.
+      assert.equal((await call('/api/categories/picker', ROLES.CUSTOMER)).status, 200);
+      assert.equal((await call('/api/categories/picker')).status, 200, 'visitors can read it');
     });
 
     it('categories: the public list shows active categories only, without internal fields; the admin list is gated and carries tree, counts and GST', async () => {

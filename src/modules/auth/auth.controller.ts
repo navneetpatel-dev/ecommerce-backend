@@ -1,3 +1,4 @@
+import { stopImpersonation as stopImpersonationSession } from './impersonation';
 import { Request, Response } from 'express';
 import { OTP_RESEND_COOLDOWN_SECONDS } from './otpCooldown';
 import { asyncHandler } from '@core/http/asyncHandler';
@@ -246,6 +247,15 @@ export const me = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const impersonate = asyncHandler(async (req: Request, res: Response) => {
-  const result = await authService.impersonateUser(req.user!, req.params.userId!);
+  const result = await authService.impersonateUser(req.user!, req.params.userId!, req.body.reason);
   res.status(200).json(ok(result));
+});
+
+export const stopImpersonation = asyncHandler(async (req: Request, res: Response) => {
+  await stopImpersonationSession({
+    userId: req.user!.id,
+    impersonatedBy: req.user!.impersonatedBy,
+    bearer: (req.headers.authorization ?? '').slice('Bearer '.length).trim(),
+  });
+  res.json(ok({ stopped: true }));
 });

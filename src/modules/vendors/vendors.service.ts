@@ -48,6 +48,7 @@ import type {
 import { User } from '@database/models/user.model';
 import { RefreshToken } from '@database/models/refreshToken.model';
 import { notificationsService } from '@modules/notifications/notifications.service';
+import { formatBlockDate } from '@modules/notifications/events/accountEvents';
 import { findSuperAdminUserIds, findVendorOwnerUserId } from '@modules/notifications/orderNotifications';
 import { logAudit } from '@modules/audit/audit.service';
 import { clearPermissionCache, resolvePermissionsForUser, userHasPermission } from '@middleware/rbac.middleware';
@@ -201,6 +202,7 @@ export class VendorsService {
       createdFrom: query.createdFrom,
       createdTo: query.createdTo,
       search: query.search,
+      extras: query,
       limit: query.limit,
       offset,
     });
@@ -385,7 +387,7 @@ export class VendorsService {
       action: 'VENDOR_APPROVE',
       entityType: 'Vendor',
       entityId: vendorId,
-      metadata: { commissionRate: data.commissionRate ?? null },
+      metadata: { vendorId, commissionRate: data.commissionRate ?? null, before: { status: 'PENDING' }, after: { status: 'APPROVED' } },
     });
     const ownerId = await findVendorOwnerUserId(vendorId);
     if (ownerId) {
@@ -420,7 +422,7 @@ export class VendorsService {
       action: 'VENDOR_REJECT',
       entityType: 'Vendor',
       entityId: vendorId,
-      metadata: { reason: data.reason },
+      metadata: { vendorId, reason: data.reason, before: { status: 'PENDING' }, after: { status: 'REJECTED' } },
     });
     const ownerId = await findVendorOwnerUserId(vendorId);
     if (ownerId) {
@@ -441,10 +443,7 @@ export class VendorsService {
 
       await vendorsRepository.update(
         vendorId,
-        {
-          status: VENDOR_STATUS.SUSPENDED,
-          suspensionReason: data.reason,
-        },
+        { status: VENDOR_STATUS.SUSPENDED, suspensionReason: data.reason, suspendedUntil: data.suspendedUntil ?? null },
         { transaction: t },
       );
     });
@@ -479,13 +478,14 @@ export class VendorsService {
       action: 'VENDOR_SUSPEND',
       entityType: 'Vendor',
       entityId: vendorId,
-      metadata: { reason: data.reason },
+      metadata: { vendorId, reason: data.reason, before: { status: 'APPROVED' }, after: { status: 'SUSPENDED', suspendedUntil: data.suspendedUntil?.toISOString() ?? null } },
     });
     const ownerId = await findVendorOwnerUserId(vendorId);
     if (ownerId) {
       void notificationsService.sendVendorSuspended(ownerId, vendorId, {
         businessName: updated.businessName,
         reason: data.reason,
+        untilSuffix: data.suspendedUntil ? ` It will be restored automatically on ${formatBlockDate(data.suspendedUntil)}.` : '',
       });
     }
     return updated;
@@ -501,10 +501,7 @@ export class VendorsService {
 
       await vendorsRepository.update(
         vendorId,
-        {
-          status: VENDOR_STATUS.APPROVED,
-          suspensionReason: null,
-        },
+        { status: VENDOR_STATUS.APPROVED, suspensionReason: null, suspendedUntil: null },
         { transaction: t },
       );
     });
@@ -516,7 +513,7 @@ export class VendorsService {
       action: 'VENDOR_UNSUSPEND',
       entityType: 'Vendor',
       entityId: vendorId,
-      metadata: {},
+      metadata: { vendorId, before: { status: 'SUSPENDED' }, after: { status: 'APPROVED' } },
     });
     const ownerId = await findVendorOwnerUserId(vendorId);
     if (ownerId) {
@@ -669,7 +666,7 @@ export class VendorsService {
           action: 'VENDOR_DELETED',
           entityType: 'Vendor',
           entityId: vendorId,
-          metadata: { businessName: vendor.businessName },
+          metadata: { vendorId, businessName: vendor.businessName, before: { deleted: false }, after: { deleted: true } },
           transaction: t,
         });
       }
@@ -707,7 +704,7 @@ export class VendorsService {
       action: 'VENDOR_DOCUMENT_VERIFY',
       entityType: 'VendorDocument',
       entityId: document.id,
-      metadata: { vendorId: document.vendorId, type: document.type },
+      metadata: { vendorId: document.vendorId, type: document.type, before: { verified: false }, after: { verified: true } },
     });
     void notifyKycDocumentApproved(document.id);
     return document;

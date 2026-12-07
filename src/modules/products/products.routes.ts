@@ -1,3 +1,4 @@
+import { blockWhenRestricted } from '@modules/userControls/restrictMode';
 import importRouter from './imports/import.routes';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
@@ -75,7 +76,7 @@ router.get('/:id', optionalAuthenticate, productsController.getProductById);
 router.get('/:id/frequently-bought-together', productsController.getFrequentlyBoughtTogether);
 
 // Vendor product management
-router.post('/', authenticate, requireApprovedVendor, authorize(PERMISSIONS.PRODUCT_CREATE), validate(CreateProductSchema), productsController.createProduct);
+router.post('/', authenticate, requireApprovedVendor, blockWhenRestricted('vendor'), authorize(PERMISSIONS.PRODUCT_CREATE), validate(CreateProductSchema), productsController.createProduct);
 // Assisted listing: a platform admin lists a product for an approved vendor (needs both powers, so a
 // vendor, who lacks product.manage, cannot reach it) and submits it with the vendor's consent noted.
 router.post(
@@ -126,6 +127,7 @@ router.post(
   '/:id/submit',
   authenticate,
   requireApprovedVendor,
+  blockWhenRestricted('vendor'),
   authorize(PERMISSIONS.PRODUCT_UPDATE),
   checkOwnership('product'),
   productsController.submitForApproval,

@@ -1,3 +1,5 @@
+import { assertNotSuperAdmin } from '@modules/userControls/adminTarget';
+import { assertUserSettled } from '@modules/userControls/deletionGuards';
 import { creationKey, creationReceipt, runCreationOperation } from '@core/http/creationOperation';
 import { vendorOwnerCandidates } from './vendorOwnerCandidates';
 import { Request, Response } from 'express';
@@ -105,11 +107,13 @@ export const createUser = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const resendInvite = asyncHandler(async (req: Request, res: Response) => {
+  await assertNotSuperAdmin(req.params.id!);
   const result = await usersService.resendUserInvite(req.params.id!, req.user!.id);
   res.json(ok(result));
 });
 
 export const revokeInvite = asyncHandler(async (req: Request, res: Response) => {
+  await assertNotSuperAdmin(req.params.id!);
   const result = await usersService.revokeUserInvite(req.params.id!, req.user!.id);
   res.json(ok(result));
 });
@@ -126,6 +130,9 @@ export const updateUserStatus = asyncHandler(async (req: Request, res: Response)
 });
 
 export const deleteUser = asyncHandler(async (req: Request, res: Response) => {
+  // Not a Super Admin, and not an account that still has orders, refunds or a store with open business.
+  await assertNotSuperAdmin(req.params.id!);
+  await assertUserSettled(req.params.id!);
   await usersService.deleteUser(req.params.id!, req.user!);
   res.status(204).send();
 });

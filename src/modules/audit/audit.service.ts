@@ -4,6 +4,7 @@ import { Op, type Transaction } from 'sequelize';
 import { sequelize } from '@database/models';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { getRequestContext } from '@core/context/requestContext';
+import { sanitizeAuditMetadata } from './auditSanitize';
 import { toPlain, type PlainRow } from '@core/repository/toPlain';
 
 export async function logAudit(input: {
@@ -19,7 +20,7 @@ export async function logAudit(input: {
   // acting admin, without every one of this module's ~50 call sites passing it through.
   const impersonatedBy = getRequestContext()?.impersonatedBy;
   const metadata = {
-    ...(payload.metadata ?? {}),
+    ...sanitizeAuditMetadata(payload.metadata, payload.entityType),
     ...(impersonatedBy ? { impersonatedBy } : {}),
   };
   return AuditLog.create(
@@ -47,6 +48,8 @@ export type AuditListFilters = {
   /** Free-text match against the actor's name/email (case-insensitive substring). */
   actor?: string;
   vendorId?: string;
+  /** Everything about one user: their own rows, their wallet, and rows that name them in the metadata. */
+  userId?: string;
   from?: Date;
   to?: Date;
 };
@@ -56,7 +59,7 @@ export async function listAudit(
   filters: AuditListFilters = {},
 ) {
   const offset = paginationOffset(query.page, query.limit);
-  const { entityType, actorId, actor, vendorId, from, to } = filters;
+  const { entityType, actorId, actor, vendorId, userId, from, to } = filters;
 
   const where: Record<PropertyKey, unknown> = {};
   if (entityType) where.entityType = { [Op.eq]: entityType };
@@ -67,6 +70,15 @@ export async function listAudit(
       { [Op.and]: [{ entityType: 'Vendor' }, { entityId: vendorId }] },
     ];
   }
+  if (userId) {
+    const about = {
+      [Op.or]: [
+        sequelize.literal(`"AuditLog"."metadata"->>'userId' = ${sequelize.escape(userId)}`),
+        { [Op.and]: [{ entityType: { [Op.in]: ['User', 'UserWallet'] } }, { entityId: userId }] },
+      ],
+    };
+    where[Op.and as unknown as string] = [about];
+  }
   if (from || to) {
     where.createdAt = {
       ...(from ? { [Op.gte]: from } : {}),
@@ -75,7 +87,7 @@ export async function listAudit(
   }
 
   const { rows, count } = await AuditLog.findAndCountAll({
-    where: Object.keys(where).length ? where : undefined,
+    where: Reflect.ownKeys(where).length ? where : undefined,
     include: [
       {
         model: User,

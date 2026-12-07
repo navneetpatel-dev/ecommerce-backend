@@ -4,6 +4,8 @@ import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { cascadeDeleteEntityMedia, deleteS3ObjectIfReplaced, S3_ENTITY_TYPES } from '@core/s3';
 import { invalidateBlockedUserCache } from '@middleware/auth.middleware';
+import { adminUserFields, type AdminUserFields } from '@modules/userControls/userAdminFields';
+import { changeUserStatus } from '@modules/userControls/userStatusControl';
 import { usersRepository } from './users.repository';
 import { addressesRepository } from './addresses.repository';
 import { authRepository } from '../auth/auth.repository';
@@ -37,7 +39,6 @@ import type {
   ListAssigneesQuery,
   AdminCreateUserRequest,
 } from './users.dto';
-import { notifyAccountStatusChange } from '@modules/notifications/events/accountEvents';
 import {
   createUserByAdminWithOutcome as runCreateUserByAdmin,
   fetchLastInviteForUser,
@@ -478,12 +479,13 @@ export class UsersService {
       emailMarketingConsent: query.emailMarketingConsent,
       createdFrom: query.createdFrom,
       createdTo: query.createdTo,
+      extras: query,
       limit: query.limit,
       offset,
     });
 
     return {
-      users: rows.map(serializeProfile),
+      users: rows.map((row) => ({ ...serializeProfile(row), ...adminUserFields(row) })),
       pagination: buildPaginationMeta(count, query.page, query.limit),
     };
   }
@@ -675,14 +677,14 @@ export class UsersService {
   }
 
   async getUserById(userId: string): Promise<
-    SerializedUserProfile & {
+    SerializedUserProfile & AdminUserFields & {
       createdByUser: { id: string; name: string; email: string } | null;
       lastInvite: UserLastInvite;
     }
   > {
     const user = await usersRepository.findById(userId, { include: profileInclude });
     if (!user) throw new NotFoundError('User');
-    const serialized = serializeProfile(user);
+    const serialized = { ...serializeProfile(user), ...adminUserFields(user) };
     const [creator, lastInvite] = await Promise.all([
       serialized.createdBy ? User.findByPk(serialized.createdBy, { attributes: ['id', 'name', 'email'] }) : Promise.resolve(null),
       fetchLastInviteForUser(user.id),
@@ -707,45 +709,7 @@ export class UsersService {
   }
 
   async updateUserStatus(userId: string, data: UpdateUserStatusRequest, actor?: { id: string; role?: { name: string } }) {
-    await sequelize.transaction(async (t: Transaction) => {
-      if (actor?.id === userId) {
-        throw new ForbiddenError('Cannot change your own account status — ask another administrator');
-      }
-
-      const user = await usersRepository.findById(userId, {
-        include: [{ model: Role, as: 'role' }],
-        transaction: t,
-      });
-      if (!user) throw new NotFoundError('User');
-
-      const targetRoleName = (user as User & { role?: { name?: string } }).role?.name;
-      const actorRoleName = actor?.role?.name;
-
-      if (targetRoleName === ROLES.SUPER_ADMIN && actorRoleName !== ROLES.SUPER_ADMIN) {
-        throw new ForbiddenError('Cannot modify status of a super administrator');
-      }
-
-      await usersRepository.update(userId, data, { transaction: t });
-      t.afterCommit(() => {
-        invalidateBlockedUserCache(userId);
-        void notifyAccountStatusChange(userId, user.status, data.status);
-      });
-
-      if (data.status === USER_STATUS.BLOCKED) {
-        await authRepository.deleteRefreshTokensByUser(userId);
-      }
-
-      if (actor) {
-        await logAudit({
-          actorId: actor.id,
-          action: 'USER_STATUS_UPDATED',
-          entityType: 'User',
-          entityId: userId,
-          metadata: { previousStatus: user.status, newStatus: data.status },
-          transaction: t,
-        });
-      }
-    });
+    await changeUserStatus(userId, data, actor);
     return this.getUserById(userId);
   }
 
@@ -776,6 +740,7 @@ export class UsersService {
           action: 'USER_DELETED',
           entityType: 'User',
           entityId: userId,
+          metadata: { userId, before: { deleted: false }, after: { deleted: true } },
           transaction: t,
         });
       }

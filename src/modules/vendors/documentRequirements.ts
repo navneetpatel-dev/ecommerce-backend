@@ -91,6 +91,8 @@ export type KycChecklistItem = {
   verified: boolean;
   rejectionReason: string | null;
   verifiedById: string | null;
+  /** The day the document lapses (a licence, a certificate), if it has one. */
+  expiresAt: string | null;
 };
 
 export async function buildKycChecklist(
@@ -128,6 +130,7 @@ export async function buildKycChecklist(
         verified: false,
         rejectionReason: null,
         verifiedById: null,
+        expiresAt: null,
       };
     }
     if (doc.verified) {
@@ -139,6 +142,7 @@ export async function buildKycChecklist(
         verified: true,
         rejectionReason: null,
         verifiedById: doc.verifiedById,
+        expiresAt: doc.expiresAt ?? null,
       };
     }
     if (doc.rejectedAt) {
@@ -150,6 +154,7 @@ export async function buildKycChecklist(
         verified: false,
         rejectionReason: doc.rejectionReason,
         verifiedById: null,
+        expiresAt: doc.expiresAt ?? null,
       };
     }
     return {
@@ -160,6 +165,7 @@ export async function buildKycChecklist(
       verified: false,
       rejectionReason: doc.rejectionReason,
       verifiedById: null,
+      expiresAt: doc.expiresAt ?? null,
     };
   });
 

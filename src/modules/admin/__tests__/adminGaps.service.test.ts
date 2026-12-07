@@ -42,7 +42,7 @@ describe('Admin gap fixes', () => {
   });
 
   describe('super admin guards on user status', () => {
-    it('rejects blocking a SUPER_ADMIN from a non-super-admin', async () => {
+    it('refuses blocking a SUPER_ADMIN, whoever asks', async () => {
       stubInfrastructure();
       mock.method(usersRepository, 'findById', async () => ({
         id: 'superadmin-1',
@@ -52,7 +52,7 @@ describe('Admin gap fixes', () => {
       await assert.rejects(
         () =>
           usersService.updateUserStatus('superadmin-1', { status: USER_STATUS.BLOCKED }, admin),
-        (err: unknown) => err instanceof ForbiddenError && /super administrator/i.test(err.message),
+        (err: unknown) => err instanceof Error && (err as { code?: string }).code === 'SUPER_ADMIN_PROTECTED',
       );
     });
 

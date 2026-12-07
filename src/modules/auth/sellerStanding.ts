@@ -2,6 +2,8 @@ import { VENDOR_STATUS } from '@core/constants/statuses';
 import { ERROR_CODES } from '@core/constants/errors';
 import { AppError } from '@core/errors/AppError';
 import { Vendor } from '@database/models/vendor.model';
+import { formatBlockDate } from '@modules/notifications/events/accountEvents';
+import { restoreVendorIfSuspensionExpired } from '@modules/vendorControls/vendorSuspension';
 import { settingsService } from '@modules/settings/settings.service';
 
 /**
@@ -10,13 +12,16 @@ import { settingsService } from '@modules/settings/settings.service';
  */
 export async function suspendedSellerMessage(vendorId: string | null | undefined): Promise<string | null> {
   if (!vendorId) return null;
-  const vendor = await Vendor.findByPk(vendorId, { attributes: ['status', 'suspensionReason'] });
+  const vendor = await Vendor.findByPk(vendorId, { attributes: ['status', 'suspensionReason', 'suspendedUntil'] });
   if (vendor?.status !== VENDOR_STATUS.SUSPENDED) return null;
+  // A timed suspension ends by itself: whoever asks first after the date restores the store.
+  if (vendor.suspendedUntil && vendor.suspendedUntil <= new Date() && (await restoreVendorIfSuspensionExpired(vendorId))) return null;
   const { supportEmail } = await settingsService.getPlatformSettings();
   const reason = vendor.suspensionReason?.trim().replace(/[.\s]+$/, '');
   return [
     'Your seller account is suspended, so you cannot sign in or use it.',
     reason ? `Reason: ${reason}.` : '',
+    vendor.suspendedUntil ? `It will be restored automatically on ${formatBlockDate(vendor.suspendedUntil)}.` : '',
     `If you think this is a mistake, write to ${supportEmail}.`,
   ].filter(Boolean).join(' ');
 }

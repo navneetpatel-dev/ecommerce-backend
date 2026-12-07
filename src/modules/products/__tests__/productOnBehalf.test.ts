@@ -11,6 +11,7 @@ import { PRODUCT_STATUS } from '@core/constants/statuses';
 import { notificationsService } from '@modules/notifications/notifications.service';
 import { settingsService } from '@modules/settings/settings.service';
 import { vendorsService } from '@modules/vendors/vendors.service';
+import { vendorsRepository } from '@modules/vendors/vendors.repository';
 import { productsRepository } from '../products.repository';
 import { productsService } from '../products.service';
 import { createProductOnBehalf, submitProductOnBehalf } from '../productOnBehalf.service';
@@ -107,6 +108,8 @@ describe('submitProductOnBehalf', () => {
     mock.method(vendorsService, 'assertCategoriesKycSatisfied', async () => undefined);
     mock.method(categoriesService, 'browsePath', async () => 'open');
     mock.method(vendorsService, 'assertNotSuspended', async () => undefined);
+    // The approval gate looks the store up by id; this store is an approved one.
+    mock.method(vendorsRepository, 'findById', async () => ({ id: VENDOR_ID, status: 'APPROVED' }) as never);
     mock.method(productsRepository, 'update', async (_id: string, fields: Record<string, unknown>) => {
       updates.push(fields);
       return undefined as never;

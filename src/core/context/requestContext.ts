@@ -4,6 +4,13 @@ interface RequestContextStore {
   requestId?: string;
   /** The acting admin's user id, when the current request is running under impersonation. */
   impersonatedBy?: string | null;
+  /** The Super Admin placing an order for a customer, while that order is being placed. */
+  assistedBy?: string | null;
+}
+
+/** Runs `work` marked as done by this admin on a customer's behalf, so what it sends can say so. */
+export function runAssistedBy<T>(adminId: string, work: () => Promise<T>): Promise<T> {
+  return requestContextStorage.run({ ...(requestContextStorage.getStore() ?? {}), assistedBy: adminId }, work);
 }
 
 export const requestContextStorage = new AsyncLocalStorage<RequestContextStore>();

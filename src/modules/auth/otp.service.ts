@@ -1,3 +1,4 @@
+import { withExpiredBlockLiftedQuietly } from '@modules/userControls/blockedAccount';
 import { scheduleCredentialMail } from './credentialMail';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
@@ -61,7 +62,8 @@ export class OtpService {
     // used to find out who shops here. An unverified account gets its
     // verification link instead of a code. Within a minute of the last one, nothing is sent (C-07).
     if (!(await otpCooldown.claim(email))) return;
-    const user = await authRepository.findByEmail(email);
+    const found = await authRepository.findByEmail(email);
+    const user = found ? await withExpiredBlockLiftedQuietly(found) : null;
     if (!user || user.status === USER_STATUS.BLOCKED) return;
     // Here the email is the whole point, so a failure to send it is reported (and the minute
     // of cooldown is given back) instead of telling the shopper a code is on its way.
@@ -88,7 +90,8 @@ export class OtpService {
 
   async verifyLoginCode(email: string, code: string) {
     const result = await sequelize.transaction(async (transaction) => {
-      const user = await authRepository.findByEmail(email);
+      const found = await authRepository.findByEmail(email);
+      const user = found ? await withExpiredBlockLiftedQuietly(found) : null;
       if (!user || user.status === USER_STATUS.BLOCKED) {
         return {
           user: null,

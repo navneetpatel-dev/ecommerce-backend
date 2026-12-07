@@ -1,3 +1,4 @@
+import { blockWhenRestricted } from '@modules/userControls/restrictMode';
 import { Router } from 'express';
 import * as checkoutController from './checkout.controller';
 import { authenticate } from '@middleware/auth.middleware';
@@ -27,6 +28,7 @@ router.post(
   '/',
   authenticate,
   blockNewPurchasesDuringMaintenance,
+  blockWhenRestricted('customer'),
   validate(CreateCheckoutSchema),
   checkoutController.createCheckout,
 );
@@ -51,6 +53,7 @@ router.post(
   '/resume',
   authenticate,
   blockNewPurchasesDuringMaintenance,
+  blockWhenRestricted('customer'),
   validate(ResumeCheckoutSchema),
   checkoutController.resumeCheckout,
 );

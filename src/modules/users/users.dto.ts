@@ -1,3 +1,4 @@
+import { tagFilterQuery } from '@modules/adminTags/adminTags.dto';
 import { inclusiveReportFrom, inclusiveReportTo } from '@modules/reports/engine/queryHelpers';
 import { newPassword } from '@core/validation/creationFields';
 import { z } from 'zod';
@@ -23,9 +24,31 @@ export const UpdateUserProfileSchema = z.object({
   avatarUrl: z.string().url().optional().nullable(),
 });
 
-export const UpdateUserStatusSchema = z.object({
-  status: z.enum(USER_STATUS_VALUES),
-});
+const ONE_YEAR_MS = 366 * 24 * 60 * 60 * 1000;
+
+/**
+ * Blocking needs a written reason (the person is told it) and may carry an end date, up to a year
+ * ahead. Unblocking carries neither.
+ */
+export const UpdateUserStatusSchema = z
+  .object({
+    status: z.enum(USER_STATUS_VALUES),
+    reason: z.string().trim().min(10, 'Give a reason of at least 10 characters').max(500).optional(),
+    blockedUntil: z.coerce.date().optional(),
+  })
+  .strict()
+  .superRefine((value, ctx) => {
+    if (value.status === 'BLOCKED') {
+      if (!value.reason) ctx.addIssue({ code: 'custom', path: ['reason'], message: 'A reason is required to block an account' });
+      if (value.blockedUntil) {
+        const ahead = value.blockedUntil.getTime() - Date.now();
+        if (ahead <= 0) ctx.addIssue({ code: 'custom', path: ['blockedUntil'], message: 'The end date must be in the future' });
+        if (ahead > ONE_YEAR_MS) ctx.addIssue({ code: 'custom', path: ['blockedUntil'], message: 'Block for at most one year, or leave the end date empty' });
+      }
+    } else if (value.reason || value.blockedUntil) {
+      ctx.addIssue({ code: 'custom', path: ['reason'], message: 'A reason and end date apply only when blocking' });
+    }
+  });
 
 export const GetUsersQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
@@ -36,6 +59,11 @@ export const GetUsersQuerySchema = z.object({
   unlinkedOnly: optionalQueryBoolean,
   accountType: z.enum(['unlinked', 'vendor_linked']).optional(),
   emailVerified: optionalQueryBoolean,
+  /** Admin list: only accounts carrying this tag, restricted or not, or signed in within a window. */
+  tag: tagFilterQuery,
+  restricted: optionalQueryBoolean,
+  lastLoginFrom: z.coerce.date().optional().transform((value) => (value ? inclusiveReportFrom(value) : undefined)),
+  lastLoginTo: z.coerce.date().optional().transform((value) => (value ? inclusiveReportTo(value) : undefined)),
   emailMarketingConsent: optionalQueryBoolean,
   createdFrom: z.coerce
     .date()
