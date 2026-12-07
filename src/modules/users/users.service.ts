@@ -458,6 +458,7 @@ export class UsersService {
   /** Roles for the admin user-list role filter dropdown. */
   async listRoles(): Promise<Array<{ id: string; name: string }>> {
     const roles = await Role.findAll({
+      where: { name: ROLES.CUSTOMER },
       attributes: ['id', 'name'],
       order: [['name', 'ASC']],
     });

@@ -246,6 +246,17 @@ describe('finding a user to adjust a wallet', { skip: SKIP_ON_DEV_DB }, () => {
     );
   });
 
+  it('never offers a Super Admin as the account to adjust', async (t) => {
+    const [admin] = await q<{ id: string; email: string }>(
+      `SELECT u.id, u.email FROM users u JOIN roles r ON r.id = u."roleId" WHERE r.name = 'SUPER_ADMIN' AND u."deletedAt" IS NULL LIMIT 1`,
+    );
+    if (!admin) return t.skip('no super admin');
+    const byEmail = await call(`/api/admin/wallet/users?search=${encodeURIComponent(admin.email)}`, ROLES.SUPER_ADMIN);
+    assert.equal(byEmail.status, 200);
+    assert.deepEqual(byEmail.data, []);
+    assert.deepEqual((await call(`/api/admin/wallet/users?search=${admin.id}`, ROLES.SUPER_ADMIN)).data, []);
+  });
+
   it('nobody else gets the lookup, and it cannot be used to browse everyone', async () => {
     for (const role of OTHERS) assert.equal((await call('/api/admin/wallet/users?search=priya', role)).status, 403, role);
     assert.equal((await call('/api/admin/wallet/users?search=priya')).status, 401);
