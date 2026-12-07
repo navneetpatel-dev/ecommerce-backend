@@ -237,4 +237,30 @@ describe('Super Admin controls on customers and stores', { skip: SKIP_ON_DEV_DB 
       assert.ok(!JSON.stringify(rows2).includes('accountNumber'), 'no bank numbers in the log');
     });
   });
+  describe('who the Users list shows', () => {
+    it('lists customers only: no store owner and no Super Admin, in the list, the search, the role filter or the CSV', async () => {
+      const customer = await world.createActor('CUSTOMER');
+      const ids = async (path: string) => {
+        const reply = world.expectStatus(await world.call('GET', path, world.admin), 200, path);
+        return (reply.data as Array<{ id: string }>).map((user) => user.id);
+      };
+      const listed = await ids(`/users?search=${encodeURIComponent(customer.email)}&limit=50`);
+      assert.deepEqual(listed, [customer.id], 'a customer is listed');
+      for (const hidden of [world.a.owner, world.admin]) {
+        assert.deepEqual(await ids(`/users?search=${encodeURIComponent(hidden.email)}&limit=50`), [], 'found by their own email: still hidden');
+      }
+      const everyone = await ids('/users?limit=100');
+      assert.ok(!everyone.includes(world.a.owner.id) && !everyone.includes(world.admin.id));
+      const owners = await rows(`SELECT u.id FROM users u JOIN roles r ON r.id = u."roleId" WHERE r.name <> 'CUSTOMER' AND u."deletedAt" IS NULL`, {});
+      const asked = world.expectStatus(await world.call('GET', '/users/roles', world.admin), 200, 'roles');
+      assert.deepEqual((asked.data as Array<{ name: string }>).map((role) => role.name), ['CUSTOMER'], 'the role filter offers customers only');
+      const customerRole = (asked.data as Array<{ id: string }>)[0]!.id;
+      assert.ok((await ids(`/users?roleId=${customerRole}&limit=100`)).length >= 1);
+      assert.ok(owners.length >= 2, 'the fixture really has non-customers to hide');
+      const csv = await world.call('GET', '/users/export', world.admin);
+      assert.equal(csv.status, 200);
+      assert.ok(!csv.text.includes(world.a.owner.email) && !csv.text.includes(world.admin.email), 'the CSV leaves them out too');
+      assert.equal((await world.call('GET', `/users/${world.a.owner.id}`, world.admin)).status, 200, 'a store owner still opens from their store page');
+    });
+  });
 });

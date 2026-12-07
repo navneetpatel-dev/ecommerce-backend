@@ -3,7 +3,7 @@ import { BaseRepository } from '@core/repository/BaseRepository';
 import { User } from '@database/models/user.model';
 import { Op } from 'sequelize';
 import { extraUserConditions, type UserListExtras } from './userListFilters';
-import type { UserStatus } from '@core/constants/statuses';
+import { ROLES, type UserStatus } from '@core/constants/statuses';
 
 export class UsersRepository extends BaseRepository<User> {
   constructor() {
@@ -73,7 +73,8 @@ export class UsersRepository extends BaseRepository<User> {
       offset: filters.offset,
       distinct: true,
       col: 'id',
-      include: ['role'],
+      // Only customers: store owners are managed under Vendors, and Super Admins are in no list.
+      include: [{ association: 'role', required: true, where: { name: ROLES.CUSTOMER } }],
       order: [['createdAt', 'DESC']],
     });
   }

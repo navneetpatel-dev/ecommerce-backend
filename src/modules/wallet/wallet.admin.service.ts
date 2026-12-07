@@ -1,4 +1,5 @@
 import {
+  ROLES,
   WALLET_POINT_SOURCE,
   WALLET_REFERENCE_TYPE,
 } from '@core/constants/statuses';
@@ -34,6 +35,8 @@ export class WalletAdminService {
       : { [Op.or]: [{ name: { [Op.iLike]: `%${escapeLikePattern(term)}%` } }, { email: { [Op.iLike]: `%${escapeLikePattern(term)}%` } }] };
     const rows = await User.findAll({
       where,
+      // A Super Admin is never offered as an account to adjust.
+      include: [{ association: 'role', attributes: [], required: true, where: { name: { [Op.ne]: ROLES.SUPER_ADMIN } } }],
       attributes: ['id', 'name', 'email', 'status'],
       order: [['name', 'ASC'], ['email', 'ASC']],
       limit,

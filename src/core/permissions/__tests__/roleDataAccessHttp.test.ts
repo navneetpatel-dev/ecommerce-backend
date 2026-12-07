@@ -228,7 +228,8 @@ describe('finding a user to adjust a wallet', { skip: SKIP_ON_DEV_DB }, () => {
   let target: { id: string; name: string; email: string } | undefined;
   before(async () => {
     [target] = await q<{ id: string; name: string; email: string }>(
-      `SELECT id, name, email FROM users WHERE "deletedAt" IS NULL ORDER BY "createdAt" DESC, email LIMIT 1`,
+      `SELECT u.id, u.name, u.email FROM users u JOIN roles r ON r.id = u."roleId"
+       WHERE u."deletedAt" IS NULL AND r.name <> 'SUPER_ADMIN' ORDER BY u."createdAt" DESC, u.email LIMIT 1`,
     );
   });
 
@@ -244,6 +245,17 @@ describe('finding a user to adjust a wallet', { skip: SKIP_ON_DEV_DB }, () => {
       [target.id],
       'a pasted id still resolves',
     );
+  });
+
+  it('never offers a Super Admin as the account to adjust', async (t) => {
+    const [admin] = await q<{ id: string; email: string }>(
+      `SELECT u.id, u.email FROM users u JOIN roles r ON r.id = u."roleId" WHERE r.name = 'SUPER_ADMIN' AND u."deletedAt" IS NULL LIMIT 1`,
+    );
+    if (!admin) return t.skip('no super admin');
+    const byEmail = await call(`/api/admin/wallet/users?search=${encodeURIComponent(admin.email)}`, ROLES.SUPER_ADMIN);
+    assert.equal(byEmail.status, 200);
+    assert.deepEqual(byEmail.data, []);
+    assert.deepEqual((await call(`/api/admin/wallet/users?search=${admin.id}`, ROLES.SUPER_ADMIN)).data, []);
   });
 
   it('nobody else gets the lookup, and it cannot be used to browse everyone', async () => {
