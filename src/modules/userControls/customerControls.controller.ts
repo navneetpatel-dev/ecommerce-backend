@@ -1,9 +1,9 @@
 import type { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
-import { blacklistCustomerAddress, editCustomerAddress, listCustomerAddresses, unblacklistCustomerAddress, verifyCustomerAddress } from './adminAddresses';
+import { blacklistCustomerAddress, createCustomerAddress, editCustomerAddress, listCustomerAddresses, unblacklistCustomerAddress, verifyCustomerAddress } from './adminAddresses';
 import { addToCustomerCart, cancelCustomerOrder, changeCustomerCartLine, customerCart, issueSupportCoupon, placeAssistedOrder, quoteAssistedOrder, removeCustomerCartLine } from './assistedCheckout';
-import { contentCounts, moderateCustomerContent } from './contentModeration';
+import { contentCounts, listCustomerContentItems, moderateCustomerContent } from './contentModeration';
 import { adjustCustomerBalance, customerReturns, customerTickets, customerWallet } from './customerViews';
 import { cashbackView } from './rewardsView';
 
@@ -29,6 +29,7 @@ export const customerControls = {
   adjustBalance: asyncHandler(async (req: Request, res: Response) => res.json(ok(await adjustCustomerBalance(id(req), req.body, actor(req))))),
 
   addresses: asyncHandler(async (req: Request, res: Response) => res.json(ok(await listCustomerAddresses(id(req))))),
+  createAddress: asyncHandler(async (req: Request, res: Response) => res.status(201).json(ok(await createCustomerAddress(id(req), req.body, actor(req))))),
   editAddress: asyncHandler(async (req: Request, res: Response) => res.json(ok(await editCustomerAddress(id(req), req.params.addressId!, req.body, actor(req))))),
   verifyAddress: asyncHandler(async (req: Request, res: Response) => res.json(ok(await verifyCustomerAddress(id(req), req.params.addressId!, actor(req))))),
   blacklistAddress: asyncHandler(async (req: Request, res: Response) => res.json(ok(await blacklistCustomerAddress(id(req), req.params.addressId!, req.body.reason, actor(req))))),
@@ -44,5 +45,9 @@ export const customerControls = {
   supportCoupon: asyncHandler(async (req: Request, res: Response) => res.status(201).json(ok(await issueSupportCoupon(id(req), req.body, actor(req))))),
 
   contentCounts: asyncHandler(async (req: Request, res: Response) => res.json(ok(await contentCounts(id(req))))),
+  contentItems: asyncHandler(async (req: Request, res: Response) => {
+    const result = await listCustomerContentItems(id(req), req.query as never);
+    res.json(ok(result.items, { pagination: result.pagination }));
+  }),
   moderateContent: asyncHandler(async (req: Request, res: Response) => res.json(ok(await moderateCustomerContent(id(req), req.body, actor(req))))),
 };

@@ -12,6 +12,8 @@ import { logAudit } from '@modules/audit/audit.service';
 import { ordersService } from '@modules/orders/orders.service';
 import { cartService } from '@modules/cart/cart.service';
 import { checkoutService } from '@modules/checkout/checkout.service';
+import { inAppNotificationsService } from '@modules/notifications/inAppNotifications.service';
+import { notificationsService } from '@modules/notifications/notifications.service';
 import { findSuperAdminUserIds } from '@modules/notifications/orderNotifications';
 import { assertCustomerVisible, assertNotSuperAdmin } from './adminTarget';
 import { adminReason } from './userControls.dto';
@@ -151,7 +153,11 @@ export const SupportCouponSchema = z
     reason: adminReason,
   })
   .strict()
-  .refine((v) => v.type !== 'PERCENTAGE' || v.value <= 100, { message: 'A percentage is at most 100', path: ['value'] });
+  .refine((v) => v.type !== 'PERCENTAGE' || v.value <= 100, { message: 'A percentage is at most 100', path: ['value'] })
+  .refine((v) => v.type !== 'FIXED' || v.maxDiscount == null || v.maxDiscount >= v.value, {
+    message: 'Max discount cap cannot be less than the fixed discount value',
+    path: ['maxDiscount'],
+  });
 export type SupportCouponRequest = z.infer<typeof SupportCouponSchema>;
 
 export async function issueSupportCoupon(userId: string, data: SupportCouponRequest, actor: Actor): Promise<{ code: string; endDate: Date }> {
@@ -192,6 +198,36 @@ export async function issueSupportCoupon(userId: string, data: SupportCouponRequ
     );
     await logAudit({ actorId: actor.id, action: 'SUPPORT_COUPON_ISSUED', entityType: 'User', entityId: userId, metadata: { userId, code, type: data.type, value: data.value, reason: data.reason }, transaction: t });
   });
+  const capText = data.maxDiscount != null ? ` (up to ₹${data.maxDiscount})` : '';
+  const discountText =
+    data.type === 'PERCENTAGE'
+      ? `${data.value}% off${capText}`
+      : `₹${data.value} off${capText}`;
+  const daysText = `${data.validDays} day${data.validDays === 1 ? '' : 's'}`;
+  await Promise.allSettled([
+    notificationsService.enqueue({
+      userId,
+      type: 'ADMIN_MESSAGE',
+      referenceType: 'User',
+      referenceId: `${userId}:coupon:${code}`,
+      templateData: {
+        subject: `You received a promo code: ${code}`,
+        message: `Support issued a one-time promo code (${code}) for your account: ${discountText}, valid for ${daysText}. Apply it at checkout before it expires.`,
+      },
+      actorId: actor.id,
+    }),
+    inAppNotificationsService.bulkCreate([
+      {
+        userId,
+        broadcastId: null,
+        title: `Promo code: ${code}`,
+        message: `${discountText} · Valid for ${daysText}. Apply ${code} at checkout.`,
+        ctaLabel: 'Shop now',
+        ctaUrl: '/products',
+        category: 'PROMOTION',
+      },
+    ]),
+  ]).catch(() => undefined);
   return { code, endDate };
 }
 

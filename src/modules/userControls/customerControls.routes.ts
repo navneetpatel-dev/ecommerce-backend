@@ -4,9 +4,9 @@ import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { sensitiveAdminRateLimiter } from '@middleware/rateLimiter.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import { AddressParamsSchema, BlacklistAddressSchema, EditAddressSchema, VerifyAddressSchema } from './adminAddresses';
+import { AddressParamsSchema, BlacklistAddressSchema, CreateAddressSchema, EditAddressSchema, VerifyAddressSchema } from './adminAddresses';
 import { AssistedOrderSchema, CancelOrderSchema, OrderParamsSchema, CartEditQtySchema, CartEditSchema, CartItemParamsSchema, CartRemoveSchema, SupportCouponSchema } from './assistedCheckout';
-import { ModerateContentSchema } from './contentModeration';
+import { ContentItemsQuerySchema, ModerateContentSchema } from './contentModeration';
 import { AdjustBalanceSchema, CustomerListQuerySchema } from './customerViews';
 import { IdParamsSchema } from './userControls.dto';
 import { customerControls as c } from './customerControls.controller';
@@ -25,6 +25,7 @@ router.post('/:id/wallet-adjust', authenticate, authorize(PERMISSIONS.WALLET_ADJ
 // Saved delivery addresses.
 // The list has its own path: the plain `/:id/addresses` already exists and is left as it was.
 router.get('/:id/admin-addresses', ...read, c.addresses);
+router.post('/:id/admin-addresses', ...write, validate(CreateAddressSchema), c.createAddress);
 router.patch('/:id/addresses/:addressId', ...write.slice(0, 2), sensitiveAdminRateLimiter, validate(AddressParamsSchema, 'params'), validate(EditAddressSchema), c.editAddress);
 router.post('/:id/addresses/:addressId/verify', ...write.slice(0, 2), sensitiveAdminRateLimiter, validate(AddressParamsSchema, 'params'), validate(VerifyAddressSchema), c.verifyAddress);
 router.post('/:id/addresses/:addressId/blacklist', ...write.slice(0, 2), sensitiveAdminRateLimiter, validate(AddressParamsSchema, 'params'), validate(BlacklistAddressSchema), c.blacklistAddress);
@@ -42,6 +43,7 @@ router.post('/:id/support-coupon', ...write, validate(SupportCouponSchema), c.su
 
 // One-click moderation of everything the customer posted.
 router.get('/:id/content-counts', ...read, c.contentCounts);
+router.get('/:id/content-items', ...read, validate(ContentItemsQuerySchema, 'query'), c.contentItems);
 router.post('/:id/moderate-content', ...write, validate(ModerateContentSchema), c.moderateContent);
 
 export const customerControlsRouter = router;

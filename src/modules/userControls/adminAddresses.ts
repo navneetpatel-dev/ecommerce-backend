@@ -13,47 +13,62 @@ export const AddressParamsSchema = z.object({ id: z.string().uuid(), addressId: 
 
 const EDITABLE = ['line1', 'line2', 'city', 'state', 'pincode', 'recipientName', 'recipientPhone', 'deliveryInstructions'] as const;
 
+const addressBaseFields = {
+  line1: z
+    .string()
+    .trim()
+    .min(1, 'Address line 1 is required')
+    .max(255, 'Address line 1 cannot exceed 255 characters'),
+  line2: z
+    .string()
+    .trim()
+    .max(255, 'Address line 2 cannot exceed 255 characters')
+    .nullable()
+    .optional(),
+  city: z
+    .string()
+    .trim()
+    .min(1, 'City is required')
+    .max(100, 'City cannot exceed 100 characters'),
+  state: z
+    .string()
+    .trim()
+    .min(1, 'State is required')
+    .max(100, 'State cannot exceed 100 characters'),
+  pincode: z.string().trim().regex(/^\d{6}$/, 'A pincode has 6 digits'),
+  recipientName: z
+    .string()
+    .trim()
+    .min(1, 'Recipient name is required')
+    .max(100, 'Recipient name must be at most 100 characters')
+    .nullable()
+    .optional(),
+  recipientPhone: optionalPhoneSchema.optional().nullable(),
+  deliveryInstructions: z
+    .string()
+    .trim()
+    .max(500, 'Delivery instructions cannot exceed 500 characters')
+    .nullable()
+    .optional(),
+};
+
+export const CreateAddressSchema = z
+  .object({
+    ...addressBaseFields,
+    reason: adminReason,
+  })
+  .strict();
+
 export const EditAddressSchema = z
   .object({
-    line1: z
-      .string()
-      .trim()
-      .min(1, 'Address line 1 is required')
-      .max(255, 'Address line 1 cannot exceed 255 characters')
-      .optional(),
-    line2: z
-      .string()
-      .trim()
-      .max(255, 'Address line 2 cannot exceed 255 characters')
-      .nullable()
-      .optional(),
-    city: z
-      .string()
-      .trim()
-      .min(1, 'City is required')
-      .max(100, 'City cannot exceed 100 characters')
-      .optional(),
-    state: z
-      .string()
-      .trim()
-      .min(1, 'State is required')
-      .max(100, 'State cannot exceed 100 characters')
-      .optional(),
-    pincode: z.string().trim().regex(/^\d{6}$/, 'A pincode has 6 digits').optional(),
-    recipientName: z
-      .string()
-      .trim()
-      .min(1, 'Recipient name is required')
-      .max(100, 'Recipient name must be at most 100 characters')
-      .nullable()
-      .optional(),
-    recipientPhone: optionalPhoneSchema.optional().nullable(),
-    deliveryInstructions: z
-      .string()
-      .trim()
-      .max(500, 'Delivery instructions cannot exceed 500 characters')
-      .nullable()
-      .optional(),
+    line1: addressBaseFields.line1.optional(),
+    line2: addressBaseFields.line2,
+    city: addressBaseFields.city.optional(),
+    state: addressBaseFields.state.optional(),
+    pincode: addressBaseFields.pincode.optional(),
+    recipientName: addressBaseFields.recipientName,
+    recipientPhone: addressBaseFields.recipientPhone,
+    deliveryInstructions: addressBaseFields.deliveryInstructions,
     reason: adminReason,
   })
   .strict()
@@ -61,6 +76,7 @@ export const EditAddressSchema = z
 export const BlacklistAddressSchema = z.object({ reason: adminReason }).strict();
 export const VerifyAddressSchema = z.object({ reason: adminReason.optional() }).strict();
 
+export type CreateAddressRequest = z.infer<typeof CreateAddressSchema>;
 export type EditAddressRequest = z.infer<typeof EditAddressSchema>;
 type Actor = { id: string };
 
@@ -113,6 +129,43 @@ async function lockAddress(userId: string, addressId: string, t: import('sequeli
 
 const audit = (actor: Actor, action: string, userId: string, addressId: string, extra: Record<string, unknown>, t: import('sequelize').Transaction) =>
   logAudit({ actorId: actor.id, action, entityType: 'Address', entityId: addressId, metadata: { userId, ...extra }, transaction: t });
+
+/** Creates a saved delivery address for the customer, with the reason kept in the audit log. */
+export async function createCustomerAddress(userId: string, data: CreateAddressRequest, actor: Actor): Promise<AdminAddress> {
+  return sequelize.transaction(async (t) => {
+    await assertNotSuperAdmin(userId, t);
+    if (!(await User.findByPk(userId, { attributes: ['id'], transaction: t }))) throw new NotFoundError('User');
+    await assertCustomerVisible(userId);
+    const existingCount = await Address.count({ where: { userId }, transaction: t });
+    const { reason, ...fields } = data;
+    const address = await Address.create(
+      {
+        userId,
+        line1: fields.line1,
+        line2: fields.line2 ?? null,
+        city: fields.city,
+        state: fields.state,
+        pincode: fields.pincode,
+        country: 'India',
+        recipientName: fields.recipientName ?? null,
+        recipientPhone: fields.recipientPhone ?? null,
+        deliveryInstructions: fields.deliveryInstructions ?? null,
+        isDefault: existingCount === 0,
+        verifiedAt: null,
+        verifiedBy: null,
+        blacklistedAt: null,
+        blacklistedReason: null,
+        blacklistedBy: null,
+        createdBy: actor.id,
+        updatedBy: null,
+        deletedBy: null,
+      },
+      { transaction: t },
+    );
+    await audit(actor, 'ADDRESS_CREATED_BY_ADMIN', userId, address.id, { reason, after: view(address) }, t);
+    return view(address);
+  });
+}
 
 /** Corrects a saved address. Any change takes the "verified" mark off, since what was checked is no longer what is saved. */
 export async function editCustomerAddress(userId: string, addressId: string, data: EditAddressRequest, actor: Actor): Promise<AdminAddress> {
