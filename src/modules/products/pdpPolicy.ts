@@ -126,37 +126,152 @@ export async function resolvePdpPolicy(product: Product): Promise<PdpPolicy> {
   };
 }
 
-export async function resolveCodForCatalogItems(
-  items: Array<{
-    categoryId?: string | null;
-    codEnabled?: boolean | null;
-    vendor?: { codEnabled?: boolean | null } | null;
-  }>,
+export type CodCatalogItem = {
+  categoryId?: string | null;
+  codEnabled?: boolean | null;
+  productName?: string | null;
+  variantSku?: string | null;
+  vendor?: { codEnabled?: boolean | null; businessName?: string | null } | null;
+};
+
+export type CodBlockerScope =
+  | 'empty'
+  | 'platform'
+  | 'order_min'
+  | 'order_max'
+  | 'product'
+  | 'seller'
+  | 'category';
+
+export type CodBlockerDetail = {
+  scope: CodBlockerScope;
+  reason: string;
+  sellerName?: string | null;
+  productName?: string | null;
+  variantSku?: string | null;
+  categoryName?: string | null;
+};
+
+export type CodEligibilityResult = {
+  available: boolean;
+  reasons: string[];
+  blockers: CodBlockerDetail[];
+};
+
+function formatCodItemLabel(item: CodCatalogItem): string {
+  if (item.productName && item.variantSku) {
+    return `${item.productName} (${item.variantSku})`;
+  }
+  return item.productName || item.variantSku || 'Cart item';
+}
+
+export async function assessCodForCatalogItems(
+  items: CodCatalogItem[],
   orderTotal: number,
-): Promise<boolean> {
-  if (!items.length) return false;
-  const settings = await settingsService.getPlatformSettings();
-  if (settings.codEnabled === false) return false;
-  if (orderTotal < Number(settings.codMinOrderValue ?? 0)) return false;
-  if (settings.codMaxOrderValue != null && orderTotal > Number(settings.codMaxOrderValue)) {
-    return false;
+): Promise<CodEligibilityResult> {
+  const blockers: CodBlockerDetail[] = [];
+  if (!items.length) {
+    return {
+      available: false,
+      reasons: ['Cart is empty'],
+      blockers: [{ scope: 'empty', reason: 'Cart is empty' }],
+    };
   }
 
-  const seenCategories = new Map<string, boolean>();
+  const settings = await settingsService.getPlatformSettings();
+  if (settings.codEnabled === false) {
+    blockers.push({
+      scope: 'platform',
+      reason: 'Cash on Delivery is disabled in platform settings',
+    });
+  }
+
+  const minOrder = Number(settings.codMinOrderValue ?? 0);
+  if (orderTotal < minOrder) {
+    blockers.push({
+      scope: 'order_min',
+      reason: `Order total (₹${orderTotal.toFixed(2)}) is below the Cash on Delivery minimum (₹${minOrder.toFixed(2)})`,
+    });
+  }
+
+  const maxOrder =
+    settings.codMaxOrderValue == null ? null : Number(settings.codMaxOrderValue);
+  if (maxOrder != null && orderTotal > maxOrder) {
+    blockers.push({
+      scope: 'order_max',
+      reason: `Order total (₹${orderTotal.toFixed(2)}) exceeds the Cash on Delivery limit (₹${maxOrder.toFixed(2)})`,
+    });
+  }
+
+  const seenCategories = new Map<string, string | null>();
   for (const item of items) {
-    if (item.codEnabled === false) return false;
-    if (item.vendor?.codEnabled === false) return false;
+    const label = formatCodItemLabel(item);
+    const productName = item.productName ?? null;
+    const variantSku = item.variantSku ?? null;
+    const sellerName = item.vendor?.businessName ?? null;
+    if (item.codEnabled === false) {
+      blockers.push({
+        scope: 'product',
+        reason: `${label} has Cash on Delivery disabled`,
+        productName,
+        variantSku,
+        sellerName,
+      });
+      continue;
+    }
+    if (item.vendor?.codEnabled === false) {
+      const seller = sellerName ? `Seller "${sellerName}"` : 'Seller';
+      blockers.push({
+        scope: 'seller',
+        reason: `${seller} has Cash on Delivery disabled for ${label}`,
+        sellerName,
+        productName,
+        variantSku,
+      });
+      continue;
+    }
     const categoryId = item.categoryId ?? null;
     if (!categoryId) continue;
-    let categoryCod = seenCategories.get(categoryId);
-    if (categoryCod === undefined) {
+    let blockingCategory = seenCategories.get(categoryId);
+    if (blockingCategory === undefined) {
       const chain = await categoriesService.walkCategoryAncestors(categoryId);
-      categoryCod = !chain.some((node) => node.codEnabled === false);
-      seenCategories.set(categoryId, categoryCod);
+      const disabledNode = chain.find((node) => node.codEnabled === false);
+      blockingCategory = disabledNode ? (disabledNode.name ?? 'Category') : null;
+      seenCategories.set(categoryId, blockingCategory);
     }
-    if (!categoryCod) return false;
+    if (blockingCategory !== null) {
+      blockers.push({
+        scope: 'category',
+        reason: `Category "${blockingCategory}" has Cash on Delivery disabled for ${label}`,
+        categoryName: blockingCategory,
+        productName,
+        variantSku,
+        sellerName,
+      });
+    }
   }
-  return true;
+
+  const seenReasons = new Set<string>();
+  const uniqueBlockers: CodBlockerDetail[] = [];
+  for (const blocker of blockers) {
+    if (seenReasons.has(blocker.reason)) continue;
+    seenReasons.add(blocker.reason);
+    uniqueBlockers.push(blocker);
+  }
+  const uniqueReasons = uniqueBlockers.map((blocker) => blocker.reason);
+  return {
+    available: uniqueBlockers.length === 0,
+    reasons: uniqueReasons,
+    blockers: uniqueBlockers,
+  };
+}
+
+export async function resolveCodForCatalogItems(
+  items: CodCatalogItem[],
+  orderTotal: number,
+): Promise<boolean> {
+  const assessment = await assessCodForCatalogItems(items, orderTotal);
+  return assessment.available;
 }
 
 export async function resolveCodEligibleAtPrice(

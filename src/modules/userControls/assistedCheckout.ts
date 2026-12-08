@@ -86,19 +86,36 @@ export const AssistedOrderSchema = z
   .strict();
 export type AssistedOrderRequest = z.infer<typeof AssistedOrderSchema>;
 
+function baseCheckoutBody(data: Omit<AssistedOrderRequest, 'reason'>) {
+  return {
+    shippingAddressId: data.shippingAddressId,
+    couponCode: data.couponCode,
+    couponCodes: undefined,
+    giftWrap: data.giftWrap,
+    giftMessage: data.giftMessage,
+    shippingMethodByVendor: {},
+  };
+}
+
 async function checkoutBody(userId: string, data: AssistedOrderRequest) {
-  const base = { shippingAddressId: data.shippingAddressId, couponCode: data.couponCode, couponCodes: undefined, giftWrap: data.giftWrap, giftMessage: data.giftMessage, shippingMethodByVendor: {} };
+  const base = baseCheckoutBody(data);
   if (data.payWith === 'COD') return { ...base, paymentMethod: 'COD' as const, walletAmountToUse: 0 };
   const quote = await checkoutService.getQuote(userId, { ...base, walletAmountToUse: 0, paymentMethod: 'RAZORPAY' });
   // The customer cannot pay the rest online from here, so the wallet must cover all of it.
-  if (quote.walletBalance < quote.grandTotal) throw new ValidationError('The wallet balance does not cover this order. Choose Cash on Delivery, or add to the wallet first.');
+  if (quote.walletBalance < quote.grandTotal) {
+    const shortfall = Math.max(0, quote.grandTotal - quote.walletBalance);
+    throw new ValidationError(
+      `Wallet balance is ₹${quote.walletBalance.toFixed(2)}, but the order total is ₹${quote.grandTotal.toFixed(2)} (shortfall ₹${shortfall.toFixed(2)}). Choose Cash on Delivery, or add to the wallet first.`,
+    );
+  }
   return { ...base, paymentMethod: 'RAZORPAY' as const, walletAmountToUse: quote.grandTotal };
 }
 
 export async function quoteAssistedOrder(userId: string, data: Omit<AssistedOrderRequest, 'reason'>) {
   await customer(userId);
-  const body = await checkoutBody(userId, { ...data, reason: 'quote only, no order is placed' });
-  return checkoutService.getQuote(userId, { ...body, paymentMethod: body.paymentMethod });
+  const base = baseCheckoutBody(data);
+  const paymentMethod = data.payWith === 'COD' ? ('COD' as const) : ('RAZORPAY' as const);
+  return checkoutService.getQuote(userId, { ...base, walletAmountToUse: 0, paymentMethod });
 }
 
 export async function placeAssistedOrder(userId: string, data: AssistedOrderRequest, actor: Actor, key?: string) {

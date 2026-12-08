@@ -12,6 +12,8 @@ export function catalogItemsForCod(items: CheckoutCartItem[]) {
     return {
       categoryId: product?.categoryId ?? null,
       codEnabled: product?.codEnabled ?? null,
+      productName: product?.name ?? null,
+      variantSku: item.variant?.sku ?? null,
       vendor: product?.vendor ?? product?.Vendor ?? null,
     };
   });

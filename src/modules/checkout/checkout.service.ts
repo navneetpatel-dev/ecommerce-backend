@@ -62,7 +62,10 @@ import {
 import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
 import { env } from '@config/env';
 import { PINCODE_PATTERN } from '@core/constants/pincode';
-import { resolveCodForCatalogItems } from '@modules/products/pdpPolicy';
+import {
+  assessCodForCatalogItems,
+  type CodBlockerDetail,
+} from '@modules/products/pdpPolicy';
 import { notifyOrderConfirmed } from '@modules/notifications/orderNotifications';
 import { notificationsService } from '@modules/notifications/notifications.service';
 import { buildCheckoutOrderTotals, resolveShippingDisplayKey, resolveTaxDisplayKey } from './checkoutOrderTotals';
@@ -143,6 +146,9 @@ export class CheckoutService {
     appliedCoupon: { code: string; discount: number; cashbackAmount?: number } | null;
     appliedCoupons: Array<{ code: string; discount: number; cashbackAmount?: number }>;
     codAvailable: boolean;
+    codUnavailableReason: string | null;
+    codReasons: string[];
+    codBlockers: CodBlockerDetail[];
     orderTotals: ReturnType<typeof buildCheckoutOrderTotals>;
   }> {
     const cart = await loadUserCart(userId);
@@ -323,7 +329,8 @@ export class CheckoutService {
       amountDue = quoteSettled.amountDue;
     }
     const maxWalletApplicable = Math.min(walletBalance, grandTotal);
-    const codAvailable = await resolveCodForCatalogItems(catalogItemsForCod(quoteCart.items), grandTotal);
+    const codEligibility = await assessCodForCatalogItems(catalogItemsForCod(quoteCart.items), grandTotal);
+    const codAvailable = codEligibility.available;
 
     return {
       vendorBreakdowns,
@@ -345,6 +352,9 @@ export class CheckoutService {
       appliedCoupon: applied && { ...applied, discount: totalSaving(withActualSavings(appliedCoupons, actualLineDiscountPaise)) },
       appliedCoupons: withActualSavings(appliedCoupons, actualLineDiscountPaise),
       codAvailable,
+      codUnavailableReason: codEligibility.reasons.length ? codEligibility.reasons.join('; ') : null,
+      codReasons: codEligibility.reasons,
+      codBlockers: codEligibility.blockers,
     };
   }
 
@@ -491,9 +501,14 @@ export class CheckoutService {
       const orderTotalRupees = roundMoney(fromPaise(customerGrandTotalPaise) + giftWrapFeeAmount);
       assertExpectedGrandTotal(data.expectedGrandTotal, orderTotalRupees);
       if (data.paymentMethod === PAYMENT_METHOD.COD) {
-        const codAvailable = await resolveCodForCatalogItems(catalogItemsForCod(cart.items), orderTotalRupees);
-        if (!codAvailable) {
-          throw new ValidationError(ERROR_MESSAGES.COD_NOT_AVAILABLE);
+        const codEligibility = await assessCodForCatalogItems(catalogItemsForCod(cart.items), orderTotalRupees);
+        if (!codEligibility.available) {
+          const detail = codEligibility.reasons.join('; ');
+          throw new ValidationError(
+            detail
+              ? `${ERROR_MESSAGES.COD_NOT_AVAILABLE}: ${detail}.`
+              : ERROR_MESSAGES.COD_NOT_AVAILABLE,
+          );
         }
       }
       const requestedWallet = Math.max(0, Number(data.walletAmountToUse ?? 0));
