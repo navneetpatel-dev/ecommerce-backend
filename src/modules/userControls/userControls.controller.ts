@@ -60,7 +60,9 @@ export function entityControls(kind: RestrictTarget) {
       res.json(ok(result.logs, { pagination: result.pagination }));
     }),
     sessions: asyncHandler(async (req: Request, res: Response) => {
-      res.json(ok(user ? await listUserSessions(id(req)) : await listVendorSessions(id(req))));
+      const query = req.query as unknown as { page: number; limit: number };
+      const { sessions, pagination } = await (user ? listUserSessions : listVendorSessions)(id(req), query);
+      res.json(ok(sessions, { pagination }));
     }),
     revokeSession: asyncHandler(async (req: Request, res: Response) => {
       await (user ? revokeUserSession : revokeVendorSession)(id(req), req.params.family!, actor(req));

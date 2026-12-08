@@ -66,6 +66,8 @@ export class SubordersService {
     }
     if (query?.status) {
       where.status = query.status;
+    } else if (query?.open) {
+      where.status = { [Op.in]: [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED] };
     }
     if (query?.search?.trim()) {
       const clean = query.search.trim().replace(/^#/, '');
@@ -85,7 +87,7 @@ export class SubordersService {
     const { rows, count } = await SubOrder.findAndCountAll({
       where,
       include: suborderListIncludes(effectiveVendorId),
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit,
       offset,
       distinct: true,

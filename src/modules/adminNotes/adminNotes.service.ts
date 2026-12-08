@@ -60,6 +60,7 @@ export const adminNotesService = {
       order: [
         ['pinned', 'DESC'],
         ['createdAt', 'DESC'],
+        ['id', 'DESC'],
       ],
       limit: query.limit,
       offset: paginationOffset(query.page, query.limit),

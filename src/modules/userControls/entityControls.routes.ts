@@ -28,7 +28,7 @@ function build(kind: 'USER' | 'VENDOR', permission: PermissionKey): Router {
   router.post('/:id/force-password-reset', ...write, validate(ForcePasswordResetSchema), c.forcePasswordReset);
   // History is read with the audit permission, which a user manager may not hold.
   router.get('/:id/activity', authenticate, authorize(PERMISSIONS.AUDIT_VIEW), validate(IdParamsSchema, 'params'), validate(pageLimitQuerySchema.strict(), 'query'), c.activity);
-  router.get('/:id/sessions', ...guard, validate(IdParamsSchema, 'params'), c.sessions);
+  router.get('/:id/sessions', ...guard, validate(IdParamsSchema, 'params'), validate(pageLimitQuerySchema.strict(), 'query'), c.sessions);
   router.delete('/:id/sessions/:family', ...write.slice(0, -1), validate(SessionParamsSchema, 'params'), c.revokeSession);
   return router;
 }

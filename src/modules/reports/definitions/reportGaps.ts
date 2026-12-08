@@ -31,6 +31,7 @@ import {
   REPORTABLE_ORDER_SQL,
   TCS_LEDGER_ORDER_SQL,
 } from '../engine/queryHelpers';
+import { reportQuery } from '../engine/reportQuery';
 import { inventoryValuation } from '@modules/pricing/displayMoney';
 import { sqlOrderKeptCollectedPaymentPaise } from '@modules/pricing/frozenMoneySql';
 import { sqlCodCashDuePaise } from '@modules/shipping/codCollection';
@@ -313,7 +314,7 @@ async function gstr1Filing(filters: ReportFilters) {
 async function gstr3bSummary(filters: ReportFilters) {
   assertReportRange(filters);
   const vendorId = resolveVendorId(filters);
-  const [rows] = await sequelize.query(
+  const [rows] = await reportQuery(
     `
     WITH docs AS (${scopedGstDocumentLinesSql()}),
     own AS (
@@ -351,7 +352,7 @@ async function gstr3bSummary(filters: ReportFilters) {
     UNION ALL SELECT 'SELLERS_OUTWARD_TAXABLE', sellers.taxable FROM sellers WHERE :vendorId::uuid IS NULL
     UNION ALL SELECT 'SELLERS_OUTWARD_TAX', sellers.tax FROM sellers WHERE :vendorId::uuid IS NULL
     `,
-    { replacements: await gstReplacements({ ...filters, vendorId }) },
+    await gstReplacements({ ...filters, vendorId }),
   );
 
   const mapped = (rows as Array<Record<string, unknown>>).map((row) => ({

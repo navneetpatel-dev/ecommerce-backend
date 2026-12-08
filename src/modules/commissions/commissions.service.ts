@@ -114,7 +114,7 @@ export class CommissionsService {
     const { rows, count } = await CommissionLedger.findAndCountAll({
       where: where as WhereOptions<CommissionLedger>,
       include: [vendorInclude],
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit: query.limit,
       offset,
       distinct: true,

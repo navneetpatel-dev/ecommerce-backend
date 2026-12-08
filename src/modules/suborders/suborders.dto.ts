@@ -15,6 +15,8 @@ export const GetSubOrdersQuerySchema = z.object({
   status: z.enum(ORDER_STATUS_VALUES).optional(),
   search: z.string().trim().max(120, 'Search query must be at most 120 characters').optional(),
   vendorId: z.string().uuid().optional(),
+  /** Parts still waiting to be shipped or cancelled; ignored when a status is named. */
+  open: z.enum(['true']).optional(),
 });
 
 export type GetSubOrdersQuery = z.infer<typeof GetSubOrdersQuerySchema>;

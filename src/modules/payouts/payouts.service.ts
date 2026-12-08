@@ -175,7 +175,7 @@ export class PayoutsService {
     const { rows, count } = await Payout.findAndCountAll({
       where: where as WhereOptions<Payout>,
       include: [vendorInclude],
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit: query.limit,
       offset,
       distinct: true,

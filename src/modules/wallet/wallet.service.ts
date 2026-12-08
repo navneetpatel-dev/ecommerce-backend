@@ -98,7 +98,7 @@ export class WalletService {
     const offset = paginationOffset(page, limit);
     const { rows, count } = await WalletLedger.findAndCountAll({
       where: { userId },
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit,
       offset,
     });

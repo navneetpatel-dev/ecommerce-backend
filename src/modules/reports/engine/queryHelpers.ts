@@ -17,6 +17,7 @@ import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { IST_OFFSET_MS } from '@modules/pricing/istCalendar';
+import { reportQuery } from './reportQuery';
 import type { ReportFilters, ReportQueryResult } from './types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -394,23 +395,17 @@ export async function pagedSqlQuery<T extends Record<string, unknown>>(opts: {
   if (opts.filters._exportSkipCount && opts.filters._exportKnownTotal != null) {
     total = opts.filters._exportKnownTotal;
   } else {
-    const [countRows] = await sequelize.query(
+    const [countRows] = await reportQuery(
       `SELECT COUNT(*)::int AS total FROM (${opts.selectSql}) AS _report_agg`,
-      { replacements: opts.replacements },
+      opts.replacements,
     );
     total = Number((countRows as Array<{ total: number }>)[0]?.total ?? 0);
   }
   if (total === 0) return { rows: [], total: 0 };
 
-  const [rows] = await sequelize.query(
+  const [rows] = await reportQuery(
     `${opts.selectSql} ORDER BY ${opts.orderBySql} LIMIT :_limit OFFSET :_offset`,
-    {
-      replacements: {
-        ...opts.replacements,
-        _limit: limit,
-        _offset: offset,
-      },
-    },
+    { ...opts.replacements, _limit: limit, _offset: offset },
   );
   return {
     rows: (rows as Array<Record<string, unknown>>).map(opts.mapRow),

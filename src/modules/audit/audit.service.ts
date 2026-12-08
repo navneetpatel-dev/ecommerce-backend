@@ -104,7 +104,7 @@ export async function listAudit(
           : undefined,
       },
     ],
-    order: [['createdAt', 'DESC']],
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
     limit: query.limit,
     offset,
     distinct: true,

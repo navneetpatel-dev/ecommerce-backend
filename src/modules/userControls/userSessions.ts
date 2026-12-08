@@ -1,4 +1,4 @@
-import { Op, type Transaction } from 'sequelize';
+import type { Transaction } from 'sequelize';
 import { assertNotSuperAdmin, superAdminProtected } from './adminTarget';
 import { sequelize } from '@database/models';
 import { RefreshToken } from '@database/models/refreshToken.model';
@@ -9,7 +9,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from '@core/errors';
 import { logAudit } from '@modules/audit/audit.service';
 import { authRepository } from '@modules/auth/auth.repository';
 import { scheduleCredentialMail } from '@modules/auth/credentialMail';
-import { describeDevice } from '@modules/auth/loginDevices';
+import { pageSessions, type SessionPage, type SessionView } from './sessionList';
 import type { ForcePasswordResetRequest } from './userControls.dto';
 
 type Actor = { id: string };
@@ -85,33 +85,12 @@ export async function forcePasswordReset(userId: string, request: ForcePasswordR
   return { mode: request.mode };
 }
 
-export type SessionView = {
-  family: string;
-  device: string;
-  ipAddress: string | null;
-  signedInAt: Date;
-  lastUsedAt: Date | null;
-  expiresAt: Date;
-};
-
-/** Where the person is signed in, one row per session, newest first. */
-export async function listUserSessions(userId: string): Promise<SessionView[]> {
+/** Where the person is signed in, one row per session, newest first, a page at a time. */
+export async function listUserSessions(userId: string, query: { page: number; limit: number }): Promise<SessionPage<SessionView>> {
   await assertNotSuperAdmin(userId);
   if (!(await User.findByPk(userId, { attributes: ['id'] }))) throw new NotFoundError('User');
-  const tokens = await RefreshToken.findAll({
-    where: { userId, expiresAt: { [Op.gt]: new Date() } },
-    order: [['createdAt', 'DESC']],
-  });
-  const byFamily = new Map<string, RefreshToken>();
-  for (const token of tokens) if (!byFamily.has(token.family)) byFamily.set(token.family, token);
-  return [...byFamily.values()].map((token) => ({
-    family: token.family,
-    device: describeDevice(token.userAgent),
-    ipAddress: token.ipAddress,
-    signedInAt: token.createdAt,
-    lastUsedAt: token.lastUsedAt,
-    expiresAt: token.expiresAt,
-  }));
+  const { sessions, pagination } = await pageSessions([userId], query);
+  return { sessions: sessions.map(({ userId: _owner, ...session }) => session), pagination };
 }
 
 /** Ends one session. Its access token lapses on its own within minutes. */

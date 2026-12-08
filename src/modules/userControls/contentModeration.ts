@@ -84,7 +84,7 @@ export async function listCustomerContentItems(
         'createdAt',
       ],
       include: [{ model: Product, as: 'product', attributes: ['id', 'name', 'slug'], required: false }],
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit,
       offset,
     });
@@ -121,7 +121,7 @@ export async function listCustomerContentItems(
       where,
       attributes: ['id', 'productId', 'question', 'status', 'pendingRevision', 'createdAt'],
       include: [{ model: Product, as: 'product', attributes: ['id', 'name', 'slug'], required: false }],
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit,
       offset,
     });
@@ -165,7 +165,7 @@ export async function listCustomerContentItems(
         include: [{ model: Product, as: 'product', attributes: ['id', 'name', 'slug'], required: false }],
       },
     ],
-    order: [['createdAt', 'DESC']],
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
     limit,
     offset,
   });

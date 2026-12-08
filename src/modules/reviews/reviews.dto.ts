@@ -47,7 +47,8 @@ export const VoteReviewSchema = z.object({
 });
 
 export const RespondReviewSchema = z.object({
-  response: z.string().trim().min(1, 'Response is required').max(2000, 'Response must be at most 2000 characters'),
+  // Empty clears the reply: the admin's "Clear seller response" sends exactly that.
+  response: z.string().trim().max(2000, 'Response must be at most 2000 characters'),
 });
 
 export const FlagReviewSchema = z.object({

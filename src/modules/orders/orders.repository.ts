@@ -57,7 +57,7 @@ export class OrdersRepository extends BaseRepository<Order> {
           include: ['items', { association: 'vendor', attributes: ORDER_VENDOR_ATTRIBUTES }, 'shipment'],
         },
       ],
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
     });
   }
 
@@ -130,7 +130,7 @@ export class OrdersRepository extends BaseRepository<Order> {
           ],
         },
       ],
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
     });
   }
 }

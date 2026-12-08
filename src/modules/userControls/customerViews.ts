@@ -27,7 +27,7 @@ export async function customerReturns(userId: string, { page, limit }: Page): Pr
   const { rows, count } = await ReturnRequest.findAndCountAll({
     where: { userId },
     attributes: ['id', 'subOrderId', 'status', 'reasonCode', 'refundStatus', 'refundAmount', 'createdAt'],
-    order: [['createdAt', 'DESC']],
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
     limit,
     offset: paginationOffset(page, limit),
   });
@@ -43,7 +43,7 @@ export async function customerTickets(userId: string, { page, limit }: Page): Pr
   const { rows, count } = await SupportTicket.findAndCountAll({
     where: { customerId: userId },
     attributes: ['id', 'ticketNumber', 'subject', 'category', 'priority', 'status', 'createdAt'],
-    order: [['createdAt', 'DESC']],
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
     limit,
     offset: paginationOffset(page, limit),
   });

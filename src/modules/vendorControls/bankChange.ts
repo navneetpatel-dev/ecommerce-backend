@@ -1,3 +1,4 @@
+import { buildPaginationMeta, paginationOffset, type PaginationMeta } from '@core/http/pagination';
 import { z } from 'zod';
 import { sequelize } from '@database/models';
 import { Vendor } from '@database/models/vendor.model';
@@ -90,13 +91,23 @@ export type BankChangeView = {
 };
 
 /** The store's current account (masked) and its requests, newest first. */
-export async function listBankChanges(vendorId: string): Promise<{ current: ReturnType<typeof maskedAccount>; requests: BankChangeView[] }> {
+export async function listBankChanges(
+  vendorId: string,
+  { page, limit }: { page: number; limit: number },
+): Promise<{ current: ReturnType<typeof maskedAccount>; requests: BankChangeView[]; pagination: PaginationMeta }> {
   const vendor = await Vendor.findByPk(vendorId, { attributes: ['id', 'bankDetails'] });
   if (!vendor) throw new NotFoundError('Vendor');
-  const rows = await VendorBankChangeRequest.findAll({ where: { vendorId }, order: [['createdAt', 'DESC']], limit: 20 });
+  // A new request can only be made once the last is decided, so a pending one is always on the first page.
+  const { rows, count } = await VendorBankChangeRequest.findAndCountAll({
+    where: { vendorId },
+    order: [['createdAt', 'DESC'], ['id', 'DESC']],
+    limit,
+    offset: paginationOffset(page, limit),
+  });
   return {
     current: maskedAccount(vendor.bankDetails as Details),
     requests: rows.map((row) => ({ id: row.id, status: row.status, requestedAt: row.createdAt, decidedAt: row.decidedAt ?? null, decisionNote: row.decisionNote ?? null, proposed: maskedAccount(row.newBankDetails) })),
+    pagination: buildPaginationMeta(count, page, limit),
   };
 }
 
