@@ -4,9 +4,8 @@ import { newPassword } from '@core/validation/creationFields';
 import { z } from 'zod';
 import { USER_STATUS_VALUES } from '@core/constants/statuses';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import { PINCODE_PATTERN } from '@core/constants/pincode';
+import { deliveryAddressPincodeSchema } from '@modules/shipping/deliveryPincode';
 import { optionalPhoneSchema } from '@core/validation/phone';
-import { ERROR_MESSAGES } from '@core/constants/errors';
 import { emailField, optionalTextField, searchField, textField, urlField, uuidField } from '@core/http/textValidation';
 
 const optionalQueryBoolean = z.preprocess(
@@ -85,7 +84,7 @@ export const CreateAddressSchema = z.object({
   city: textField('City', { max: 100 }),
   state: textField('State', { max: 100 }),
   country: textField('Country', { max: 100 }).default('India'),
-  pincode: z.string().trim().regex(PINCODE_PATTERN, ERROR_MESSAGES.PINCODE_INVALID),
+  pincode: deliveryAddressPincodeSchema,
   gstin: z
     .string()
     .trim()

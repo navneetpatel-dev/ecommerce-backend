@@ -4,6 +4,7 @@ import { Address } from '@database/models/address.model';
 import { User } from '@database/models/user.model';
 import { NotFoundError, ValidationError } from '@core/errors';
 import { optionalPhoneSchema } from '@core/validation/phone';
+import { assertKnownDeliveryPincode, deliveryAddressPincodeSchema } from '@modules/shipping/deliveryPincode';
 import { logAudit } from '@modules/audit/audit.service';
 import { changesOf } from '@modules/audit/auditDiff';
 import { assertCustomerVisible, assertNotSuperAdmin } from './adminTarget';
@@ -35,7 +36,7 @@ const addressBaseFields = {
     .trim()
     .min(1, 'State is required')
     .max(100, 'State cannot exceed 100 characters'),
-  pincode: z.string().trim().regex(/^\d{6}$/, 'A pincode has 6 digits'),
+  pincode: deliveryAddressPincodeSchema,
   recipientName: z
     .string()
     .trim()
@@ -132,6 +133,7 @@ const audit = (actor: Actor, action: string, userId: string, addressId: string, 
 
 /** Creates a saved delivery address for the customer, with the reason kept in the audit log. */
 export async function createCustomerAddress(userId: string, data: CreateAddressRequest, actor: Actor): Promise<AdminAddress> {
+  assertKnownDeliveryPincode(data.pincode);
   return sequelize.transaction(async (t) => {
     await assertNotSuperAdmin(userId, t);
     if (!(await User.findByPk(userId, { attributes: ['id'], transaction: t }))) throw new NotFoundError('User');
@@ -172,6 +174,7 @@ export async function editCustomerAddress(userId: string, addressId: string, dat
   return sequelize.transaction(async (t) => {
     const address = await lockAddress(userId, addressId, t);
     const { reason, ...patch } = data;
+    assertKnownDeliveryPincode(patch.pincode ?? address.pincode);
     const before = view(address) as unknown as Record<string, unknown>;
     await address.update({ ...patch, verifiedAt: null, verifiedBy: null, updatedBy: actor.id }, { transaction: t });
     const after = view(address) as unknown as Record<string, unknown>;

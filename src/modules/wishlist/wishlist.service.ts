@@ -7,6 +7,7 @@ import { WishlistItem } from '@database/models/wishlistItem.model';
 import { Product } from '@database/models/product.model';
 import { PURCHASABLE_PRODUCT_INCLUDE } from '@core/catalog/purchasableInclude';
 import { markProductAboveMrp } from '@modules/tax/markAboveMrp';
+import { approvedReviewCountAttribute } from '@modules/products/products.repository';
 import { toShopperProduct } from '@modules/products/productPublicFields';
 import { shopperStock } from '@core/constants/stock';
 import { CartItem } from '@database/models/cartItem.model';
@@ -63,6 +64,7 @@ function mapWishlistProduct(product: Product | null | undefined) {
     priceRangeMax,
     hasPriceRange: priceRangeMax > basePrice,
     avgRating: Number(plain.avgRating ?? 0),
+    reviewCount: Number(plain.reviewCount ?? 0),
     stock: shopperStock(stock),
     imageUrl: primaryImage,
     isWishlisted: true,
@@ -94,6 +96,7 @@ export class WishlistService {
           model: Product,
           as: 'product',
           paranoid: false,
+          attributes: { include: [approvedReviewCountAttribute('product')] },
           include: ['images', 'variants', ...PURCHASABLE_PRODUCT_INCLUDE],
         },
       ],

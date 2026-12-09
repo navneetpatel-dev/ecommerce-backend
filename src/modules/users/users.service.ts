@@ -1,3 +1,4 @@
+import { assertKnownDeliveryPincode } from '@modules/shipping/deliveryPincode';
 import { lockAddressOwner } from './addressOwnerLock';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
@@ -300,6 +301,7 @@ export class UsersService {
   }
 
   async createAddress(userId: string, data: CreateAddressRequest) {
+    assertKnownDeliveryPincode(data.pincode);
     return sequelize.transaction(async (t: Transaction) => {
       await lockAddressOwner(userId, t);
       const existing = await addressesRepository.findByUserId(userId);
@@ -338,6 +340,7 @@ export class UsersService {
       const address = await addressesRepository.findById(addressId, { transaction: t });
       if (!address || address.userId !== userId) throw new NotFoundError('Address');
 
+      assertKnownDeliveryPincode(data.pincode ?? address.pincode);
       if (data.isDefault === true) {
         await addressesRepository.clearDefaultsForUser(userId, { transaction: t });
       }

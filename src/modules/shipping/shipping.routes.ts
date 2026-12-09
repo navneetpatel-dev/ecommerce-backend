@@ -4,6 +4,7 @@ import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import {
+  GetPincodeValidationSchema,
   GetShippingRatesSchema,
   GetServiceabilitySchema,
   CreateZoneSchema,
@@ -19,6 +20,8 @@ import * as shippingController from './shipping.controller';
 const router = Router();
 
 router.get('/rates', optionalAuthenticate, validate(GetShippingRatesSchema, 'query'), shippingController.getRates);
+
+router.get('/pincode', validate(GetPincodeValidationSchema, 'query'), shippingController.checkPincode);
 
 router.get('/serviceability', optionalAuthenticate, validate(GetServiceabilitySchema, 'query'), shippingController.getServiceability);
 

@@ -3,6 +3,10 @@ import { SHIPPING_METHOD_VALUES } from '@core/constants/statuses';
 import { PINCODE_PATTERN } from '@core/constants/pincode';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 
+export const GetPincodeValidationSchema = z.object({
+  pincode: z.string().trim().regex(PINCODE_PATTERN, ERROR_MESSAGES.PINCODE_INVALID),
+});
+
 export const GetShippingRatesSchema = z
   .object({
     pincode: z.string().trim().regex(PINCODE_PATTERN, ERROR_MESSAGES.PINCODE_INVALID),

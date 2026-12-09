@@ -61,7 +61,7 @@ import {
 } from '@core/constants/statuses';
 import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
 import { env } from '@config/env';
-import { PINCODE_PATTERN } from '@core/constants/pincode';
+import { assertKnownDeliveryPincode } from '@modules/shipping/deliveryPincode';
 import {
   assessCodForCatalogItems,
   type CodBlockerDetail,
@@ -103,12 +103,6 @@ export { persistTcsCollectionLedger } from '@modules/pricing/tcsLedger';
 type OrderForRollback = Order & {
   subOrders?: (SubOrder & { items?: OrderItem[] })[];
 };
-
-function assertDeliverablePincode(pincode: string) {
-  if (!PINCODE_PATTERN.test(String(pincode ?? '').trim())) {
-    throw new AppError(ERROR_MESSAGES.PINCODE_INVALID, 422, ERROR_CODES.PINCODE_INVALID);
-  }
-}
 
 export class CheckoutService {
   async getQuote(
@@ -161,7 +155,7 @@ export class CheckoutService {
     if (!shippingAddress) {
       throw new NotFoundError('Shipping address');
     }
-    assertDeliverablePincode(shippingAddress.pincode);
+    assertKnownDeliveryPincode(shippingAddress.pincode ?? '');
     assertAddressDeliverable(shippingAddress);
 
     const availableItems = cart.items.filter(isLineSellable);
@@ -377,7 +371,7 @@ export class CheckoutService {
       if (!shippingAddress) {
         throw new NotFoundError('Shipping address');
       }
-      assertDeliverablePincode(shippingAddress.pincode);
+      assertKnownDeliveryPincode(shippingAddress.pincode ?? '');
       assertAddressDeliverable(shippingAddress);
 
       const settings = await settingsService.getPlatformSettings();

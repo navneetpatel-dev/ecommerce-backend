@@ -40,6 +40,7 @@ import { fromPaise, toPaise } from '@modules/pricing/money';
 import { priceWithRuleGst } from '@modules/tax/gstPricing';
 import { taxService } from '@modules/tax/tax.service';
 import { notifyOutForDelivery, notifySubOrderDelivered } from '@modules/notifications/events/orderEvents';
+import { assertKnownDeliveryPincode, isKnownDeliveryPincode } from './deliveryPincode';
 
 /** The platform-wide free-shipping threshold (settings), or null when none is set. */
 function platformFreeShippingThreshold(settings: { freeShippingThreshold?: unknown }): number | null {
@@ -276,6 +277,8 @@ function summarizeServiceability(rates: ShippingRate[], platformThreshold: numbe
 export const shippingService = {
   async resolveZonesForPincode(pincode: string, state?: string) {
     const normalized = String(pincode).trim();
+    if (!isKnownDeliveryPincode(normalized)) return [];
+
     const prefixes = [normalized.slice(0, 3), normalized.slice(0, 2), normalized].filter(Boolean);
     const zones = await ShippingZone.findAll();
     return zones.filter((zone) => {
@@ -363,6 +366,7 @@ export const shippingService = {
     query: GetShippingRatesRequest,
     cartContext?: { userId: string | null; sessionId: string | null },
   ): Promise<ShippingQuoteRate[]> {
+    assertKnownDeliveryPincode(query.pincode);
     let vendorId = query.vendorId ?? null;
     let weightGrams = query.weight ?? DEFAULT_VARIANT_WEIGHT_GRAMS;
     let productPrice: number | null = null;
@@ -425,6 +429,7 @@ export const shippingService = {
    * the funnel at the address step instead of failing at payment.
    */
   async checkServiceability(params: { pincode: string; state?: string; vendorIds?: string[] }): Promise<PincodeServiceability> {
+    assertKnownDeliveryPincode(params.pincode);
     const vendorIds = params.vendorIds ?? [];
     const zones = await shippingService.resolveZonesForPincode(params.pincode, params.state);
     if (!zones.length) {

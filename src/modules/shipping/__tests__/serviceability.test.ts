@@ -24,6 +24,7 @@ function stubPlatformSettings(freeShippingThreshold?: number) {
 function rate(partial: { method: string; estimatedDays: number; vendorId?: string | null; freeShippingThreshold?: number | null }) {
   return {
     price: 59,
+    maxWeightGrams: 5_000,
     freeShippingThreshold: null,
     vendorId: null,
     ...partial,
@@ -46,7 +47,7 @@ describe('shippingService.checkServiceability', () => {
     stubZones([]);
 
     const result = await shippingService.checkServiceability({
-      pincode: '999999',
+      pincode: '560001',
       vendorIds: ['vendor-1'],
     });
 
@@ -62,7 +63,30 @@ describe('shippingService.checkServiceability', () => {
     ]);
     assert.deepEqual(result.methods, []);
     assert.equal(result.estimatedDays, null);
-    assert.equal(result.pincode, '999999');
+    assert.equal(result.pincode, '560001');
+    assert.deepEqual(await shippingService.quotePublicRates({ pincode: '560001', weight: 500 }), []);
+  });
+
+  it('rejects an unknown PIN before an All India zone can offer a quote', async () => {
+    const findZones = mock.method(
+      ShippingZone,
+      'findAll',
+      async () => [{ id: 'all-india', states: ['All'], pincodePrefixes: [] }] as never,
+    );
+    stubPlatformSettings();
+    stubRates([rate({ method: 'STANDARD', estimatedDays: 5 })]);
+
+    assert.deepEqual(await shippingService.getRatesForQuote({ pincode: '899999', weightGrams: 500 }), []);
+    await assert.rejects(shippingService.checkServiceability({ pincode: '899999' }), { code: 'PINCODE_INVALID', statusCode: 422 });
+    await assert.rejects(shippingService.quotePublicRates({ pincode: '899999', weight: 500 }), {
+      code: 'PINCODE_INVALID',
+      statusCode: 422,
+    });
+    assert.equal(findZones.mock.callCount(), 0);
+
+    const rates = await shippingService.getRatesForQuote({ pincode: '560001', weightGrams: 500 });
+    assert.equal(rates[0]?.method, 'STANDARD');
+    assert.equal((await shippingService.checkServiceability({ pincode: '560001' })).serviceable, true);
   });
 
   it('serves a vendor through its own rates in the zone', async () => {

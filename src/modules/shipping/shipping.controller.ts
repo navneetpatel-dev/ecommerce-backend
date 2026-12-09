@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { asyncHandler } from '@core/http/asyncHandler';
 import { ok } from '@core/http/ApiResponse';
 import { COOKIES } from '@core/constants/http';
+import { isKnownDeliveryPincode } from './deliveryPincode';
 import { shippingService } from './shipping.service';
 import { adminShipmentStatusService } from './adminShipmentStatus.service';
 import { confirmRedelivery } from './redeliveryOperations';
@@ -9,7 +10,7 @@ import { listAdminRatesPage as readAdminRatesPage } from './adminShippingRatesPa
 import { pendingRedeliveries, rtoDetail, rtoQueue } from './adminShipmentQueues';
 import { redeliveryQueueQuerySchema, rtoQueueQuerySchema, shippingRatesPageQuerySchema, zoneCoverageQuerySchema } from './shippingAdminListQuery';
 import { RescheduleDeliverySchema, resolveRedeliverySlot } from './redeliverySlot';
-import { GetShippingRatesSchema, GetServiceabilitySchema, UpdateRateSchema } from './shipping.dto';
+import { GetPincodeValidationSchema, GetShippingRatesSchema, GetServiceabilitySchema, UpdateRateSchema } from './shipping.dto';
 
 export const getRates = asyncHandler(async (req: Request, res: Response) => {
   const query = GetShippingRatesSchema.parse(req.query);
@@ -17,6 +18,11 @@ export const getRates = asyncHandler(async (req: Request, res: Response) => {
   const sessionId = (req.cookies?.[COOKIES.SESSION_ID] as string | undefined) ?? null;
   const rates = await shippingService.quotePublicRates(query, { userId, sessionId });
   res.json(ok(rates));
+});
+
+export const checkPincode = asyncHandler(async (req: Request, res: Response) => {
+  const { pincode } = GetPincodeValidationSchema.parse(req.query);
+  res.json(ok({ valid: isKnownDeliveryPincode(pincode) }));
 });
 
 export const getServiceability = asyncHandler(async (req: Request, res: Response) => {

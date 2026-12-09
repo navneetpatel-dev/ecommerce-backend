@@ -12,16 +12,20 @@ import { escapeLikePattern } from '@modules/search/search.utils';
 /** The GST-inclusive price customers see; filter and sort by it so they match the cards. */
 const displayPriceColumn = sequelize.fn('COALESCE', sequelize.col('Product.displayPrice'), sequelize.col('Product.basePrice'));
 
-const reviewCountLiteral = [
-  sequelize.literal(`(
-    SELECT COUNT(*)::int
-    FROM reviews AS r
-    WHERE r."productId" = "Product"."id"
-      AND r.status = '${REVIEW_STATUS.APPROVED}'
-      AND r."deletedAt" IS NULL
-  )`),
-  'reviewCount',
-] as const;
+export function approvedReviewCountAttribute(productAlias: 'Product' | 'product') {
+  return [
+    sequelize.literal(`(
+      SELECT COUNT(*)::int
+      FROM reviews AS r
+      WHERE r."productId" = "${productAlias}"."id"
+        AND r.status = '${REVIEW_STATUS.APPROVED}'
+        AND r."deletedAt" IS NULL
+    )`),
+    'reviewCount',
+  ] as const;
+}
+
+const reviewCountLiteral = approvedReviewCountAttribute('Product');
 
 type ProductListFilters = {
   categoryId?: string;

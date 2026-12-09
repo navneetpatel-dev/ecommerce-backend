@@ -135,6 +135,7 @@ describe('WishlistService.getWishlist price drop', () => {
           status: 'ACTIVE',
           basePrice,
           displayPrice,
+          reviewCount: '3',
           categoryId: 'c-1',
           compareAtPrice: null,
           images: [],
@@ -156,6 +157,7 @@ describe('WishlistService.getWishlist price drop', () => {
     // Saved at ₹1,299 before GST (₹1,532.82 with 18%), now ₹1,179.41 with GST: the drop
     // is in the prices the customer sees.
     assert.equal(items[0]?.priceDropAmount, 353.41);
+    assert.equal(items[0]?.product?.reviewCount, 3);
     assert.equal(items[1]?.priceDropAmount, null);
   });
 });
