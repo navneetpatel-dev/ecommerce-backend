@@ -71,7 +71,8 @@ describe('P2 operations across admin, vendor, and customer', { skip: SKIP_ON_DEV
   });
 
   it('checks shipping bands on create and edit and uses the valid seller rate in buyer quotes', async () => {
-    const zone = await call('POST', '/shipping/zones', world.admin, 201, { name: 'Band fixture', pincodePrefixes: ['567812'] });
+    const pincode = '560001';
+    const zone = await call('POST', '/shipping/zones', world.admin, 201, { name: 'Band fixture', pincodePrefixes: [pincode] });
     const rate = { zoneId: zone.id, vendorId: world.a.id, method: 'STANDARD', price: 13, estimatedDays: 1 };
     await call('POST', '/shipping/rates', world.admin, 422, { ...rate, minWeightGrams: 700, maxWeightGrams: 600 });
     const valid = await call('POST', '/shipping/rates', world.admin, 201, { ...rate, minWeightGrams: 100, maxWeightGrams: 900 });
@@ -80,7 +81,7 @@ describe('P2 operations across admin, vendor, and customer', { skip: SKIP_ON_DEV
     await call('PATCH', path, world.a.owner, 403, { maxWeightGrams: 400 });
     await call('PATCH', path, world.admin, 200, { maxWeightGrams: 1000 });
     const product = await world.liveProduct(world.a, { price: 100 });
-    const quote = await call('GET', `/shipping/rates?pincode=567812&productId=${product.id}`, world.customer, 200);
+    const quote = await call('GET', `/shipping/rates?pincode=${pincode}&productId=${product.id}`, world.customer, 200);
     assert.equal(quote.find((entry: { method: string }) => entry.method === 'STANDARD')?.cost, 13);
     await call('PATCH', path, world.admin, 200, { freeShippingThreshold: 2000 });
     const cleared = await call('PATCH', path, world.admin, 200, { vendorId: null, freeShippingThreshold: null });
