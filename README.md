@@ -287,7 +287,8 @@ npm run db:migrate
 ## Production Deployment
 
 Production runs on AWS ECS Fargate (API, worker, migrations) with RDS and ElastiCache,
-deployed by GitHub Actions on every push to `main`. Setup, rollbacks, logs and
+deployed manually from **Actions → Deploy → Run workflow** on `main`.
+Pushes to `main` run CI. Setup, rollbacks, logs and
 day-to-day operations: **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**.
 
 Running on a single host instead? `docker-compose.prod.yml` starts Postgres + Redis

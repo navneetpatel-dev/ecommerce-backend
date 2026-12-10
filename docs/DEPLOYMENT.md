@@ -1,6 +1,6 @@
 # Deployment (GitHub Actions → AWS)
 
-Both apps ship the same way: **push to `main` → CI → Docker image → ECR → ECS Fargate**.
+Pushes to `main` run CI in both repositories. The manual **Deploy** workflow runs CI, pushes a Docker image to ECR, and rolls out to ECS Fargate.
 The AWS resources are created by hand (console or CLI); this page lists what the pipelines
 and the apps expect of them.
 
@@ -17,14 +17,14 @@ and the apps expect of them.
 
 | Piece | Where |
 | --- | --- |
-| Backend CI (PRs) | `ecommerce-backend/.github/workflows/ci.yml` |
-| Backend deploy (`main`) | `ecommerce-backend/.github/workflows/deploy.yml` — CI → image → migrations → API + worker |
-| Web CI (PRs) | `ecommerce-web/.github/workflows/ci.yml` |
-| Web deploy (`main`) | `ecommerce-web/.github/workflows/deploy.yml` — CI → image → web service |
+| Backend CI (PRs and pushes to `main`) | `ecommerce-backend/.github/workflows/ci.yml` |
+| Backend deploy (manual) | `ecommerce-backend/.github/workflows/deploy.yml` — CI → image → migrations → API + worker |
+| Web CI (PRs and pushes to `main`) | `ecommerce-web/.github/workflows/ci.yml` |
+| Web deploy (manual) | `ecommerce-web/.github/workflows/deploy.yml` — CI → image → web service |
 | ECS helper | `.github/scripts/ecs-deploy.sh` (same file in both repos) |
 
 Until step 4 below is done, the deploy jobs are **skipped** (they check for the
-`AWS_DEPLOY_ROLE_ARN` variable), so pushes to `main` still run CI and nothing else.
+`AWS_DEPLOY_ROLE_ARN` variable).
 
 ---
 
@@ -160,7 +160,7 @@ and add `https://<api_domain>/api/auth/google/callback` to the Google OAuth clie
 
 The commands below assume the cluster, services and log groups are named `ecommerce-production…`.
 
-**Deploy:** merge to `main`. Each repo's Deploy workflow runs CI, then deploys.
+**Deploy:** in each repository, open **Actions → Deploy → Run workflow**, select `main`, and start the workflow.
 The backend runs migrations as a one-off task *before* rolling the API and worker;
 a failed migration stops the deploy with nothing rolled out.
 

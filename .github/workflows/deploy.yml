@@ -1,6 +1,6 @@
 name: Deploy
 
-# main → CI → build image → migrate database → roll API + worker on ECS.
+# Manual deploy → CI → build image → migrate database → roll API + worker on ECS.
 #
 # Re-running an older successful run redeploys that commit (its image is reused
 # from ECR, migrations are a no-op), which is the rollback path.
@@ -8,8 +8,6 @@ name: Deploy
 # made to the ECS task definitions without a code change.
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
@@ -26,7 +24,7 @@ jobs:
   deploy:
     name: Deploy to AWS (production)
     needs: ci
-    # Skipped until the AWS side exists (see DEPLOYMENT.md); CI still gates main.
+    # Skipped until AWS is configured (see docs/DEPLOYMENT.md).
     if: vars.AWS_DEPLOY_ROLE_ARN != ''
     runs-on: ubuntu-latest
     timeout-minutes: 60
