@@ -1,4 +1,8 @@
 import { Op } from 'sequelize';
+import { AppError, NotFoundError } from '@core/errors';
+import { User } from '@database/models/user.model';
+import { Vendor } from '@database/models/vendor.model';
+import { MAX_TAGS_PER_ENTITY } from './adminTags.dto';
 import { AdminEntityTag } from '@database/models/adminEntityTag.model';
 import type { AdminEntityType } from '@database/models/adminNote.model';
 import { sequelize } from '@database/models';
@@ -6,6 +10,44 @@ import { logAudit } from '@modules/audit/audit.service';
 import { assertCanManageEntity, assertEntityExists, assertEntityWritable, auditTarget } from '@modules/adminNotes/adminEntity';
 
 type Caller = { id: string; roleId?: string; role: { name: string } };
+
+/** Serialize writes on the parent row, including when the entity has no tags yet. */
+async function writeTags(
+  caller: Caller,
+  type: AdminEntityType,
+  entityId: string,
+  nextTags: (current: string[]) => string[],
+): Promise<string[]> {
+  await assertCanManageEntity(caller, type);
+  return sequelize.transaction(async (transaction) => {
+    const query = { attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE };
+    const entity = type === 'USER' ? await User.findByPk(entityId, query) : await Vendor.findByPk(entityId, query);
+    if (!entity) throw new NotFoundError(type === 'USER' ? 'User' : 'Vendor');
+    await assertEntityWritable(type, entityId, transaction);
+    const current = await AdminEntityTag.findAll({ where: { entityType: type, entityId }, transaction });
+    const have = new Set(current.map((row) => row.tag));
+    const want = new Set(nextTags([...have]));
+    if (want.size > MAX_TAGS_PER_ENTITY) {
+      throw new AppError(`At most ${MAX_TAGS_PER_ENTITY} tags`, 422, 'VALIDATION_ERROR');
+    }
+    const removed = [...have].filter((value) => !want.has(value));
+    const added = [...want].filter((value) => !have.has(value));
+    if (removed.length) {
+      await AdminEntityTag.destroy({ where: { entityType: type, entityId, tag: { [Op.in]: removed } }, transaction });
+    }
+    if (added.length) {
+      await AdminEntityTag.bulkCreate(added.map((tag) => ({ entityType: type, entityId, tag, createdBy: caller.id })), { transaction });
+    }
+    if (added.length || removed.length) {
+      const target = auditTarget(type, entityId);
+      await logAudit({
+        actorId: caller.id, action: 'ADMIN_TAGS_UPDATED', ...target,
+        metadata: { ...target.metadata, added, removed }, transaction,
+      });
+    }
+    return [...want].sort();
+  });
+}
 
 export const adminTagsService = {
   async list(caller: Caller, type: AdminEntityType, entityId: string): Promise<string[]> {
@@ -15,31 +57,14 @@ export const adminTagsService = {
     return rows.map((row) => row.tag);
   },
 
-  /** Replaces the whole set, so two admins editing at once cannot leave a half-merged list. */
-  async replace(caller: Caller, type: AdminEntityType, entityId: string, tags: string[]) {
-    await assertCanManageEntity(caller, type);
-    await assertEntityExists(type, entityId);
-    await assertEntityWritable(type, entityId);
-    const { added, removed } = await sequelize.transaction(async (transaction) => {
-      const current = await AdminEntityTag.findAll({ where: { entityType: type, entityId }, transaction, lock: transaction.LOCK.UPDATE });
-      const have = new Set(current.map((row) => row.tag));
-      const want = new Set(tags);
-      const gone = [...have].filter((value) => !want.has(value));
-      const fresh = [...want].filter((value) => !have.has(value));
-      if (gone.length) await AdminEntityTag.destroy({ where: { entityType: type, entityId, tag: { [Op.in]: gone } }, transaction });
-      if (fresh.length) {
-        await AdminEntityTag.bulkCreate(
-          fresh.map((value) => ({ entityType: type, entityId, tag: value, createdBy: caller.id })),
-          { transaction },
-        );
-      }
-      return { added: fresh, removed: gone };
-    });
-    if (added.length || removed.length) {
-      const target = auditTarget(type, entityId);
-      await logAudit({ actorId: caller.id, action: 'ADMIN_TAGS_UPDATED', ...target, metadata: { ...target.metadata, added, removed } });
-    }
-    return [...tags].sort();
+  replace(caller: Caller, type: AdminEntityType, entityId: string, tags: string[]) {
+    return writeTags(caller, type, entityId, () => tags);
+  },
+
+  change(caller: Caller, type: AdminEntityType, entityId: string, tag: string, add: boolean) {
+    return writeTags(caller, type, entityId, (current) =>
+      add ? [...current, tag] : current.filter((existing) => existing !== tag),
+    );
   },
 
   /** The tags already in use on this kind of record, for the tag box's suggestions. */

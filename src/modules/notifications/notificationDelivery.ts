@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { NotificationLog, type NotificationType } from '@database/models/notificationLog.model';
 import { User } from '@database/models/user.model';
 import { NOTIFICATION_STATUS } from '@core/constants/statuses';
@@ -54,6 +54,8 @@ export type EnqueueParams = {
    * a failure is logged and never reaches the caller.
    */
   strict?: boolean;
+  /** Save the email record with the caller’s transaction and dispatch after commit. */
+  transaction?: Transaction;
 };
 
 type Recipient = { userId: string | null; email: string; name: string | null; blocksMarketing: boolean };
@@ -62,6 +64,7 @@ async function resolveRecipient(params: EnqueueParams, urgency: 'transactional' 
   if (params.userId) {
     const user = await User.findByPk(params.userId, {
       attributes: ['id', 'email', 'name', 'emailMarketingConsent', 'emailSuppressed', 'status'],
+      transaction: params.transaction,
     });
     if (!user?.email) {
       logger.warn('Skip notification — user email missing', { userId: params.userId, type: params.type });
@@ -117,11 +120,11 @@ async function enqueueInternal(params: EnqueueParams): Promise<{ log: Notificati
 
   // One email per recipient, type and reference — and reference type, which a sender can use
   // to tell apart updates on one record (each status of a return gets its own email).
-  const { type, referenceType, referenceId } = params;
+  const { type, referenceType, referenceId, transaction } = params;
   const dedupe = recipient.userId
     ? { userId: recipient.userId, type, referenceType, referenceId }
     : { userId: null, recipientEmail: recipient.email, type, referenceType, referenceId };
-  const alreadySent = await NotificationLog.findOne({ where: { ...dedupe, status: NOTIFICATION_STATUS.SENT } });
+  const alreadySent = await NotificationLog.findOne({ where: { ...dedupe, status: NOTIFICATION_STATUS.SENT }, transaction });
   if (alreadySent) return { log: alreadySent, queued: true };
 
   const templateData: EmailTemplateData = {
@@ -136,6 +139,7 @@ async function enqueueInternal(params: EnqueueParams): Promise<{ log: Notificati
   let log = await NotificationLog.findOne({
     where: { ...dedupe, status: { [Op.in]: [NOTIFICATION_STATUS.PENDING, NOTIFICATION_STATUS.FAILED] } },
     order: [['createdAt', 'DESC']],
+    transaction,
   });
   if (!log) {
     log = await NotificationLog.create({
@@ -153,34 +157,43 @@ async function enqueueInternal(params: EnqueueParams): Promise<{ log: Notificati
       createdBy: params.actorId ?? recipient.userId,
       updatedBy: null,
       deletedBy: null,
-    });
+    }, { transaction });
   } else {
-    await log.update({ status: NOTIFICATION_STATUS.PENDING, error: null, payload, updatedBy: params.actorId ?? recipient.userId });
+    await log.update({ status: NOTIFICATION_STATUS.PENDING, error: null, payload, updatedBy: params.actorId ?? recipient.userId }, { transaction });
   }
 
-  const queued = await addEmailJob({
-    notificationLogId: log.id,
-    type,
-    userId: recipient.userId,
-    recipientEmail: recipient.userId ? null : recipient.email,
-    referenceType,
-    referenceId,
-    templateData,
-    urgency,
-    attachments: params.attachments,
-  });
+  const logId = log.id;
+  const dispatch = async () => {
+    const queued = await addEmailJob({
+      notificationLogId: logId,
+      type,
+      userId: recipient.userId,
+      recipientEmail: recipient.userId ? null : recipient.email,
+      referenceType,
+      referenceId,
+      templateData,
+      urgency,
+      attachments: params.attachments,
+    });
 
-  if (recipient.userId) {
-    void pushService
-      .sendForNotification({ userId: recipient.userId, type, referenceType, referenceId, templateData })
-      .catch((error) => {
-        logger.warn('Browser push dispatch failed', {
-          userId: recipient.userId,
-          type,
-          error: error instanceof Error ? error.message : error,
+    if (recipient.userId) {
+      void pushService
+        .sendForNotification({ userId: recipient.userId, type, referenceType, referenceId, templateData })
+        .catch((error) => {
+          logger.warn('Browser push dispatch failed', {
+            userId: recipient.userId,
+            type,
+            error: error instanceof Error ? error.message : error,
+          });
         });
-      });
+    }
+    return queued;
+  };
+  if (transaction) {
+    transaction.afterCommit(() => { void dispatch(); });
+    return { log, queued: true };
   }
+  const queued = await dispatch();
   return { log, queued };
 }
 
@@ -207,7 +220,7 @@ export async function enqueueNotification(params: EnqueueParams): Promise<Notifi
     }
     return log;
   } catch (error) {
-    if (error instanceof EmailUnavailableError) throw error;
+    if (params.transaction || error instanceof EmailUnavailableError) throw error;
     logger.error('Could not hand an email to the mail system', {
       type: params.type,
       referenceType: params.referenceType,

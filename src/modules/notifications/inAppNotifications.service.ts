@@ -1,4 +1,4 @@
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { InAppNotification } from '@database/models/inAppNotification.model';
 
 export interface InAppBroadcastItem {
@@ -14,7 +14,7 @@ export interface InAppBroadcastItem {
 const CHUNK_SIZE = 500;
 
 export class InAppNotificationsService {
-  async bulkCreate(items: InAppBroadcastItem[]): Promise<number> {
+  async bulkCreate(items: InAppBroadcastItem[], transaction?: Transaction): Promise<number> {
     if (!items.length) return 0;
     let created = 0;
     for (let i = 0; i < items.length; i += CHUNK_SIZE) {
@@ -28,7 +28,7 @@ export class InAppNotificationsService {
         category: item.category ?? 'BROADCAST',
         isRead: false,
       }));
-      await InAppNotification.bulkCreate(chunk);
+      await InAppNotification.bulkCreate(chunk, transaction ? { transaction } : undefined);
       created += chunk.length;
     }
     return created;

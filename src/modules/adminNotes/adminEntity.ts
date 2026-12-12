@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Transaction } from 'sequelize';
 import { ForbiddenError, NotFoundError } from '@core/errors';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { userHasPermission } from '@middleware/rbac.middleware';
@@ -37,6 +38,6 @@ export function auditTarget(type: AdminEntityType, id: string) {
 }
 
 /** Writing a note or tags about someone: never about a Super Admin's account. */
-export async function assertEntityWritable(type: AdminEntityType, id: string): Promise<void> {
-  if (type === 'USER') await assertNotSuperAdmin(id);
+export async function assertEntityWritable(type: AdminEntityType, id: string, transaction?: Transaction): Promise<void> {
+  if (type === 'USER') await assertNotSuperAdmin(id, transaction);
 }

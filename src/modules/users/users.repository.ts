@@ -75,7 +75,7 @@ export class UsersRepository extends BaseRepository<User> {
       col: 'id',
       // Only customers: store owners are managed under Vendors, and Super Admins are in no list.
       include: [{ association: 'role', required: true, where: { name: ROLES.CUSTOMER } }],
-      order: [['createdAt', 'DESC']],
+      order: [['createdAt', 'DESC'], ['id', 'ASC']],
     });
   }
 }

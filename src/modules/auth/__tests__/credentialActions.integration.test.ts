@@ -72,7 +72,7 @@ describe('credential action database invariants', { skip: SKIP_ON_DEV_DB }, () =
     assert.equal(user.sessionVersion, 1);
   });
   it('restricted identities can reach recovery but cannot perform business writes', () => {
-    const run = (method: string, path: string) => {
+    const run = (method: string, path: string, impersonatedBy?: string) => {
       let status = 0;
       const res = {
         status: (next: number) => {
@@ -81,11 +81,14 @@ describe('credential action database invariants', { skip: SKIP_ON_DEV_DB }, () =
         },
         json: () => undefined,
       };
-      const allowed = enforceCredentialPolicy({ user: { mustChangePassword: true }, method, originalUrl: path } as never, res as never);
+      const allowed = enforceCredentialPolicy({ user: { mustChangePassword: true, impersonatedBy }, method, originalUrl: path } as never, res as never);
       return { allowed, status };
     };
     assert.equal(run('GET', '/api/auth/me').allowed, true);
     assert.equal(run('POST', '/api/auth/change-password').allowed, true);
+    assert.equal(run('POST', '/api/auth/impersonation/stop', 'support-admin').allowed, true);
+    assert.equal(run('POST', '/api/auth/impersonation/stop').allowed, false);
+    assert.equal(run('POST', '/api/auth/impersonation/stop/other', 'support-admin').allowed, false);
     assert.deepEqual(run('POST', '/api/checkout'), { allowed: false, status: 403 });
     assert.deepEqual(run('POST', '/api/products'), { allowed: false, status: 403 });
     assert.equal(run('POST', '/api/auth/change-password-malicious').allowed, false);

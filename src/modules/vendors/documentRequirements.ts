@@ -21,12 +21,10 @@ const UNIVERSAL_BASE_TYPES: VendorDocumentType[] = [
   VENDOR_DOCUMENT_TYPE.AUTHORIZED_SIGNATORY_ID,
 ];
 
-/** Walk parentId chain so child categories inherit food/regulated requirements. */
-export async function expandCategoryIdsWithAncestors(categoryIds: string[], transaction?: Transaction): Promise<string[]> {
-  const ids = new Set(categoryIds.filter(Boolean));
-  if (ids.size === 0) return [];
-
-  let frontier = [...ids];
+async function loadCategoryParents(categoryIds: string[], transaction?: Transaction) {
+  const parentsById = new Map<string, string | null>();
+  const seen = new Set(categoryIds.filter(Boolean));
+  let frontier = [...seen];
   while (frontier.length > 0) {
     const parents = await Category.findAll({
       where: { id: { [Op.in]: frontier } },
@@ -35,13 +33,28 @@ export async function expandCategoryIdsWithAncestors(categoryIds: string[], tran
     });
     frontier = [];
     for (const row of parents) {
-      if (row.parentId && !ids.has(row.parentId)) {
-        ids.add(row.parentId);
+      parentsById.set(row.id, row.parentId);
+      if (row.parentId && !seen.has(row.parentId)) {
+        seen.add(row.parentId);
         frontier.push(row.parentId);
       }
     }
   }
+  return parentsById;
+}
+
+function categoryIdsWithAncestors(categoryIds: string[], parentsById: Map<string, string | null>) {
+  const ids = new Set(categoryIds.filter(Boolean));
+  for (const id of ids) {
+    const parentId = parentsById.get(id);
+    if (parentId) ids.add(parentId);
+  }
   return [...ids];
+}
+
+/** Walk parentId chain so child categories inherit food/regulated requirements. */
+export async function expandCategoryIdsWithAncestors(categoryIds: string[], transaction?: Transaction): Promise<string[]> {
+  return categoryIdsWithAncestors(categoryIds, await loadCategoryParents(categoryIds, transaction));
 }
 
 /**
@@ -81,6 +94,43 @@ export async function resolveRequiredDocuments(
   }
 
   return [...types].sort();
+}
+
+/** Resolve list badges together so a paginated directory does not fetch KYC per vendor. */
+export async function loadVendorListKyc(
+  vendors: Pick<Vendor, 'id' | 'entityType'>[],
+): Promise<Map<string, { categoryIds: string[]; kycComplete: boolean }>> {
+  if (!vendors.length) return new Map<string, { categoryIds: string[]; kycComplete: boolean }>();
+  const vendorIds = vendors.map(({ id }) => id);
+  const [links, documents, rules] = await Promise.all([
+    VendorCategory.findAll({ where: { vendorId: { [Op.in]: vendorIds } }, attributes: ['vendorId', 'categoryId'] }),
+    VendorDocument.findAll({ where: { vendorId: { [Op.in]: vendorIds } }, attributes: ['vendorId', 'type', 'verified'] }),
+    DocumentRequirement.findAll({ where: { isMandatory: true }, attributes: ['entityType', 'categoryId', 'documentType'] }),
+  ]);
+  const parents = await loadCategoryParents(links.map(({ categoryId }) => categoryId));
+  const categoriesByVendor = new Map<string, string[]>();
+  for (const { vendorId, categoryId } of links) {
+    const categories = categoriesByVendor.get(vendorId) ?? [];
+    categories.push(categoryId);
+    categoriesByVendor.set(vendorId, categories);
+  }
+  const documentsByVendor = new Map<string, Map<VendorDocumentType, boolean>>();
+  for (const { vendorId, type, verified } of documents) {
+    const byType = documentsByVendor.get(vendorId) ?? new Map<VendorDocumentType, boolean>();
+    byType.set(type, verified);
+    documentsByVendor.set(vendorId, byType);
+  }
+
+  return new Map(vendors.map(({ id, entityType }) => {
+    const categoryIds = categoriesByVendor.get(id) ?? [];
+    const inherited = new Set(categoryIdsWithAncestors(categoryIds, parents));
+    const required = rules
+      .filter((rule) => rule.categoryId ? inherited.has(rule.categoryId) : !rule.entityType || rule.entityType === entityType)
+      .map(({ documentType }) => documentType);
+    const documents = documentsByVendor.get(id);
+    const kycComplete = (required.length ? required : UNIVERSAL_BASE_TYPES).every((type) => documents?.get(type));
+    return [id, { categoryIds, kycComplete }] as const;
+  }));
 }
 
 export type KycChecklistItem = {

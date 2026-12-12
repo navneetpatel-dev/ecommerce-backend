@@ -19,7 +19,7 @@ import { istDateString, istStartOfDay, istStartOfMonth, sqlIstDay } from '@modul
 import { groupAnalyticsTrendByMonth } from '@modules/reports/engine/monthlyAnalyticsTrend';
 import { assertReportRange } from '@modules/reports/engine/queryHelpers';
 import { settingsService } from '@modules/settings/settings.service';
-import { subordersService } from '@modules/suborders/suborders.service';
+import { cancelSuspendedVendorOrders } from './cancelSuspendedVendorOrders';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { GMV_SUB_ORDER_SQL, PAID_OR_COD_ORDER_SQL, sqlGmvPaise, sqlLineSubtotalPaise } from '@modules/pricing/frozenMoneySql';
 import { deleteS3ObjectIfReplaced, cascadeDeleteEntityMedia, S3_ENTITY_TYPES } from '@core/s3';
@@ -53,7 +53,7 @@ import { findSuperAdminUserIds, findVendorOwnerUserId } from '@modules/notificat
 import { logAudit } from '@modules/audit/audit.service';
 import { clearPermissionCache, resolvePermissionsForUser, userHasPermission } from '@middleware/rbac.middleware';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
-import { areCategoryDocumentsSatisfied, buildKycChecklist, refreshVendorKycStatus, resolveRequiredDocuments } from './documentRequirements';
+import { areCategoryDocumentsSatisfied, buildKycChecklist, loadVendorListKyc, refreshVendorKycStatus, resolveRequiredDocuments } from './documentRequirements';
 
 /**
  * Hours from suborder creation to delivery counted as "on time" for the vendor
@@ -68,7 +68,6 @@ import {
   detectNameMismatch,
   assertCategoriesExist,
   syncVendorCategories,
-  getVendorCategoryIds,
 } from './vendorCategoryHelpers';
 import { notifyKycDocumentApproved, notifyKycDocumentReceived } from '@modules/notifications/events/vendorEvents';
 
@@ -207,18 +206,11 @@ export class VendorsService {
       offset,
     });
 
-    const vendors = await Promise.all(
-      rows.map(async (row) => {
-        const plain = row.get({ plain: true });
-        const categoryIds = await getVendorCategoryIds(row.id);
-        const checklist = await buildKycChecklist(row.id, row.entityType, categoryIds);
-        return {
-          ...plain,
-          categoryIds,
-          kycComplete: checklist.isComplete,
-        };
-      }),
-    );
+    const kycByVendor = await loadVendorListKyc(rows);
+    const vendors = rows.map((row) => ({
+      ...row.get({ plain: true }),
+      ...kycByVendor.get(row.id),
+    }));
 
     return {
       vendors,
@@ -355,40 +347,40 @@ export class VendorsService {
   }
 
   async approveVendor(vendorId: string, data: ApproveVendorRequest, actorId: string) {
-    const checklist = await buildKycChecklist(vendorId, (await vendorsRepository.findById(vendorId))?.entityType);
-    if (!checklist.isComplete) {
-      throw new AppError(ERROR_MESSAGES.VENDOR_KYC_INCOMPLETE, 422, ERROR_CODES.VENDOR_KYC_INCOMPLETE);
-    }
-
     await sequelize.transaction(async (t) => {
-      const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
+      const vendor = await vendorsRepository.findById(vendorId, { transaction: t, lock: true });
       if (!vendor) throw new NotFoundError('Vendor');
-      assertBankAccountReady(vendor.bankDetails);
       if (vendor.status !== VENDOR_STATUS.PENDING) {
         throw new ValidationError(ERROR_MESSAGES.VENDOR_NOT_PENDING);
       }
+      const checklist = await buildKycChecklist(vendorId, vendor.entityType, undefined, t);
+      if (!checklist.isComplete) {
+        throw new AppError(ERROR_MESSAGES.VENDOR_KYC_INCOMPLETE, 422, ERROR_CODES.VENDOR_KYC_INCOMPLETE);
+      }
+      assertBankAccountReady(vendor.bankDetails);
 
       await vendorsRepository.update(
         vendorId,
         {
           status: VENDOR_STATUS.APPROVED,
+          kycVerified: true,
           commissionRate: data.commissionRate ?? vendor.commissionRate,
           rejectionReason: null,
           suspensionReason: null,
         },
         { transaction: t },
       );
+      await logAudit({
+        actorId,
+        action: 'VENDOR_APPROVE',
+        entityType: 'Vendor',
+        entityId: vendorId,
+        metadata: { vendorId, commissionRate: data.commissionRate ?? null, before: { status: 'PENDING' }, after: { status: 'APPROVED' } },
+        transaction: t,
+      });
     });
-    await refreshVendorKycStatus(vendorId);
 
     const updated = await this.getVendorById(vendorId);
-    await logAudit({
-      actorId,
-      action: 'VENDOR_APPROVE',
-      entityType: 'Vendor',
-      entityId: vendorId,
-      metadata: { vendorId, commissionRate: data.commissionRate ?? null, before: { status: 'PENDING' }, after: { status: 'APPROVED' } },
-    });
     const ownerId = await findVendorOwnerUserId(vendorId);
     if (ownerId) {
       void notificationsService.sendVendorApproved(ownerId, vendorId, {
@@ -400,7 +392,7 @@ export class VendorsService {
 
   async rejectVendor(vendorId: string, data: RejectVendorRequest, actorId: string) {
     await sequelize.transaction(async (t) => {
-      const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
+      const vendor = await vendorsRepository.findById(vendorId, { transaction: t, lock: true });
       if (!vendor) throw new NotFoundError('Vendor');
       if (vendor.status !== VENDOR_STATUS.PENDING) {
         throw new ValidationError(ERROR_MESSAGES.VENDOR_NOT_PENDING);
@@ -414,16 +406,17 @@ export class VendorsService {
         },
         { transaction: t },
       );
+      await logAudit({
+        actorId,
+        action: 'VENDOR_REJECT',
+        entityType: 'Vendor',
+        entityId: vendorId,
+        metadata: { vendorId, reason: data.reason, before: { status: 'PENDING' }, after: { status: 'REJECTED' } },
+        transaction: t,
+      });
     });
 
     const updated = await this.getVendorById(vendorId);
-    await logAudit({
-      actorId,
-      action: 'VENDOR_REJECT',
-      entityType: 'Vendor',
-      entityId: vendorId,
-      metadata: { vendorId, reason: data.reason, before: { status: 'PENDING' }, after: { status: 'REJECTED' } },
-    });
     const ownerId = await findVendorOwnerUserId(vendorId);
     if (ownerId) {
       void notificationsService.sendVendorRejected(ownerId, vendorId, {
@@ -434,9 +427,11 @@ export class VendorsService {
     return updated;
   }
 
-  async suspendVendor(vendorId: string, data: SuspendVendorRequest, actorId: string) {
-    await sequelize.transaction(async (t) => {
-      const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
+  suspendVendor(vendorId: string, data: SuspendVendorRequest, actorId: string): Promise<VendorDetailResult>;
+  suspendVendor(vendorId: string, data: SuspendVendorRequest, actorId: string, options: { returnDetails: false }): Promise<void>;
+  async suspendVendor(vendorId: string, data: SuspendVendorRequest, actorId: string, options?: { returnDetails: false }): Promise<VendorDetailResult | void> {
+    const businessName = await sequelize.transaction(async (t) => {
+      const vendor = await vendorsRepository.findById(vendorId, { transaction: t, lock: true });
       if (!vendor) throw new NotFoundError('Vendor');
       // Otherwise suspending and unsuspending would approve a vendor nobody had reviewed.
       if (vendor.status !== VENDOR_STATUS.APPROVED) throw new ValidationError(ERROR_MESSAGES.VENDOR_SUSPEND_NEEDS_APPROVED);
@@ -446,54 +441,39 @@ export class VendorsService {
         { status: VENDOR_STATUS.SUSPENDED, suspensionReason: data.reason, suspendedUntil: data.suspendedUntil ?? null },
         { transaction: t },
       );
+      await logAudit({
+        actorId,
+        action: 'VENDOR_SUSPEND',
+        entityType: 'Vendor',
+        entityId: vendorId,
+        metadata: { vendorId, reason: data.reason, before: { status: 'APPROVED' }, after: { status: 'SUSPENDED', suspendedUntil: data.suspendedUntil?.toISOString() ?? null } },
+        transaction: t,
+      });
+
+      if (data.cancelActiveOrders) {
+        await cancelSuspendedVendorOrders(vendorId, actorId, t);
+      }
+      return vendor.businessName;
     });
     // Signed-in sessions are refused from the next request.
     await forgetCachedStanding(vendorId);
 
-    if (data.cancelActiveOrders) {
-      const activeSubOrders = await SubOrder.findAll({
-        where: {
-          vendorId,
-          status: {
-            [Op.in]: [ORDER_STATUS.PENDING, ORDER_STATUS.CONFIRMED],
-          },
-        },
-        attributes: ['id'],
-      });
-      for (const sub of activeSubOrders) {
-        await subordersService.updateStatus(
-          sub.id,
-          ORDER_STATUS.CANCELLED,
-          undefined,
-          actorId,
-          'Vendor account suspended by platform administration',
-          'ADMIN',
-        );
-      }
-    }
-
-    const updated = await this.getVendorById(vendorId);
-    await logAudit({
-      actorId,
-      action: 'VENDOR_SUSPEND',
-      entityType: 'Vendor',
-      entityId: vendorId,
-      metadata: { vendorId, reason: data.reason, before: { status: 'APPROVED' }, after: { status: 'SUSPENDED', suspendedUntil: data.suspendedUntil?.toISOString() ?? null } },
-    });
     const ownerId = await findVendorOwnerUserId(vendorId);
     if (ownerId) {
       void notificationsService.sendVendorSuspended(ownerId, vendorId, {
-        businessName: updated.businessName,
+        businessName,
         reason: data.reason,
         untilSuffix: data.suspendedUntil ? ` It will be restored automatically on ${formatBlockDate(data.suspendedUntil)}.` : '',
       });
     }
-    return updated;
+    if (options?.returnDetails !== false) return this.getVendorById(vendorId);
   }
 
-  async unsuspendVendor(vendorId: string, actorId: string) {
-    await sequelize.transaction(async (t) => {
-      const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
+  unsuspendVendor(vendorId: string, actorId: string): Promise<VendorDetailResult>;
+  unsuspendVendor(vendorId: string, actorId: string, options: { returnDetails: false }): Promise<void>;
+  async unsuspendVendor(vendorId: string, actorId: string, options?: { returnDetails: false }): Promise<VendorDetailResult | void> {
+    const businessName = await sequelize.transaction(async (t) => {
+      const vendor = await vendorsRepository.findById(vendorId, { transaction: t, lock: true });
       if (!vendor) throw new NotFoundError('Vendor');
       if (vendor.status !== VENDOR_STATUS.SUSPENDED) {
         throw new ValidationError('Only suspended vendors can be unsuspended');
@@ -504,29 +484,30 @@ export class VendorsService {
         { status: VENDOR_STATUS.APPROVED, suspensionReason: null, suspendedUntil: null },
         { transaction: t },
       );
+      await logAudit({
+        actorId,
+        action: 'VENDOR_UNSUSPEND',
+        entityType: 'Vendor',
+        entityId: vendorId,
+        metadata: { vendorId, before: { status: 'SUSPENDED' }, after: { status: 'APPROVED' } },
+        transaction: t,
+      });
+      return vendor.businessName;
     });
     await forgetCachedStanding(vendorId);
 
-    const updated = await this.getVendorById(vendorId);
-    await logAudit({
-      actorId,
-      action: 'VENDOR_UNSUSPEND',
-      entityType: 'Vendor',
-      entityId: vendorId,
-      metadata: { vendorId, before: { status: 'SUSPENDED' }, after: { status: 'APPROVED' } },
-    });
     const ownerId = await findVendorOwnerUserId(vendorId);
     if (ownerId) {
       void notificationsService.sendVendorApproved(ownerId, vendorId, {
-        businessName: updated.businessName,
+        businessName,
       });
     }
-    return updated;
+    if (options?.returnDetails !== false) return this.getVendorById(vendorId);
   }
 
   async uploadDocument(vendorId: string, data: UploadDocumentRequest, actorId?: string) {
     const { document, previousUrl } = await sequelize.transaction(async (t) => {
-      const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
+      const vendor = await vendorsRepository.findById(vendorId, { transaction: t, lock: true });
       if (!vendor) throw new NotFoundError('Vendor');
 
       const existing = await VendorDocument.findOne({
@@ -683,6 +664,8 @@ export class VendorsService {
     const document = await sequelize.transaction(async (t) => {
       const row = await VendorDocument.findByPk(documentId, { transaction: t });
       if (!row) throw new NotFoundError('VendorDocument');
+      await vendorsRepository.findById(row.vendorId, { transaction: t, lock: true });
+      await row.reload({ transaction: t, lock: true });
 
       await row.update(
         {
@@ -718,6 +701,8 @@ export class VendorsService {
     const document = await sequelize.transaction(async (t) => {
       const row = await VendorDocument.findByPk(documentId, { transaction: t });
       if (!row) throw new NotFoundError('VendorDocument');
+      await vendorsRepository.findById(row.vendorId, { transaction: t, lock: true });
+      await row.reload({ transaction: t, lock: true });
       await row.update(
         {
           verified: false,

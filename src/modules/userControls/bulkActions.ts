@@ -1,7 +1,7 @@
 import { z } from 'zod';
+import { randomUUID } from 'node:crypto';
 import { AppError } from '@core/errors/AppError';
 import { adminTagsService } from '@modules/adminTags/adminTags.service';
-import { MAX_TAGS_PER_ENTITY } from '@modules/adminTags/adminTags.dto';
 import { vendorsService } from '@modules/vendors/vendors.service';
 import { adminReason } from './userControls.dto';
 import { messageUser, messageVendor, AdminMessageSchema } from './adminMessage';
@@ -21,7 +21,7 @@ const future = z.coerce.date().refine((date) => date.getTime() > Date.now(), 'Th
 const common = [
   z.object({ action: z.literal('TAG_ADD'), tag }).strict(),
   z.object({ action: z.literal('TAG_REMOVE'), tag }).strict(),
-  z.object({ action: z.literal('MESSAGE'), ...AdminMessageSchema.shape }).strict(),
+  z.object({ action: z.literal('MESSAGE'), ...AdminMessageSchema.shape, operationId: z.string().uuid().optional() }).strict(),
 ] as const;
 
 export const BulkUsersSchema = z
@@ -59,42 +59,41 @@ type Caller = { id: string; roleId?: string; role: { name: string } };
 
 async function eachId(ids: string[], run: (id: string) => Promise<void>): Promise<BulkResult[]> {
   const results: BulkResult[] = [];
-  // One at a time: every change keeps its own checks and audit entry, and a failure never stops the rest.
-  for (const id of ids) {
-    try {
-      await run(id);
-      results.push({ id, ok: true });
-    } catch (error) {
-      results.push({ id, ok: false, error: error instanceof AppError ? error.message : 'This one could not be changed' });
-    }
+  const concurrency = 3;
+  // Each target retains its own transaction and result. Keep connection use bounded.
+  for (let offset = 0; offset < ids.length; offset += concurrency) {
+    const batch = await Promise.all(ids.slice(offset, offset + concurrency).map(async (id): Promise<BulkResult> => {
+      try {
+        await run(id);
+        return { id, ok: true };
+      } catch (error) {
+        return { id, ok: false, error: error instanceof AppError ? error.message : 'This one could not be changed' };
+      }
+    }));
+    results.push(...batch);
   }
   return results;
 }
 
-async function changeTags(caller: Caller, type: 'USER' | 'VENDOR', id: string, tag: string, add: boolean): Promise<void> {
-  const current = await adminTagsService.list(caller, type, id);
-  const next = add ? [...new Set([...current, tag])] : current.filter((existing) => existing !== tag);
-  if (next.length > MAX_TAGS_PER_ENTITY) throw new AppError(`At most ${MAX_TAGS_PER_ENTITY} tags`, 422, 'VALIDATION_ERROR');
-  if (next.length !== current.length || next.some((value, i) => value !== current[i])) await adminTagsService.replace(caller, type, id, next);
-}
-
 export async function bulkUsers(request: BulkUsersRequest, caller: Caller): Promise<BulkResult[]> {
   const { change } = request;
+  const operationId = change.action === 'MESSAGE' ? change.operationId ?? randomUUID() : undefined;
   return eachId(request.ids, async (id) => {
-    if (change.action === 'TAG_ADD' || change.action === 'TAG_REMOVE') return changeTags(caller, 'USER', id, change.tag, change.action === 'TAG_ADD');
-    if (change.action === 'MESSAGE') return void (await messageUser(id, change, caller));
+    if (change.action === 'TAG_ADD' || change.action === 'TAG_REMOVE') return void (await adminTagsService.change(caller, 'USER', id, change.tag, change.action === 'TAG_ADD'));
+    if (change.action === 'MESSAGE') return void (await messageUser(id, change, caller, operationId));
     await changeUserStatus(id, { status: change.status, reason: change.reason, blockedUntil: change.blockedUntil } as never, caller);
   });
 }
 
 export async function bulkVendors(request: BulkVendorsRequest, caller: Caller): Promise<BulkResult[]> {
   const { change } = request;
+  const operationId = change.action === 'MESSAGE' ? change.operationId ?? randomUUID() : undefined;
   return eachId(request.ids, async (id) => {
-    if (change.action === 'TAG_ADD' || change.action === 'TAG_REMOVE') return changeTags(caller, 'VENDOR', id, change.tag, change.action === 'TAG_ADD');
-    if (change.action === 'MESSAGE') return void (await messageVendor(id, change, caller));
+    if (change.action === 'TAG_ADD' || change.action === 'TAG_REMOVE') return void (await adminTagsService.change(caller, 'VENDOR', id, change.tag, change.action === 'TAG_ADD'));
+    if (change.action === 'MESSAGE') return void (await messageVendor(id, change, caller, operationId));
     if (change.status === 'SUSPENDED') {
       if (!change.reason) throw new AppError('A reason is required to suspend', 422, 'VALIDATION_ERROR');
-      await vendorsService.suspendVendor(id, { reason: change.reason, suspendedUntil: change.suspendedUntil, cancelActiveOrders: false }, caller.id);
-    } else await vendorsService.unsuspendVendor(id, caller.id);
+      await vendorsService.suspendVendor(id, { reason: change.reason, suspendedUntil: change.suspendedUntil, cancelActiveOrders: false }, caller.id, { returnDetails: false });
+    } else await vendorsService.unsuspendVendor(id, caller.id, { returnDetails: false });
   });
 }
