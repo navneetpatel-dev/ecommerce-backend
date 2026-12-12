@@ -2,7 +2,7 @@ import { stageCreationIntent } from '@modules/notifications/creationIntents';
 import { assertVendorNameAvailable } from './vendorNameAvailability';
 import type { Transaction } from 'sequelize';
 import { lockEligibleVendorOwner } from './vendorOwnerAcquisition';
-import { forgetCachedStanding } from './vendorStanding';
+import { forgetStandingAndFindOwner } from './vendorStanding';
 import { createVendorStoreByAdmin, fetchVendorDetailById, type VendorDetailResult } from './vendorsAdminCreate';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { vendorDashboardOrderCounts } from './vendorDashboardCounts';
@@ -24,7 +24,8 @@ import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { GMV_SUB_ORDER_SQL, PAID_OR_COD_ORDER_SQL, sqlGmvPaise, sqlLineSubtotalPaise } from '@modules/pricing/frozenMoneySql';
 import { deleteS3ObjectIfReplaced, cascadeDeleteEntityMedia, S3_ENTITY_TYPES } from '@core/s3';
 import { extractS3KeyFromUrl, signedGetObjectUrl } from '@config/s3';
-import { vendorsRepository } from './vendors.repository';
+import { vendorsRepository, type VendorListCursor } from './vendors.repository';
+import { vendorListFilters } from './vendorListFilters';
 import { VendorDocument } from '@database/models/vendorDocument.model';
 import { VendorCategory } from '@database/models/vendorCategory.model';
 import { SubOrder } from '@database/models/subOrder.model';
@@ -191,20 +192,7 @@ export class VendorsService {
 
   async getVendors(query: GetVendorsQuery) {
     const offset = paginationOffset(query.page, query.limit);
-    const { rows, count } = await vendorsRepository.findWithFilters({
-      status: query.status,
-      entityType: query.entityType,
-      kycVerified: query.kycVerified,
-      codEnabled: query.codEnabled,
-      payoutFrequency: query.payoutFrequency,
-      state: query.state,
-      createdFrom: query.createdFrom,
-      createdTo: query.createdTo,
-      search: query.search,
-      extras: query,
-      limit: query.limit,
-      offset,
-    });
+    const { rows, count } = await vendorsRepository.findWithFilters({ ...vendorListFilters(query), limit: query.limit, offset });
 
     const kycByVendor = await loadVendorListKyc(rows);
     const vendors = rows.map((row) => ({
@@ -215,6 +203,23 @@ export class VendorsService {
     return {
       vendors,
       pagination: buildPaginationMeta(count, query.page, query.limit),
+    };
+  }
+
+  /**
+   * One page of the CSV export after `after` (newest first), and where the next page starts. No total is counted,
+   * and the KYC checklist is not worked out: the file reports the stored KYC flag.
+   */
+  async getVendorsPageAfter(
+    query: Omit<GetVendorsQuery, 'page' | 'limit'>,
+    after: VendorListCursor | null,
+    limit: number,
+  ): Promise<{ vendors: Record<string, unknown>[]; next: VendorListCursor | null }> {
+    const rows = await vendorsRepository.findPageAfter(vendorListFilters(query), after, limit);
+    const last = rows.at(-1);
+    return {
+      vendors: rows.map((row) => row.get({ plain: true }) as Record<string, unknown>),
+      next: last ? last.id : null,
     };
   }
 
@@ -456,9 +461,7 @@ export class VendorsService {
       return vendor.businessName;
     });
     // Signed-in sessions are refused from the next request.
-    await forgetCachedStanding(vendorId);
-
-    const ownerId = await findVendorOwnerUserId(vendorId);
+    const ownerId = await forgetStandingAndFindOwner(vendorId);
     if (ownerId) {
       void notificationsService.sendVendorSuspended(ownerId, vendorId, {
         businessName,
@@ -494,9 +497,7 @@ export class VendorsService {
       });
       return vendor.businessName;
     });
-    await forgetCachedStanding(vendorId);
-
-    const ownerId = await findVendorOwnerUserId(vendorId);
+    const ownerId = await forgetStandingAndFindOwner(vendorId);
     if (ownerId) {
       void notificationsService.sendVendorApproved(ownerId, vendorId, {
         businessName,
@@ -582,7 +583,7 @@ export class VendorsService {
     return this.getVendorDocuments(userVendorId);
   }
 
-  async deleteVendor(vendorId: string, actorId?: string) {
+  async deleteVendor(vendorId: string, actorId?: string, reason?: string) {
     const media = await sequelize.transaction(async (t) => {
       const vendor = await vendorsRepository.findById(vendorId, { transaction: t });
       if (!vendor) throw new NotFoundError('Vendor');
@@ -647,7 +648,13 @@ export class VendorsService {
           action: 'VENDOR_DELETED',
           entityType: 'Vendor',
           entityId: vendorId,
-          metadata: { vendorId, businessName: vendor.businessName, before: { deleted: false }, after: { deleted: true } },
+          metadata: {
+            vendorId,
+            businessName: vendor.businessName,
+            before: { deleted: false },
+            after: { deleted: true },
+            ...(reason ? { reason } : {}),
+          },
           transaction: t,
         });
       }

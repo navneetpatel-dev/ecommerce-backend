@@ -1,4 +1,4 @@
-import { assertVendorSettled } from '@modules/userControls/deletionGuards';
+import { assertVendorSettled, DeleteWithReasonSchema } from '@modules/userControls/deletionGuards';
 import { withEditAudit } from '@modules/vendorControls/vendorEditAudit';
 import { hasPendingBankChange, holdBankChange } from '@modules/vendorControls/bankChange';
 import { withVendorAdminFields } from '@modules/vendorControls/vendorAdminFields';
@@ -195,7 +195,8 @@ export const getMyDocuments = asyncHandler(async (req: Request, res: Response) =
 export const deleteVendor = asyncHandler(async (req: Request, res: Response) => {
   // A store with open orders, unsettled commission or payouts in flight cannot be deleted.
   await assertVendorSettled(req.params.id!);
-  await vendorsService.deleteVendor(req.params.id!, req.user!.id);
+  const { reason } = DeleteWithReasonSchema.parse(req.body);
+  await vendorsService.deleteVendor(req.params.id!, req.user!.id, reason);
   res.status(204).send();
 });
 

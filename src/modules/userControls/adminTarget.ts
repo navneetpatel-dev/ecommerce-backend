@@ -16,6 +16,23 @@ const roleOf = async (userId: string, transaction?: Transaction): Promise<string
   return (user as (User & { role?: { name?: string } }) | null)?.role?.name ?? null;
 };
 
+/**
+ * "Does this account exist, and may an admin write to it?" in one read: false when it does not exist, the
+ * Super Admin error when it is one. With `lock`, the user row stays locked for the rest of the transaction.
+ */
+export async function findWritableUser(userId: string, options: { transaction?: Transaction; lock?: boolean } = {}): Promise<boolean> {
+  const { transaction, lock } = options;
+  const user = await User.findByPk(userId, {
+    attributes: ['id'],
+    include: [{ model: Role, as: 'role', attributes: ['name'] }],
+    ...(transaction ? { transaction } : {}),
+    ...(transaction && lock ? { lock: { level: transaction.LOCK.UPDATE, of: User } } : {}),
+  });
+  if (!user) return false;
+  if ((user as User & { role?: { name?: string } }).role?.name === ROLES.SUPER_ADMIN) throw superAdminProtected();
+  return true;
+}
+
 /** For anything that changes, ends, exports or writes about an account: never a Super Admin's. A missing account is left for the caller to report. */
 export async function assertNotSuperAdmin(userId: string, transaction?: Transaction): Promise<void> {
   if ((await roleOf(userId, transaction)) === ROLES.SUPER_ADMIN) throw superAdminProtected();

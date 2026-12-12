@@ -1,13 +1,13 @@
 import { Op } from 'sequelize';
 import { AppError, NotFoundError } from '@core/errors';
-import { User } from '@database/models/user.model';
 import { Vendor } from '@database/models/vendor.model';
 import { MAX_TAGS_PER_ENTITY } from './adminTags.dto';
 import { AdminEntityTag } from '@database/models/adminEntityTag.model';
 import type { AdminEntityType } from '@database/models/adminNote.model';
 import { sequelize } from '@database/models';
 import { logAudit } from '@modules/audit/audit.service';
-import { assertCanManageEntity, assertEntityExists, assertEntityWritable, auditTarget } from '@modules/adminNotes/adminEntity';
+import { assertCanManageEntity, assertEntityExists, auditTarget } from '@modules/adminNotes/adminEntity';
+import { findWritableUser } from '@modules/userControls/adminTarget';
 
 type Caller = { id: string; roleId?: string; role: { name: string } };
 
@@ -20,10 +20,12 @@ async function writeTags(
 ): Promise<string[]> {
   await assertCanManageEntity(caller, type);
   return sequelize.transaction(async (transaction) => {
-    const query = { attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE };
-    const entity = type === 'USER' ? await User.findByPk(entityId, query) : await Vendor.findByPk(entityId, query);
-    if (!entity) throw new NotFoundError(type === 'USER' ? 'User' : 'Vendor');
-    await assertEntityWritable(type, entityId, transaction);
+    // One read locks the record and, for a user, refuses a Super Admin.
+    const found =
+      type === 'USER'
+        ? await findWritableUser(entityId, { transaction, lock: true })
+        : Boolean(await Vendor.findByPk(entityId, { attributes: ['id'], transaction, lock: transaction.LOCK.UPDATE }));
+    if (!found) throw new NotFoundError(type === 'USER' ? 'User' : 'Vendor');
     const current = await AdminEntityTag.findAll({ where: { entityType: type, entityId }, transaction });
     const have = new Set(current.map((row) => row.tag));
     const want = new Set(nextTags([...have]));

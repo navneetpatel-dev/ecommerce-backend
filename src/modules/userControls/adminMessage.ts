@@ -1,8 +1,7 @@
 import { z } from 'zod';
 import type { Transaction } from 'sequelize';
 import { deliverBulkMessage } from './bulkMessageDelivery';
-import { assertNotSuperAdmin } from './adminTarget';
-import { User } from '@database/models/user.model';
+import { findWritableUser } from './adminTarget';
 import { Vendor } from '@database/models/vendor.model';
 import { NotFoundError, ValidationError } from '@core/errors';
 import { logAudit } from '@modules/audit/audit.service';
@@ -62,8 +61,7 @@ async function send(recipientId: string, input: AdminMessageRequest, actor: Acto
 }
 
 export async function messageUser(userId: string, input: AdminMessageRequest, actor: Actor, operationId?: string) {
-  if (!(await User.findByPk(userId, { attributes: ['id'] }))) throw new NotFoundError('User');
-  await assertNotSuperAdmin(userId);
+  if (!(await findWritableUser(userId))) throw new NotFoundError('User');
   const target = { entityType: 'User' as const, entityId: userId };
   if (operationId) {
     return deliverBulkMessage(actor.id, operationId, target, input, async (transaction) => {

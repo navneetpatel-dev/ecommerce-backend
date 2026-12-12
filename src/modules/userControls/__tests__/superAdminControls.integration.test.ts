@@ -217,12 +217,21 @@ describe('Super Admin controls on customers and stores', { skip: SKIP_ON_DEV_DB 
          VALUES (gen_random_uuid(), :userId, 'PENDING', 100, :addressId, now(), now()) RETURNING id`,
         { userId: buyer.id, addressId: world.addressId },
       );
-      const blocked = await world.call('DELETE', `/users/${buyer.id}`, world.admin);
+      const reason = { reason: 'Duplicate account merged by support' };
+      const blocked = await world.call('DELETE', `/users/${buyer.id}`, world.admin, reason);
       assert.equal(blocked.status, 422, blocked.text);
       assert.match(blocked.error.message, /in progress/i);
       const free = await world.createActor('CUSTOMER');
-      assert.equal((await world.call('DELETE', `/users/${free.id}`, world.admin)).status, 204, 'a settled customer is deleted as before');
-      assert.equal((await world.call('DELETE', `/vendors/${vendor.id}`, world.admin)).status, 204, 'a settled store is deleted as before');
+      assert.equal((await world.call('DELETE', `/users/${free.id}`, world.admin)).status, 422, 'a delete without a reason is refused');
+      assert.equal((await world.call('DELETE', `/users/${free.id}`, world.admin, reason)).status, 204, 'a settled customer is deleted as before');
+      assert.equal((await world.call('DELETE', `/vendors/${vendor.id}`, world.admin)).status, 422, 'a store delete without a reason is refused');
+      assert.equal((await world.call('DELETE', `/vendors/${vendor.id}`, world.admin, reason)).status, 204, 'a settled store is deleted as before');
+      const logged = await rows<{ action: string; reason: string }>(
+        `SELECT action, metadata->>'reason' AS reason FROM audit_logs
+          WHERE action IN ('USER_DELETED', 'VENDOR_DELETED') AND "entityId" IN (:userId, :vendorId)`,
+        { userId: free.id, vendorId: vendor.id },
+      );
+      assert.deepEqual(logged.map((row) => row.reason), [reason.reason, reason.reason], 'the reason is kept in the activity log');
     });
 
     it('records what an admin changed when editing a store', async () => {

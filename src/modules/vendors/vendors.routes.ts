@@ -2,7 +2,8 @@ import { vendorExtrasRouter } from '@modules/vendorControls/vendorExtras.routes'
 import { vendorControlsRouter } from '@modules/userControls/entityControls.routes';
 import { Router } from 'express';
 import * as vendorsController from './vendors.controller';
-import { authRateLimiter } from '@middleware/rateLimiter.middleware';
+import { authRateLimiter, sensitiveAdminRateLimiter } from '@middleware/rateLimiter.middleware';
+import { DeleteWithReasonSchema } from '@modules/userControls/deletionGuards';
 import { authenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
@@ -112,7 +113,8 @@ router.get('/:id/dashboard/summary', authenticate, authorize(PERMISSIONS.VENDOR_
 router.get('/:id/dashboard/analytics', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.getAdminVendorDashboardAnalytics);
 router.get('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE, PERMISSIONS.VENDOR_APPROVE), vendorsController.getVendorById);
 router.patch('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), validate(UpdateVendorSchema), vendorsController.updateVendor);
-router.delete('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), vendorsController.deleteVendor);
+// Never undone from the screen, so it is always done for a stated reason, kept in the activity log.
+router.delete('/:id', authenticate, authorize(PERMISSIONS.VENDOR_MANAGE), sensitiveAdminRateLimiter, validate(DeleteWithReasonSchema), vendorsController.deleteVendor);
 router.patch(
   '/:id/approve',
   authenticate,

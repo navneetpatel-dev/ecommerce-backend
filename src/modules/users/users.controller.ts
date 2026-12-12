@@ -1,5 +1,5 @@
 import { assertNotSuperAdmin } from '@modules/userControls/adminTarget';
-import { assertUserSettled } from '@modules/userControls/deletionGuards';
+import { assertUserSettled, DeleteWithReasonSchema } from '@modules/userControls/deletionGuards';
 import { creationKey, creationReceipt, runCreationOperation } from '@core/http/creationOperation';
 import { vendorOwnerCandidates } from './vendorOwnerCandidates';
 import { Request, Response } from 'express';
@@ -133,7 +133,8 @@ export const deleteUser = asyncHandler(async (req: Request, res: Response) => {
   // Not a Super Admin, and not an account that still has orders, refunds or a store with open business.
   await assertNotSuperAdmin(req.params.id!);
   await assertUserSettled(req.params.id!);
-  await usersService.deleteUser(req.params.id!, req.user!);
+  const { reason } = DeleteWithReasonSchema.parse(req.body);
+  await usersService.deleteUser(req.params.id!, req.user!, reason);
   res.status(204).send();
 });
 

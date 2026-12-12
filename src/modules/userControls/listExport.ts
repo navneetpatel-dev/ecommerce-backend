@@ -2,6 +2,7 @@ import type { Response } from 'express';
 import { streamCsv } from '@core/export/sendCsv';
 import { logAudit } from '@modules/audit/audit.service';
 import { usersService } from '@modules/users/users.service';
+import type { UserListCursor } from '@modules/users/users.repository';
 import { GetUsersQuerySchema, type GetUsersQuery } from '@modules/users/users.dto';
 
 const PAGE = 100;
@@ -19,12 +20,15 @@ export async function streamUsersCsv(res: Response, filters: Omit<GetUsersQuery,
   // People who sign up while the file is being written are left out, so the pages cannot shift and repeat or skip anyone.
   const frozen = { ...filters, createdTo: frozenAt(filters.createdTo, new Date()) };
   await logAudit({ actorId, action: 'USER_LIST_EXPORTED', entityType: 'User', entityId: actorId, metadata: { userId: actorId, started: true, filters: Object.keys(filters).filter((key) => (filters as Record<string, unknown>)[key] !== undefined) } });
+  // Each page starts where the last one ended, so a long file never re-counts or skips past earlier rows.
+  let after: UserListCursor | null = null;
   await streamCsv(
     res,
     'users',
     HEADERS,
-    async (page) => {
-      const result = await usersService.getUsers({ ...frozen, page, limit: PAGE });
+    async () => {
+      const result = await usersService.getUsersPageAfter(frozen, after, PAGE);
+      after = result.next;
       return (result.users as unknown as Array<Record<string, unknown>>).map((user) => [
         user.name as string,
         user.email as string,

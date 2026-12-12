@@ -7,7 +7,7 @@ import { cascadeDeleteEntityMedia, deleteS3ObjectIfReplaced, S3_ENTITY_TYPES } f
 import { invalidateBlockedUserCache } from '@middleware/auth.middleware';
 import { adminUserFields, type AdminUserFields } from '@modules/userControls/userAdminFields';
 import { changeUserStatus } from '@modules/userControls/userStatusControl';
-import { usersRepository } from './users.repository';
+import { usersRepository, type UserListCursor, type UserListFilters } from './users.repository';
 import { addressesRepository } from './addresses.repository';
 import { authRepository } from '../auth/auth.repository';
 import { Role } from '@database/models/role.model';
@@ -223,6 +223,24 @@ const profileInclude = [
   { model: Role, as: 'role' },
   { model: Vendor, as: 'vendor' },
 ];
+
+/** The list's query as repository filters; the Super Admin's extra narrowing (tag, restricted, last sign-in) rides along. */
+function userListFilters(query: Omit<GetUsersQuery, 'page' | 'limit'>): UserListFilters {
+  return {
+    roleId: query.roleId,
+    status: query.status,
+    search: query.search,
+    unlinkedOnly: query.unlinkedOnly,
+    accountType: query.accountType,
+    emailVerified: query.emailVerified,
+    emailMarketingConsent: query.emailMarketingConsent,
+    createdFrom: query.createdFrom,
+    createdTo: query.createdTo,
+    extras: query,
+  };
+}
+
+const serializeListedUser = (row: User) => ({ ...serializeProfile(row), ...adminUserFields(row) });
 
 export class UsersService {
   async getProfile(userId: string) {
@@ -473,25 +491,23 @@ export class UsersService {
 
   async getUsers(query: GetUsersQuery) {
     const offset = paginationOffset(query.page, query.limit);
-    const { rows, count } = await usersRepository.findWithFilters({
-      roleId: query.roleId,
-      status: query.status,
-      search: query.search,
-      unlinkedOnly: query.unlinkedOnly,
-      accountType: query.accountType,
-      emailVerified: query.emailVerified,
-      emailMarketingConsent: query.emailMarketingConsent,
-      createdFrom: query.createdFrom,
-      createdTo: query.createdTo,
-      extras: query,
-      limit: query.limit,
-      offset,
-    });
+    const { rows, count } = await usersRepository.findWithFilters({ ...userListFilters(query), limit: query.limit, offset });
 
     return {
-      users: rows.map((row) => ({ ...serializeProfile(row), ...adminUserFields(row) })),
+      users: rows.map(serializeListedUser),
       pagination: buildPaginationMeta(count, query.page, query.limit),
     };
+  }
+
+  /** One page of the CSV export after `after` (newest first), and where the next page starts; no total is counted. */
+  async getUsersPageAfter(
+    query: Omit<GetUsersQuery, 'page' | 'limit'>,
+    after: UserListCursor | null,
+    limit: number,
+  ): Promise<{ users: ReturnType<typeof serializeListedUser>[]; next: UserListCursor | null }> {
+    const rows = await usersRepository.findPageAfter(userListFilters(query), after, limit);
+    const last = rows.at(-1);
+    return { users: rows.map(serializeListedUser), next: last ? last.id : null };
   }
 
   /**
@@ -717,7 +733,7 @@ export class UsersService {
     return this.getUserById(userId);
   }
 
-  async deleteUser(userId: string, actor?: { id: string; role?: { name: string } }) {
+  async deleteUser(userId: string, actor?: { id: string; role?: { name: string } }, reason?: string) {
     await sequelize.transaction(async (t: Transaction) => {
       if (actor?.id === userId) {
         throw new ForbiddenError('Cannot delete your own account — ask another administrator');
@@ -734,7 +750,7 @@ export class UsersService {
         throw new ForbiddenError('Cannot delete a super administrator');
       }
 
-      await authRepository.deleteRefreshTokensByUser(userId);
+      await authRepository.deleteRefreshTokensByUser(userId, { transaction: t });
       await usersRepository.softDelete(userId, { transaction: t });
       t.afterCommit(() => invalidateBlockedUserCache(userId));
 
@@ -744,7 +760,7 @@ export class UsersService {
           action: 'USER_DELETED',
           entityType: 'User',
           entityId: userId,
-          metadata: { userId, before: { deleted: false }, after: { deleted: true } },
+          metadata: { userId, before: { deleted: false }, after: { deleted: true }, ...(reason ? { reason } : {}) },
           transaction: t,
         });
       }
