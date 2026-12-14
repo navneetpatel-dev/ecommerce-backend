@@ -14,14 +14,14 @@ export const list = asyncHandler(async (req: Request, res: Response) => {
 
 
 export const updateStatus = asyncHandler(async (req: Request, res: Response) => {
-  const roleName = req.user?.role?.name || (req.user?.vendorId ? 'VENDOR' : 'ADMIN');
+  const cancellationActor = req.user!.vendorId ? 'VENDOR' : 'ADMIN';
   const updated = await subordersService.updateStatus(
     req.params.id!,
     req.body.status,
     req.body.trackingId,
     req.user!.id,
     req.body.cancellationReason,
-    roleName,
+    cancellationActor,
   );
   res.json(ok(updated));
 });

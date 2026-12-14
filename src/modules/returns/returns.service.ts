@@ -106,6 +106,7 @@ const returnListInclude = [
     model: CreditNote,
     as: 'creditNote',
     required: false,
+    where: { vendorId: { [Op.ne]: null } }, // Match the goods credit note offered on a return.
     attributes: ['id', 'number', 'againstInvoiceNumber'],
   },
   {

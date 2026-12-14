@@ -58,13 +58,14 @@ export function mapOrderItem(item: Record<string, unknown>) {
   const taxAmount = roundMoney(item.taxAmount);
   const inclusive = orderItemInclusive(item, unitPrice, quantity);
   const snapshot = item.catalogSnapshot as OrderCatalogSnapshot | null | undefined;
+  const variant = item.variant as { attributes?: Record<string, string>; product?: { slug?: string; deletedAt?: unknown } } | undefined;
   return {
     id: item.id,
     variantId: item.variantId,
     productName: item.productName,
     imageUrl: snapshot ? snapshot.imageUrl : orderItemImageUrl(item),
-    variantAttributes: snapshot?.attributes ?? ((item.variant as Record<string, unknown> | undefined)?.attributes as Record<string, string> | undefined) ?? null,
-    productSlug: ((item.variant as Record<string, unknown> | undefined)?.product as Record<string, unknown> | undefined)?.slug ?? null,
+    variantAttributes: snapshot?.attributes ?? variant?.attributes ?? null,
+    productSlug: variant?.product?.deletedAt ? null : variant?.product?.slug ?? null,
     quantity,
     unitPrice,
     discountAmount: roundMoney(item.discountAmount),

@@ -1,6 +1,5 @@
 import {
   GIFT_CARD_STATUS,
-  ORDER_STATUS,
   PAYMENT_METHOD,
   PAYMENT_STATUS,
   REFUND_STATUS,
@@ -34,7 +33,7 @@ import {
 import { reportQuery } from '../engine/reportQuery';
 import { inventoryValuation } from '@modules/pricing/displayMoney';
 import { sqlOrderKeptCollectedPaymentPaise } from '@modules/pricing/frozenMoneySql';
-import { sqlCodCashDuePaise } from '@modules/shipping/codCollection';
+import { codRemittanceReport } from './codRemittanceReport';
 import { gstPeriodOf } from '@modules/pricing/gstPeriod';
 import {
   gstDocumentLinesSql,
@@ -561,63 +560,6 @@ async function paymentGatewayReconciliation(filters: ReportFilters) {
       orderTotal: Number(row.orderTotal ?? 0),
       walletUsed: Number(row.walletUsed ?? 0),
       reconStatus: row.reconStatus,
-    }),
-  });
-}
-
-/**
- * COD orders with the cash owed at the door and the cash the courier collected. Cash due is
- * what the shipments are set to collect (`sqlCodCashDuePaise`): cancelled and RTO'd
- * parts leave it, as they leave the order's payment; it used to be the checkout
- * `amountDue`, which overstated it after a partial cancellation or an RTO.
- */
-async function codRemittance(filters: ReportFilters) {
-  assertReportRange(filters);
-  const keptPart = `s."status" NOT IN ('${ORDER_STATUS.CANCELLED}', '${ORDER_STATUS.RETURNED}')`;
-  const selectSql = `
-    SELECT
-      o.id AS "orderId",
-      o."createdAt" AS "createdAt",
-      o.status::text AS "orderStatus",
-      o."paymentStatus"::text AS "paymentStatus",
-      ${sqlCodCashDuePaise('o')} AS "codDuePaise",
-      COALESCE((
-        SELECT SUM(ROUND(sh."codAmount"::numeric * 100))
-        FROM shipments sh
-        INNER JOIN sub_orders s ON s.id = sh."subOrderId" AND s."deletedAt" IS NULL
-        WHERE s."orderId" = o.id AND sh."codCollected" = true
-      ), 0)::bigint AS "codCollectedPaise",
-      ROUND(COALESCE(o."walletAmountUsed", 0)::numeric * 100)::bigint AS "walletUsedPaise",
-      CASE
-        WHEN o.status = '${ORDER_STATUS.CANCELLED}' THEN 'CANCELLED'
-        WHEN NOT EXISTS (
-          SELECT 1 FROM sub_orders s
-          WHERE s."orderId" = o.id AND s."deletedAt" IS NULL AND ${keptPart}
-        ) THEN 'RETURNED'
-        WHEN o."paymentStatus" = '${PAYMENT_STATUS.PAID}' THEN 'COLLECTED'
-        WHEN o.status = '${ORDER_STATUS.DELIVERED}' THEN 'DELIVERED_UNPAID'
-        ELSE 'OPEN'
-      END AS "codStatus"
-    FROM orders o
-    WHERE o."deletedAt" IS NULL
-      AND o."paymentMethod" = '${PAYMENT_METHOD.COD}'
-      AND o."createdAt" BETWEEN :from AND :to
-      AND o.status <> '${ORDER_STATUS.CANCELLED}'
-  `;
-  return pagedSqlQuery({
-    selectSql,
-    orderBySql: `"createdAt" DESC, "orderId" DESC`,
-    replacements: sqlReplacements(filters),
-    filters,
-    mapRow: (row) => ({
-      orderId: row.orderId,
-      createdAt: row.createdAt,
-      orderStatus: row.orderStatus,
-      paymentStatus: row.paymentStatus,
-      codAmount: fromPaise(Number(row.codDuePaise ?? 0)),
-      codCollected: fromPaise(Number(row.codCollectedPaise ?? 0)),
-      walletUsed: fromPaise(Number(row.walletUsedPaise ?? 0)),
-      codStatus: row.codStatus,
     }),
   });
 }
@@ -1176,25 +1118,7 @@ export const adminFinanceGapReports: ReportDefinition[] = [
     query: giftCardLiability,
     exportQuery: createSingleShotExportQuery(giftCardLiability),
   },
-  {
-    type: 'cod-remittance',
-    labelKey: 'reportCodRemittance',
-    audience: 'admin_finance',
-    permissions: [PERMISSIONS.COMMISSION_VIEW],
-    vendorScoped: false,
-    financial: true,
-    columns: [
-      { key: 'createdAt', labelKey: 'createdAt', format: 'date' },
-      { key: 'orderStatus', labelKey: 'orderStatus' },
-      { key: 'paymentStatus', labelKey: 'paymentStatus' },
-      { key: 'codAmount', labelKey: 'codAmount', format: 'currency' },
-      { key: 'codCollected', labelKey: 'codCollected', format: 'currency' },
-      { key: 'walletUsed', labelKey: 'walletUsed', format: 'currency' },
-      { key: 'codStatus', labelKey: 'codStatus' },
-    ],
-    query: codRemittance,
-    exportQuery: createOffsetExportQuery(codRemittance),
-  },
+  codRemittanceReport,
   {
     type: 'customer-analytics',
     labelKey: 'reportCustomerAnalytics',

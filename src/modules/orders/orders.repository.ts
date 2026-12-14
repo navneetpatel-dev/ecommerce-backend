@@ -121,7 +121,7 @@ export class OrdersRepository extends BaseRepository<Order> {
         },
         {
           association: 'subOrders',
-          attributes: ['id'],
+          attributes: ['id', 'status', 'taxableAmount', 'taxAmount', 'shippingCost', 'shippingDiscountAmount'],
           include: [
             {
               association: 'items',

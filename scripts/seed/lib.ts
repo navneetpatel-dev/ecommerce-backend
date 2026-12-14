@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import { QueryTypes } from 'sequelize';
 import { sequelize } from '../../database/models';
+import indiaDeliveryPincodes from '../../src/modules/shipping/indiaDeliveryPincodes.json';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { PRODUCT_GALLERY_IMAGES } = require('../../database/seeders/lib/product-gallery-images');
@@ -132,7 +133,19 @@ export const LOCALITIES = [
   'Salt Lake', 'Anna Nagar', 'Civil Lines', 'Sector 17',
 ];
 
-export const pincodeFor = (prefix: string): string => `${prefix}${String(int(1, 999)).padStart(3, '0')}`;
+const pincodesByPrefix = new Map<string, string[]>();
+for (const pincode of indiaDeliveryPincodes.pincodes) {
+  const prefix = pincode.slice(0, 3);
+  const pincodes = pincodesByPrefix.get(prefix) ?? [];
+  pincodes.push(pincode);
+  pincodesByPrefix.set(prefix, pincodes);
+}
+
+export function pincodeFor(prefix: string): string {
+  const pincodes = pincodesByPrefix.get(prefix);
+  if (!pincodes?.length) throw new Error(`No valid seed PIN codes for prefix ${prefix}`);
+  return pick(pincodes);
+}
 export const phone = (n: number): string => `+919${String(100000000 + (n % 899999999)).slice(0, 9)}`;
 export const slugify = (text: string): string =>
   text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');

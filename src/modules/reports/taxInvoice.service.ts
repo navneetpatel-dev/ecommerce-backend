@@ -40,6 +40,7 @@ const orderInvoiceInclude = [
           {
             model: ProductVariant,
             as: 'variant',
+            paranoid: false, // Older orders may only have the SKU on the variant.
             include: [
               {
                 model: Product,
@@ -226,6 +227,7 @@ export async function getSellerSubOrderInvoice(input: { subOrderId: string } &
           {
             model: ProductVariant,
             as: 'variant',
+            paranoid: false,
             include: [
               {
                 model: Product,

@@ -1,9 +1,14 @@
 import { toPlain } from '@core/repository/toPlain';
-import { roundMoney } from '@modules/pricing/money';
+import { subOrderCustomerTotal } from '@modules/pricing/displayMoney';
+import { toPaise } from '@modules/pricing/money';
+import { orderTotalAfterPartReversals } from '@modules/pricing/partReversal';
 import { orderReference } from './orderReference';
 
 type SummaryRow = Record<string, unknown> & {
-  subOrders?: Array<{ items?: Array<{ productName?: string | null }> }>;
+  subOrders?: Array<Parameters<typeof subOrderCustomerTotal>[0] & {
+    status?: string | null;
+    items?: Array<{ productName?: string | null }>;
+  }>;
 };
 
 /** Lean order summary for table list views. Excludes heavy subOrders graph and address. */
@@ -12,6 +17,10 @@ export function mapOrderSummaryResponse(order: Record<string, unknown>) {
   const subOrders = Array.isArray(plain.subOrders) ? plain.subOrders : [];
   const allItems = subOrders.flatMap((so) => (Array.isArray(so?.items) ? so.items : []));
   const itemNames = allItems.map((it) => it?.productName).filter(Boolean) as string[];
+  const partTotals = subOrders.map((part) => ({
+    status: part.status,
+    totalPaise: toPaise(subOrderCustomerTotal(part)),
+  }));
   let itemSummary = 'No items';
   if (itemNames.length === 1) itemSummary = itemNames[0]!;
   else if (itemNames.length === 2) itemSummary = `${itemNames[0]} and ${itemNames[1]}`;
@@ -25,7 +34,7 @@ export function mapOrderSummaryResponse(order: Record<string, unknown>) {
     status: plain.status,
     paymentStatus: plain.paymentStatus,
     paymentMethod: plain.paymentMethod ?? null,
-    totalAmount: roundMoney(plain.totalAmount),
+    totalAmount: orderTotalAfterPartReversals(plain.totalAmount, partTotals),
     sellerCount: subOrders.length,
     itemCount: allItems.length,
     itemSummary,

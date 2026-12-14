@@ -7,7 +7,7 @@ import {
   subOrderCustomerTotal,
 } from '@modules/pricing/displayMoney';
 import { isReversedPart } from '@modules/pricing/partReversal';
-import { REFUND_STATUS } from '@core/constants/statuses';
+import { REFUND_STATUS, ROLES } from '@core/constants/statuses';
 import { resolveShippingDisplayKey, resolveTaxDisplayKey } from '@modules/checkout/checkoutOrderTotals';
 import { orderReference } from './orderReference';
 import { mapOrderItem } from './orderItemMapper';
@@ -42,6 +42,7 @@ export function mapSubOrder(sub: Record<string, unknown>) {
   const tb = (sub.taxBreakdown ?? {}) as { cgst?: unknown; sgst?: unknown; igst?: unknown };
   const items = ((sub.items as Record<string, unknown>[]) ?? []).map(mapOrderItem);
   const inclusive = partInclusiveItems(items);
+  const cancelledByRole = sub.cancelledByRole as string | null | undefined;
   return {
     id: sub.id,
     orderId: sub.orderId,
@@ -83,7 +84,9 @@ export function mapSubOrder(sub: Record<string, unknown>) {
       sub.cancelRefundAmountPaise != null ? fromPaise(Number(sub.cancelRefundAmountPaise)) : null,
     cancelRefundStatus: (sub.cancelRefundStatus as string | null | undefined) ?? null,
     cancellationReason: (sub.cancellationReason as string | null | undefined) ?? null,
-    cancelledByRole: (sub.cancelledByRole as string | null | undefined) ?? null,
+    cancelledByRole:
+      cancelledByRole === ROLES.VENDOR_OWNER ? 'VENDOR' :
+      cancelledByRole === ROLES.SUPER_ADMIN ? 'ADMIN' : cancelledByRole ?? null,
     shipment: sub.shipment ?? null,
     items,
   };

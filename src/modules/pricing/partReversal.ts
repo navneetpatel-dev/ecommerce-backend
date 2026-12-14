@@ -1,5 +1,5 @@
 import { ORDER_STATUS } from '@core/constants/statuses';
-import { toPaise, type Paise } from './money';
+import { fromPaise, roundMoney, toPaise, type Paise } from './money';
 import {
   isWalletFundedOrder,
   orderRazorpayPaidPaise,
@@ -14,6 +14,15 @@ import {
  */
 export function isReversedPart(status: string | null | undefined): boolean {
   return status === ORDER_STATUS.CANCELLED || status === ORDER_STATUS.RETURNED;
+}
+
+/** Keep the historical total when every seller part has been reversed. */
+export function orderTotalAfterPartReversals(totalAmount: unknown, parts: PartTotal[]): number {
+  const reversed = parts.filter((part) => isReversedPart(part.status));
+  const reversedPaise = reversed.length === parts.length
+    ? 0
+    : reversed.reduce((sum, part) => sum + part.totalPaise, 0);
+  return fromPaise(Math.max(0, toPaise(roundMoney(totalAmount)) - reversedPaise));
 }
 
 /**
@@ -35,8 +44,7 @@ export function reversedPartCashSharePaise(
   return lastPart ? remaining : Math.min(cashShare(partPaise), remaining);
 }
 
-/** A part as the COD cash-due calculation reads it. */
-export interface CodPart {
+interface PartTotal {
   status: string | null | undefined;
   totalPaise: Paise;
 }
@@ -49,7 +57,7 @@ export interface CodPart {
  */
 export function codCashDuePaise(
   order: RefundSplitOrder & { giftWrapFeeAmount?: unknown },
-  parts: CodPart[],
+  parts: PartTotal[],
 ): Paise {
   const kept = parts.filter((part) => !isReversedPart(part.status));
   if (kept.length === 0) return 0;

@@ -51,3 +51,37 @@ describe('PayoutsService.markFailed', () => {
     assert.deepEqual((invoices.mock.calls[0]?.arguments[0] as { where: unknown }).where, { payoutId: 'payout-1' });
   });
 });
+
+describe('PayoutsService released settlements', () => {
+  afterEach(() => mock.restoreAll());
+
+  function mockDetachedPayout(status: 'PENDING' | 'FAILED') {
+    mock.method(sequelize, 'transaction', async (callback: (t: unknown) => Promise<unknown>) =>
+      callback({ LOCK: { UPDATE: 'UPDATE' } }),
+    );
+    const update = mock.fn();
+    mock.method(Payout, 'findByPk', async () =>
+      ({ id: 'payout-1', status, preparedAt: new Date(), update }) as never,
+    );
+    mock.method(CommissionLedger, 'findOne', async () => null);
+    return update;
+  }
+
+  it('does not retry a failed payout whose sales were released', async () => {
+    const update = mockDetachedPayout('FAILED');
+    await assert.rejects(payoutsService.retry('payout-1', 'admin-1'), { statusCode: 422 });
+    assert.equal(update.mock.callCount(), 0);
+  });
+
+  it('does not let a previously retried, detached payout be marked paid', async () => {
+    const update = mockDetachedPayout('PENDING');
+    await assert.rejects(
+      payoutsService.markPaid('payout-1', 'admin-1', {
+        paymentMethod: 'NEFT',
+        paymentReferenceNumber: 'QA-DETACHED',
+      }),
+      { statusCode: 422 },
+    );
+    assert.equal(update.mock.callCount(), 0);
+  });
+});

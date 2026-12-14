@@ -355,12 +355,13 @@ describe('toTaxInvoiceSourceFromSubOrder', () => {
           {
             id: 'item-1',
             productName: 'Brass Lamp',
+            catalogSnapshot: { sku: 'BL-AS-ORDERED' },
             quantity: 1,
             unitPrice: 500,
             taxableAmount: 500,
             taxAmount: 90,
             taxBreakdown: { cgst: 45, sgst: 45, igst: 0 },
-            variant: { sku: 'BL-1', product: { categoryId: 'cat-a' } },
+            variant: null,
           },
         ],
         taxInvoiceSnapshot: {
@@ -384,7 +385,7 @@ describe('toTaxInvoiceSourceFromSubOrder', () => {
     const line = source.seller.items[0];
     assert.equal(line?.productName, 'Brass Lamp');
     assert.equal(line?.hsn, '9405');
-    assert.equal(line?.sku, 'BL-1');
+    assert.equal(line?.sku, 'BL-AS-ORDERED');
     assert.equal(line?.quantity, 2);
     assert.equal(line?.taxable, 1000.01);
     assert.equal(line?.cgst, 90);

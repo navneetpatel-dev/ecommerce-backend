@@ -1,6 +1,6 @@
 import { coerceRupees, fromPaise, roundMoney, toPaise } from './money';
 import { splitTaxAmount } from './pricing.engine';
-import { codCashDuePaise, isReversedPart } from './partReversal';
+import { codCashDuePaise, isReversedPart, orderTotalAfterPartReversals } from './partReversal';
 
 /** Pre-discount extended price for a cart/order line. */
 export function lineSubtotal(unitPrice: unknown, quantity: unknown): number {
@@ -133,21 +133,11 @@ export function recomputeOrderDisplayFields(input: {
   const { merchandiseSubtotal, taxTotal, shippingTotal } = sums(counted);
   // The order total only changes on returns (delivered parts), so taking the reversed
   // parts out of it leaves the standing parts, their returns and the gift-wrap fee.
-  const reversedPaise =
-    standing.length > 0
-      ? input.subOrders
-          .filter((sub) => isReversedPart(sub.status))
-          .reduce((sum, sub) => sum + partTotalPaise(sub), 0)
-      : 0;
-  const totalAmount = fromPaise(Math.max(0, toPaise(roundMoney(input.totalAmount)) - reversedPaise));
+  const partTotals = input.subOrders.map((sub) => ({ status: sub.status, totalPaise: partTotalPaise(sub) }));
+  const totalAmount = orderTotalAfterPartReversals(input.totalAmount, partTotals);
   const amountDue =
     input.paymentMethod === 'COD' && input.subOrders.length > 0
-      ? fromPaise(
-          codCashDuePaise(
-            input,
-            input.subOrders.map((sub) => ({ status: sub.status, totalPaise: partTotalPaise(sub) })),
-          ),
-        )
+      ? fromPaise(codCashDuePaise(input, partTotals))
       : orderAmountDue({
           paymentMethod: input.paymentMethod,
           totalAmount: input.totalAmount,

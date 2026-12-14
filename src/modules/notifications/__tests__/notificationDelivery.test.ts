@@ -63,6 +63,23 @@ describe('enqueueNotification', () => {
     assert.equal(log, sent);
     assert.equal(create.mock.callCount(), 0);
   });
+
+  it('uses a fresh queue attempt when a failed notification is requested again', async () => {
+    const failed = fakeLog({ id: 'previous', status: 'FAILED', errorCategory: 'CONFIG', attempts: 2 });
+    const find = mock.method(NotificationLog, 'findOne', async () => null);
+    find.mock.mockImplementationOnce(async () => null);
+    find.mock.mockImplementationOnce(async () => failed as never, 1);
+    const log = await enqueueNotification({
+      to: { email: 'asha@example.com' },
+      type: 'PAYOUT_FAILED',
+      referenceType: 'Payout',
+      referenceId: 'payout-1',
+    });
+    assert.equal(log, failed);
+    assert.equal(failed.attempts, 3);
+    assert.equal(failed.status, 'PENDING');
+    assert.equal(failed.errorCategory, null);
+  });
 });
 
 describe('sweepStaleEmails', () => {

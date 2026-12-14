@@ -64,10 +64,17 @@ describe('mapOrderItem', () => {
       },
     });
     assert.equal(mapped.imageUrl, 'https://cdn.example/archived.jpg');
+    assert.equal(mapped.productSlug, null);
   });
 });
 
 describe('mapSubOrder', () => {
+  it('maps historical account roles to the customer-facing cancellation actors', () => {
+    assert.equal(mapSubOrder({ cancelledByRole: 'VENDOR_OWNER' }).cancelledByRole, 'VENDOR');
+    assert.equal(mapSubOrder({ cancelledByRole: 'SUPER_ADMIN' }).cancelledByRole, 'ADMIN');
+    assert.equal(mapSubOrder({ cancelledByRole: 'CUSTOMER' }).cancelledByRole, 'CUSTOMER');
+  });
+
   it('does not leak paise columns', () => {
     const mapped = mapSubOrder({
       id: 'sub-1',
@@ -91,6 +98,15 @@ describe('mapSubOrder', () => {
 });
 
 describe('mapOrderSummaryResponse', () => {
+  it('uses the same total as order detail after a partial COD cancellation', () => {
+    const cancelled = { status: 'CANCELLED', taxableAmount: 190, taxAmount: 34.20, shippingCost: 59 };
+    const kept = { status: 'DELIVERED', taxableAmount: 404, taxAmount: 72.72, shippingCost: 59 };
+    const order = { totalAmount: 818.92, paymentMethod: 'COD', subOrders: [cancelled, kept] };
+    assert.equal(mapOrderSummaryResponse(order).totalAmount, 535.72);
+    assert.equal(mapOrderSummaryResponse(order).totalAmount, mapOrderResponse(order).totalAmount);
+    assert.equal(mapOrderSummaryResponse({ ...order, subOrders: [cancelled, cancelled] }).totalAmount, 818.92);
+  });
+
   it('returns lean order summary without nested subOrders or shippingAddress', () => {
     const raw = {
       id: 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',

@@ -141,6 +141,11 @@ async function enqueueInternal(params: EnqueueParams): Promise<{ log: Notificati
     order: [['createdAt', 'DESC']],
     transaction,
   });
+  const wasFailed = log?.status === NOTIFICATION_STATUS.FAILED;
+  // A send may already have arrived if a worker lost the SMTP response.
+  if (wasFailed && log?.errorCategory === 'UNCERTAIN') return { log: null, queued: false };
+  // A failed BullMQ job may still hold the previous attempt's ID.
+  const attempt = (log?.attempts ?? 0) + (wasFailed ? 1 : 0);
   if (!log) {
     log = await NotificationLog.create({
       userId: recipient.userId,
@@ -159,7 +164,14 @@ async function enqueueInternal(params: EnqueueParams): Promise<{ log: Notificati
       deletedBy: null,
     }, { transaction });
   } else {
-    await log.update({ status: NOTIFICATION_STATUS.PENDING, error: null, payload, updatedBy: params.actorId ?? recipient.userId }, { transaction });
+    await log.update({
+      status: NOTIFICATION_STATUS.PENDING,
+      error: null,
+      errorCategory: null,
+      attempts: attempt,
+      payload,
+      updatedBy: params.actorId ?? recipient.userId,
+    }, { transaction });
   }
 
   const logId = log.id;
@@ -174,7 +186,7 @@ async function enqueueInternal(params: EnqueueParams): Promise<{ log: Notificati
       templateData,
       urgency,
       attachments: params.attachments,
-    });
+    }, attempt);
 
     if (recipient.userId) {
       void pushService

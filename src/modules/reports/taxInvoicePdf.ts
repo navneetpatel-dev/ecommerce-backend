@@ -28,7 +28,6 @@ import {
 } from '@modules/pricing/taxInvoiceSnapshot';
 import type { PlatformInvoiceSnapshot } from '@modules/pricing/platformFeeInvoice';
 import { TAX_INVOICE_COPY as COPY } from './reports.constants';
-
 export type TaxInvoiceAddress = {
   line1: string;
   line2?: string | null;
@@ -104,6 +103,7 @@ export type TaxInvoiceSubOrderInput = {
   items?: Array<{
     id?: string;
     productName: string;
+    catalogSnapshot?: { sku?: string | null } | null;
     quantity: number;
     unitPrice: number;
     taxableAmount?: number | null;
@@ -248,7 +248,7 @@ function mapSnapshotItems(
     const item = itemsById.get(line.orderItemId);
     return {
       productName: item?.productName ?? COPY.emptyValue,
-      sku: item?.variant?.sku ?? null,
+      sku: item?.catalogSnapshot?.sku ?? item?.variant?.sku ?? null,
       hsn: itemHsn(item, hsnByItem, line.hsnCode),
       quantity: line.quantity,
       unitPrice: fromPaise(line.unitPricePaise),
@@ -274,7 +274,7 @@ function mapSubOrderItems(
     const taxablePaise = toPaise(roundMoney(item.taxableAmount));
     items.push({
       productName: item.productName,
-      sku: item.variant?.sku ?? null,
+      sku: item.catalogSnapshot?.sku ?? item.variant?.sku ?? null,
       hsn: itemHsn(item, hsnByItem),
       quantity,
       unitPrice: roundMoney(item.unitPrice),

@@ -135,12 +135,12 @@ export class OrdersService {
       // Most orders use no coupon, and have nothing to look up.
       appliedCoupons: order.couponId || order.appliedCouponIds?.length ? await appliedCouponsForOrder(id) : [],
     };
-    const { linesWithReturns, ...summary } = await this.orderReturnSummary(
+    const { returnIdsByLine, ...summary } = await this.orderReturnSummary(
       mapped.subOrders as unknown as Array<{ id: string }>,
     );
     const { returnable, windowClosed } = await returnableOrderItemIds(
       ((order as unknown as { subOrders?: unknown[] }).subOrders ?? []) as Parameters<typeof returnableOrderItemIds>[0],
-      linesWithReturns,
+      new Set(returnIdsByLine.keys()),
     );
     const reviewStates = await orderItemReviewStates(
       mapped.subOrders.flatMap((part) => part.items.map((item) => String(item.id))),
@@ -154,6 +154,7 @@ export class OrdersService {
           return {
             ...item,
             canReturn: returnable.has(String(item.id)),
+            returnRequestId: returnIdsByLine.get(String(item.id)) ?? null,
             returnWindowClosed: windowClosed.has(String(item.id)),
             productId: reviewState?.productId ?? null,
             // Only the buyer reading their own order may review it.
@@ -178,12 +179,13 @@ export class OrdersService {
       return {
         openReturnCount: 0,
         returnRefundAlerts: [] as Array<{ id: string; refundStatus: string }>,
-        linesWithReturns: new Set<string>(),
+        returnIdsByLine: new Map<string, string>(),
       };
     }
     const rows = await ReturnRequest.findAll({
       where: { subOrderId: { [Op.in]: subOrderIds } },
       attributes: ['id', 'status', 'type', 'refundStatus', 'orderItemId', 'receivedAt'],
+      order: [['createdAt', 'DESC'], ['id', 'DESC']],
     });
     const openStatuses = new Set<string>([
       RETURN_STATUS.REQUESTED,
@@ -195,8 +197,13 @@ export class OrdersService {
     const returnRefundAlerts = rows
       .filter((row) => row.refundStatus === REFUND_STATUS.INITIATED || row.refundStatus === REFUND_STATUS.FAILED)
       .map((row) => ({ id: row.id, refundStatus: String(row.refundStatus) }));
-    const linesWithReturns = new Set(rows.filter(blocksAnotherReturn).map((row) => String(row.orderItemId)));
-    return { openReturnCount, returnRefundAlerts, linesWithReturns };
+    const returnIdsByLine = new Map<string, string>();
+    for (const row of rows) {
+      if (row.orderItemId && blocksAnotherReturn(row) && !returnIdsByLine.has(row.orderItemId)) {
+        returnIdsByLine.set(row.orderItemId, row.id);
+      }
+    }
+    return { openReturnCount, returnRefundAlerts, returnIdsByLine };
   }
 
   async updateOrderStatus(id: string, status: string, actorId?: string) {

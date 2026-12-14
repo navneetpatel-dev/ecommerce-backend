@@ -1519,6 +1519,17 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
     assert.equal(row?.codAmount, 100);
     assert.equal(row?.codCollected, 100);
     assert.equal(row?.codStatus, 'COLLECTED');
+    assert.equal(row?.orderReference, order.id.slice(0, 8).toUpperCase());
+    assert.equal(row?.trackingNumbers, delivered.trackingNumber);
+
+    // A later merchandise return lowers the seller part total, not the carrier's assignment.
+    await sub.update({ customerTotal: 59 });
+    const afterReturn = await getReportDefinition('cod-remittance')!.query({
+      from: new Date(now - 86_400_000), to: new Date(now + 86_400_000), page: 1, limit: 100_000,
+    });
+    const historical = afterReturn.rows.find((r) => r.orderId === order.id);
+    assert.equal(historical?.codAmount, 100);
+    assert.equal(historical?.codCollected, 100);
   });
 
   it('16h. cancelling every part one by one gives the coupon back; an RTO does not', async (t) => {

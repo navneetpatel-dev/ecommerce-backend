@@ -2,7 +2,6 @@ import { assertBankAccountReady } from '@modules/vendors/vendorBankDetails';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
 import { Payout } from '@database/models/payout.model';
 import { SubOrder } from '@database/models/subOrder.model';
-import { Shipment } from '@database/models/shipment.model';
 import { TdsLedger } from '@database/models/tdsLedger.model';
 import { Vendor } from '@database/models/vendor.model';
 import { sequelize } from '@database/models';
@@ -10,14 +9,14 @@ import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
-import { COMMISSION_STATUS, PAYOUT_STATUS, ORDER_STATUS, RETURN_STATUS, ROLES } from '@core/constants/statuses';
+import { COMMISSION_STATUS, PAYOUT_STATUS, ROLES } from '@core/constants/statuses';
 import { PERMISSIONS } from '@core/permissions/permissionKeys';
 import { userHasPermission } from '@middleware/rbac.middleware';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { notificationsService } from '@modules/notifications/notifications.service';
 import { findSuperAdminUserIds, findVendorOwnerUserId } from '@modules/notifications/orderNotifications';
 import { logger } from '@core/logger';
-import { Op, type WhereOptions } from 'sequelize';
+import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import { payoutSearchConditions } from './payoutSearch';
 import { settingsService } from '@modules/settings/settings.service';
 import { fromPaise, roundMoney } from '@modules/pricing/money';
@@ -32,7 +31,7 @@ import type {
 } from './payouts.dto';
 import { vendorNetPayoutPaise } from '@modules/pricing/frozenMoneySql';
 import { gstPeriodOf } from '@modules/pricing/gstPeriod';
-import { subOrdersInReturnWindow, type DeliveredSubOrder } from './returnWindowHold';
+import { payoutEligibleSubOrderInclude, payoutReturnWindowCutoff, subOrdersInReturnWindow, type DeliveredSubOrder } from './returnWindowHold';
 import { ledgersDeliveredBeforeCycle, vendorStatesFor } from './payoutVendorStates';
 import { undoFailedPayout } from './payoutFailure';
 import { notifyPayoutPaid } from '@modules/notifications/events/vendorEvents';
@@ -77,54 +76,25 @@ function serializePayout(row: Payout) {
   };
 }
 
+function noReservedSettlement() {
+  return new ValidationError({
+    payout: ['This payout no longer has reserved sales. Use Process payouts to prepare a new settlement.'],
+  });
+}
+
+async function requireReservedSettlement(payoutId: string, transaction: Transaction) {
+  const ledger = await CommissionLedger.findOne({
+    where: { payoutId },
+    attributes: ['id'],
+    transaction,
+  });
+  if (!ledger) throw noReservedSettlement();
+}
+
 const vendorInclude = {
   model: Vendor,
   attributes: ['id', 'businessName', 'bankDetails'],
 };
-
-/** Open returns still in flight — exclude these suborders from payout eligibility. */
-const OPEN_PAYOUT_BLOCKING_RETURN_STATUSES = [
-  RETURN_STATUS.REQUESTED,
-  RETURN_STATUS.APPROVED,
-  RETURN_STATUS.PICKUP_SCHEDULED,
-  RETURN_STATUS.RECEIVED,
-] as const;
-
-function payoutReturnWindowCutoff(defaultReturnWindowDays: number): Date {
-  const days = Number.isFinite(defaultReturnWindowDays) && defaultReturnWindowDays > 0 ? defaultReturnWindowDays : 7;
-  return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-}
-
-function openReturnNotExistsSql() {
-  const statuses = OPEN_PAYOUT_BLOCKING_RETURN_STATUSES.map((status) => `'${status}'`).join(', ');
-  return sequelize.literal(
-    `NOT EXISTS (SELECT 1 FROM return_requests AS rr WHERE rr."subOrderId" = "SubOrder"."id" AND rr.status IN (${statuses}) AND rr."deletedAt" IS NULL)`,
-  );
-}
-
-/** Shared SubOrder include for both payout candidate queries — do not duplicate. */
-function payoutEligibleSubOrderInclude(windowCutoff: Date) {
-  return {
-    model: SubOrder,
-    attributes: ['id', 'orderId', 'status'],
-    required: true,
-    where: {
-      status: ORDER_STATUS.DELIVERED,
-      [Op.and]: [openReturnNotExistsSql()],
-    },
-    include: [
-      {
-        model: Shipment,
-        as: 'shipment' as const,
-        attributes: ['id', 'deliveredAt'],
-        required: true,
-        where: {
-          deliveredAt: { [Op.ne]: null, [Op.lte]: windowCutoff },
-        },
-      },
-    ],
-  };
-}
 
 /**
  * The amount a failed payout batch is recorded at: what the run would have paid (after
@@ -182,8 +152,23 @@ export class PayoutsService {
       col: 'id',
       subQuery: false,
     });
+    const prepared = rows.filter((row) => row.preparedAt && (
+      row.status === PAYOUT_STATUS.PENDING || row.status === PAYOUT_STATUS.FAILED
+    ));
+    const reserved = prepared.length
+      ? await CommissionLedger.findAll({
+          where: { payoutId: prepared.map((row) => row.id) },
+          attributes: ['payoutId'],
+          group: ['payoutId'],
+        })
+      : [];
+    const reservedIds = new Set(reserved.map((ledger) => ledger.payoutId));
     return {
-      payouts: rows.map((row) => serializePayout(row)),
+      payouts: rows.map((row) => ({
+        ...serializePayout(row),
+        canMarkPaid: row.status === PAYOUT_STATUS.PENDING && (!row.preparedAt || reservedIds.has(row.id)),
+        canRetry: row.status === PAYOUT_STATUS.FAILED && Boolean(row.preparedAt) && reservedIds.has(row.id),
+      })),
       pagination: buildPaginationMeta(count, query.page, query.limit),
     };
   }
@@ -452,6 +437,7 @@ export class PayoutsService {
       if (payout.status !== PAYOUT_STATUS.PENDING) {
         throw new ValidationError(ERROR_MESSAGES.PAYOUT_INVALID_TRANSITION);
       }
+      if (payout.preparedAt) await requireReservedSettlement(payout.id, transaction);
 
       await payout.update(
         {
@@ -533,6 +519,7 @@ export class PayoutsService {
       if (!payout.preparedAt) {
         throw new ValidationError(ERROR_MESSAGES.PAYOUT_INVALID_TRANSITION);
       }
+      await requireReservedSettlement(payout.id, transaction);
       const vendor = await Vendor.findByPk(payout.vendorId, { transaction, lock: transaction.LOCK.SHARE });
       assertBankAccountReady(vendor?.bankDetails);
       const previousFailureReason = payout.failureReason;
