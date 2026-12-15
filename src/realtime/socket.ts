@@ -5,9 +5,11 @@ import { logger } from '@core/logger';
 import { BEARER_PREFIX } from '@core/constants/http';
 import { loadUserFromBearer } from '@middleware/auth.middleware';
 import { ExportJob } from '@database/models/exportJob.model';
+import { startThemePreferencesEvents, themePreferencesRoom } from './themePreferencesEvents';
 
 type SocketUser = {
   id: string;
+  impersonatedBy: string | null;
   vendorId: string | null;
   role: { name: string };
 } | null;
@@ -22,24 +24,30 @@ export function initSocket(server: HttpServer): SocketIOServer {
   io = new SocketIOServer(server, {
     path: '/socket.io',
     cors: {
-      origin: [env.CLIENT_URL, 'http://localhost:5173', 'http://localhost:3000'],
+      origin: [env.CLIENT_URL, 'http://localhost:5173', 'http://localhost:3000', 'http://localhost:5273'],
       credentials: true,
     },
   });
 
   io.use(async (socket, next) => {
     const token = socket.handshake.auth?.token as string | undefined;
-    if (!token) {
-      socket.data.user = null as SocketUser;
-      next();
+    const result = token ? await loadUserFromBearer(`${BEARER_PREFIX}${token}`) : null;
+    const user = result?.user ?? null;
+    if (socket.handshake.auth?.appearance === true && (!user || user.impersonatedBy)) {
+      next(new Error('Appearance updates require your own account.'));
       return;
     }
-    const result = await loadUserFromBearer(`${BEARER_PREFIX}${token}`);
-    socket.data.user = ('error' in result && result.error) ? null : (result.user as SocketUser);
+    socket.data.user = user satisfies SocketUser;
     next();
   });
 
+  startThemePreferencesEvents(io);
   io.on('connection', (socket) => {
+    const currentUser = socket.data.user as SocketUser;
+    if (currentUser && !currentUser.impersonatedBy) {
+      void socket.join(themePreferencesRoom(currentUser.id));
+    }
+
     socket.on(
       'subscribe:export-job',
       async (

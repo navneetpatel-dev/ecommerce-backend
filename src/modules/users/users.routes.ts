@@ -3,6 +3,8 @@ import { customerControlsRouter } from '@modules/userControls/customerControls.r
 import { userControlsRouter } from '@modules/userControls/entityControls.routes';
 import { Router } from 'express';
 import * as usersController from './users.controller';
+import { getOwnThemePreferences, updateOwnThemePreferences } from './themePreferences.controller';
+import { UpdateThemePreferencesSchema } from './themePreferences.dto';
 import { authenticate } from '@middleware/auth.middleware';
 import { authorize } from '@middleware/rbac.middleware';
 import { validate } from '@middleware/validate.middleware';
@@ -31,6 +33,14 @@ router.get('/me', authenticate, usersController.getProfile);
 router.patch('/me', authenticate, blockDuringSupportSession, validate(UpdateUserProfileSchema), usersController.updateProfile);
 router.delete('/me', authenticate, blockDuringSupportSession, usersController.deleteOwnAccount);
 router.get('/me/export', authenticate, usersController.exportAccount);
+router.get('/me/appearance', authenticate, blockDuringSupportSession, getOwnThemePreferences);
+router.patch(
+  '/me/appearance',
+  authenticate,
+  blockDuringSupportSession,
+  validate(UpdateThemePreferencesSchema),
+  updateOwnThemePreferences,
+);
 
 router.get('/profile', authenticate, usersController.getProfile);
 router.patch('/profile', authenticate, blockDuringSupportSession, validate(UpdateUserProfileSchema), usersController.updateProfile);
