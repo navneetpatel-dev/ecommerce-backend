@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { Op } from 'sequelize';
+import { GetSubOrdersQuerySchema } from '@modules/suborders/suborders.dto';
 import { afterEach, describe, it, mock } from 'node:test';
 import { SubOrder } from '@database/models/subOrder.model';
 import { CouponUsage } from '@database/models/couponUsage.model';
@@ -305,7 +307,7 @@ describe('SubordersService cancellation refund split', () => {
     assert.equal(subOrderUpdates.length, 0);
   });
 
-  it('filters suborders by status and search terms', async () => {
+  it('combines payment and order-date filters with the authenticated vendor scope', async () => {
     let capturedOptions: Record<string, unknown> | undefined;
     mock.method(SubOrder, 'findAndCountAll', async (options: Record<string, unknown>) => {
       capturedOptions = options;
@@ -315,18 +317,39 @@ describe('SubordersService cancellation refund split', () => {
       };
     });
 
-    const result = await subordersService.list('vendor-1', {
+    const query = GetSubOrdersQuerySchema.parse({
       page: 1,
       limit: 10,
       status: ORDER_STATUS.PROCESSING,
       search: 'INV-2026',
+      vendorId: 'bbbbbbbb-bbbb-4bbb-bbbb-bbbbbbbbbbbb',
+      paymentStatus: PAYMENT_STATUS.PENDING,
+      paymentMethod: PAYMENT_METHOD.COD,
+      createdFrom: '2026-12-14',
+      createdTo: '2026-12-14',
     });
+    const result = await subordersService.list('vendor-1', query);
 
     assert.equal(result.pagination.total, 0);
     assert.ok(capturedOptions);
     const where = capturedOptions.where as Record<string, unknown>;
     assert.equal(where.vendorId, 'vendor-1');
     assert.equal(where.status, ORDER_STATUS.PROCESSING);
-    assert.ok((where as any)[Symbol.for('and') || Object.getOwnPropertySymbols(where)[0]]);
+    assert.ok((where as Record<symbol, unknown>)[Op.and]);
+    const includes = capturedOptions.include as Array<{ as: string; required?: boolean; where?: unknown }>;
+    const parentOrder = includes.find((include) => include.as === 'order');
+    assert.equal(parentOrder?.required, true);
+    assert.deepEqual(parentOrder?.where, {
+      [Op.or]: [
+        { paymentMethod: PAYMENT_METHOD.COD },
+        { paymentStatus: { [Op.ne]: PAYMENT_STATUS.PENDING } },
+      ],
+      paymentStatus: PAYMENT_STATUS.PENDING,
+      paymentMethod: PAYMENT_METHOD.COD,
+      createdAt: {
+        [Op.gte]: new Date('2026-12-13T18:30:00.000Z'),
+        [Op.lte]: new Date('2026-12-14T18:29:59.999Z'),
+      },
+    });
   });
 });

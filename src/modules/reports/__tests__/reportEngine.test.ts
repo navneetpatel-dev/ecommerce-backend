@@ -11,7 +11,7 @@ import { ROLES } from '@core/constants/statuses';
 import { PERMISSIONS as PERM_KEYS } from '@core/permissions/permissionKeys';
 import { reportEngine, type ReportActor } from '../engine/reportEngine';
 import { getReportDefinition } from '../engine/reportRegistry';
-import { buildExcelBuffer } from '../engine/excelExporter';
+import { buildExcelBuffer, buildReportFilename } from '../engine/excelExporter';
 import { fromPaise } from '@modules/pricing/money';
 import { normalizeReportFilters, REPORTABLE_ORDER_SQL } from '../engine/queryHelpers';
 import { resolveReportColumnLabel } from '../reports.constants';
@@ -90,6 +90,15 @@ describe('report engine', () => {
     for (const type of required) {
       assert.ok(getReportDefinition(type), `missing ${type}`);
     }
+  });
+
+  it('names direct downloads with the selected IST dates', () => {
+    const from = new Date('2026-11-16T00:00:00+05:30');
+    const to = new Date('2026-12-15T23:59:59+05:30');
+    assert.match(
+      buildReportFilename('category-performance', from, to, 'pdf'),
+      /^category-performance_2026-11-16_to_2026-12-15_.+\.pdf$/,
+    );
   });
 
   it('vendor owner never sees or runs admin reports, even with a shared permission key', async () => {

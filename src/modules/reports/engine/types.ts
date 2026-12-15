@@ -23,6 +23,7 @@ export type ReportFilters = {
   categoryId?: string | null;
   status?: string | null;
   paymentMethod?: string | null;
+  sortBy?: 'revenue' | 'units';
   bornBy?: string | null;
   entityType?: string | null;
   actor?: string | null;

@@ -908,6 +908,7 @@ async function gmvSalesExport(
       vendorId: String(row.vendorId ?? 'UNKNOWN'),
       vendorName: String(row.vendorName ?? row.vendorId ?? 'UNKNOWN'),
       categoryId: null,
+      categoryName: 'All Categories',
       gmv: fromPaise(Number(row.gmvPaise ?? 0)),
     }),
   });

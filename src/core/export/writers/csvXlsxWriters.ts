@@ -3,6 +3,7 @@ import type { ExportColumn, ExportArtifact, ExportWriter } from '../exportTypes'
 import { contentTypeForExportFormat } from '../exportTypes';
 import { escapeCsvField, neutralizeCsvFormula } from '../csvCell';
 import { yesNo } from '../yesNo';
+import { exportDate, isExportDateOnly } from '../exportDate';
 
 function formatCsvCell(value: unknown, format?: string): string {
   if (value == null) return '';
@@ -66,17 +67,22 @@ class StreamingCsvWriter implements ExportWriter {
 }
 
 function formatExcelCell(value: unknown, format?: string): string | number | Date {
-  if (value == null) return '';
+  if (value == null || (typeof value === 'string' && !value.trim())) return '';
   if (format === 'boolean') return yesNo(value);
   if (format === 'date') {
-    const d = value instanceof Date ? value : new Date(String(value));
-    return Number.isNaN(d.getTime()) ? String(value) : d;
+    return exportDate(value) ?? String(value);
   }
-  if (format === 'currency' || format === 'number' || format === 'percent') {
+  if (format === 'currency' || format === 'number' || format === 'percent' || format === 'points') {
     const n = Number(value);
-    return Number.isFinite(n) ? n : 0;
+    return Number.isFinite(n) ? n : String(value);
   }
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+function excelColumnWidth({ label, format }: ExportColumn): number {
+  // Streaming worksheets write column definitions before the first data row.
+  const minimum = format == null || format === 'string' ? 40 : format === 'date' ? 31 : 22;
+  return Math.min(72, Math.max(minimum, Math.ceil(label.length * 1.65 + 4)));
 }
 
 class StreamingXlsxWriter implements ExportWriter {
@@ -94,7 +100,8 @@ class StreamingXlsxWriter implements ExportWriter {
     this.sheet.columns = columns.map((col) => ({
       header: col.label,
       key: col.key,
-      width: Math.min(40, Math.max(12, col.label.length + 4)),
+      width: excelColumnWidth(col),
+      style: { alignment: { vertical: 'top', wrapText: true } },
     }));
   }
 
@@ -113,7 +120,10 @@ class StreamingXlsxWriter implements ExportWriter {
         const cell = excelRow.getCell(idx + 1);
         if (col.format === 'currency') cell.numFmt = '₹#,##0.00';
         else if (col.format === 'percent') cell.numFmt = '0.00';
-        else if (col.format === 'date' && cell.value instanceof Date) cell.numFmt = 'yyyy-mm-dd hh:mm';
+        else if (col.format === 'points') cell.numFmt = '#,##0.###" pts"';
+        else if (col.format === 'date' && cell.value instanceof Date) {
+          cell.numFmt = isExportDateOnly(row[col.key]) ? 'yyyy-mm-dd' : 'yyyy-mm-dd hh:mm:ss" IST"';
+        }
       });
       excelRow.commit();
     }

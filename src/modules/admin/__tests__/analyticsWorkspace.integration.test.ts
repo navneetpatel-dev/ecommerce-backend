@@ -51,6 +51,10 @@ describe('Analytics workspace parity and export scope', { skip: SKIP_ON_DEV_DB }
     assert.equal(csv.text, adminCsv.text);
     assert.match(csv.text, /Vendor order status DELIVERED/);
     assert.match(csv.text, /GMV \(in range\).*1200/);
+    assert.match(csv.text, /Vendors \(current\),1,Vendors,/);
+    assert.match(csv.text, /GMV growth vs previous period,,%,/);
+    assert.match(csv.text, /Top vendor:.*100,% of GMV,1200/);
+    assert.match(csv.text, /Delivery SLA target,72,Hours,/);
     assert.equal((await world.call('GET', `${exportPath}?${range}&vendorId=${beta.id}&format=csv`, alpha.owner)).status, 403);
     assert.equal((await world.call('GET', exportPath, world.customer)).status, 403);
 

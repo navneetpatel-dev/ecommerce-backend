@@ -254,5 +254,6 @@ export const ERROR_MESSAGES = {
   EXPORT_JOB_NOT_FOUND: 'Export job not found',
   EXPORT_JOB_NOT_CANCELLABLE: 'This export can no longer be cancelled',
   EXPORT_JOB_NOT_READY: 'This export isn’t ready to download yet',
+  EXPORT_REPORT_FILE_UNAVAILABLE: 'This report file is unavailable. Generate the export again.',
   EXPORT_RATE_LIMITED: 'Too many exports requested — please wait a moment',
 } as const;

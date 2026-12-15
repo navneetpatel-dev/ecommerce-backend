@@ -3,6 +3,7 @@ import { buildReportEngineExportFilename } from '@core/export/exportFilenames';
 import { resolveReportColumnLabel } from '../reports.constants';
 import type { ReportColumn } from './types';
 import { yesNo } from '@core/export/yesNo';
+import { istDateString } from '@modules/pricing/istCalendar';
 
 function formatCell(value: unknown, format?: string): string | number | Date {
   if (value == null) return '';
@@ -23,7 +24,7 @@ function formatCell(value: unknown, format?: string): string | number | Date {
 }
 
 export function buildReportFilename(reportType: string, from: Date, to: Date, extension = 'xlsx'): string {
-  return buildReportEngineExportFilename(reportType, from, to, extension);
+  return buildReportEngineExportFilename(reportType, istDateString(from), istDateString(to), extension);
 }
 
 export async function buildExcelBuffer(

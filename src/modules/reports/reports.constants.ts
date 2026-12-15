@@ -257,6 +257,7 @@ export const REPORT_COLUMN_LABELS: Record<string, string> = {
   referenceId: 'Reference ID',
   description: 'Description',
   metric: 'Metric',
+  analyticsMetricUnit: 'Unit',
   value: 'Value',
   subscribedAt: 'Subscribed At',
   purchasedPoints: 'Purchased Points',

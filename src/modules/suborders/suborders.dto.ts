@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { ORDER_STATUS_VALUES } from '@core/constants/statuses';
+import { GetOrdersQuerySchema } from '@modules/orders/orders.dto';
 
 export const UpdateSubOrderStatusSchema = z.object({
   status: z.enum(ORDER_STATUS_VALUES),
@@ -9,7 +10,12 @@ export const UpdateSubOrderStatusSchema = z.object({
 
 export type UpdateSubOrderStatusRequest = z.infer<typeof UpdateSubOrderStatusSchema>;
 
-export const GetSubOrdersQuerySchema = z.object({
+export const GetSubOrdersQuerySchema = GetOrdersQuerySchema.pick({
+  paymentStatus: true,
+  paymentMethod: true,
+  createdFrom: true,
+  createdTo: true,
+}).extend({
   page: z.coerce.number().int().positive().default(1),
   limit: z.coerce.number().int().positive().max(100).default(20),
   status: z.enum(ORDER_STATUS_VALUES).optional(),

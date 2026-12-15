@@ -1,10 +1,12 @@
 import type { Request, Response } from 'express';
 import { sendDownload } from '@core/http/sendDownload';
+import { buildReportEngineExportFilename } from '@core/export/exportFilenames';
 import { resolvePermissionsForUser } from '@middleware/rbac.middleware';
 import { roleNameOf } from '@utils/userRole';
 import { reportEngine, type ReportActor } from '@modules/reports/engine/reportEngine';
 import { assertReportRange } from '@modules/reports/engine/queryHelpers';
 import type { PermissionKey } from '@core/permissions/permissionKeys';
+import { istDateString } from '@modules/pricing/istCalendar';
 import { AnalyticsExportSchema, type AdminAnalyticsQuery } from './admin.dto';
 import { platformAnalyticsWindow } from './platformAnalyticsWindow';
 
@@ -35,15 +37,19 @@ async function analyticsActor(req: Request): Promise<ReportActor> {
 }
 
 export async function sendAnalyticsExport(req: Request, res: Response, scope: 'platform' | 'vendor') {
-  const { format, from, to, vendorId, categoryId, orderStatus, paymentMethod } =
+  const { format, from, to, vendorId, categoryId, orderStatus, paymentMethod, sortBy } =
     AnalyticsExportSchema.parse(req.query);
   const range = resolveAnalyticsDates(from, to);
   const actor = await analyticsActor(req);
+  const reportType = scope === 'vendor' ? 'vendor-analytics' : 'platform-analytics';
   const result = await reportEngine.runExportDirect(
     actor,
-    scope === 'vendor' ? 'vendor-analytics' : 'platform-analytics',
-    { ...range, vendorId, categoryId, status: orderStatus, paymentMethod },
+    reportType,
+    { ...range, vendorId, categoryId, status: orderStatus, paymentMethod, sortBy },
     format,
   );
-  sendDownload(res, result);
+  sendDownload(res, {
+    ...result,
+    filename: buildReportEngineExportFilename(reportType, istDateString(range.from), istDateString(range.to), format),
+  });
 }

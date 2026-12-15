@@ -4,11 +4,14 @@ import { finished } from 'node:stream/promises';
 export type BrandedPdfMeta = {
   title: string;
   subject?: string;
+  landscape?: boolean;
+  size?: 'A4' | 'A3';
 };
 
 export function createBrandedPdfDocument(meta: BrandedPdfMeta): PDFKit.PDFDocument {
   return new PDFDocument({
-    size: 'A4',
+    size: meta.size ?? 'A4',
+    layout: meta.landscape ? 'landscape' : 'portrait',
     margin: 0,
     bufferPages: false,
     info: {

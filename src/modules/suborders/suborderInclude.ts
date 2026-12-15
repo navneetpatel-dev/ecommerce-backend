@@ -1,3 +1,5 @@
+import { Op, type Includeable, type WhereOptions } from 'sequelize';
+import type { GetSubOrdersQuery } from './suborders.dto';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { Shipment } from '@database/models/shipment.model';
@@ -56,11 +58,28 @@ export function mapSubOrderRow(row: SubOrder) {
   return { ...mapped, ...extra };
 }
 
-export function suborderListIncludes(vendorId?: string | null) {
+export function suborderListIncludes(
+  vendorId?: string | null,
+  filters?: Pick<GetSubOrdersQuery, 'paymentStatus' | 'paymentMethod' | 'createdFrom' | 'createdTo'>,
+): Includeable[] {
+  const { paymentStatus, paymentMethod, createdFrom, createdTo } = filters ?? {};
+  const dateRange = createdFrom || createdTo
+    ? {
+      ...(createdFrom ? { [Op.gte]: createdFrom } : {}),
+      ...(createdTo ? { [Op.lte]: createdTo } : {}),
+    }
+    : undefined;
+  const orderWhere: WhereOptions = {
+    ...(vendorId ? VENDOR_VISIBLE_ORDER_WHERE : {}),
+    ...(paymentStatus ? { paymentStatus } : {}),
+    ...(paymentMethod ? { paymentMethod } : {}),
+    ...(dateRange ? { createdAt: dateRange } : {}),
+  };
+  const requireOrder = Boolean(vendorId || paymentStatus || paymentMethod || dateRange);
   const orderInclude = {
     model: Order,
     as: 'order' as const,
-    ...(vendorId ? { where: VENDOR_VISIBLE_ORDER_WHERE, required: true } : {}),
+    ...(requireOrder ? { where: orderWhere, required: true } : {}),
     include: [
       { model: Address, as: 'shippingAddress' },
       { model: User, as: 'user', attributes: ['id', 'name', 'email'] },

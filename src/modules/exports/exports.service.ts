@@ -1,4 +1,5 @@
 import { queues } from '@config/queue';
+import { env } from '@config/env';
 import { RUN_EXPORT_JOB } from '@jobs/export.processor';
 import {
   createExportJob,
@@ -9,10 +10,11 @@ import {
   markFailed,
 } from '@core/export/exportJob.service';
 import { listRegisteredExportDomains } from '@core/export/exportSourceRegistry';
-import { signedGetObjectUrl } from '@config/s3';
+import { objectExists, signedGetObjectUrl } from '@config/s3';
 import { ValidationError } from '@core/errors/ValidationError';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
-import { ERROR_MESSAGES } from '@core/constants/errors';
+import { AppError } from '@core/errors/AppError';
+import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
 import type { CreateExportJobInput } from './exports.dto';
 import type { ExportActor } from '@core/export/exportSourceRegistry';
 
@@ -93,6 +95,17 @@ export async function getExportDownloadUrl(actor: ExportActor, jobId: string): P
     // the caller's own job exists but isn't finished. See Step 07's note
     // on EXPORT_JOB_NOT_READY for why these two need separate messages.
     throw new ForbiddenError(ERROR_MESSAGES.EXPORT_JOB_NOT_READY);
+  }
+  // Old dev jobs can outlive their artifacts. A presigned URL alone cannot check the file.
+  if (env.NODE_ENV === 'development' && job.domain === 'report') {
+    const available = await objectExists(job.resultKey).catch(() => false);
+    if (!available) {
+      throw new AppError(
+        ERROR_MESSAGES.EXPORT_REPORT_FILE_UNAVAILABLE,
+        404,
+        ERROR_CODES.EXPORT_REPORT_FILE_UNAVAILABLE,
+      );
+    }
   }
   return signedGetObjectUrl(job.resultKey, 15 * 60);
 }

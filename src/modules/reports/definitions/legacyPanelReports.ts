@@ -27,7 +27,8 @@ const analyticsReport = {
   financial: false,
   columns: [
       { key: 'metric', labelKey: 'metric' },
-      { key: 'value', labelKey: 'value' },
+      { key: 'value', labelKey: 'value', format: 'number' },
+      { key: 'unit', labelKey: 'analyticsMetricUnit' },
       { key: 'extra', labelKey: 'gmv', format: 'currency' },
     ],
     query: platformAnalyticsQuery,

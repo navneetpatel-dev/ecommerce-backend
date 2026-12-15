@@ -45,6 +45,8 @@ export type PlatformAnalytics = Awaited<ReturnType<typeof queryAnalyticsQueueCou
   totalOrders: number;
   totalCustomers: number;
   totalVendors: number;
+  placedOrders: number;
+  returnCount: number;
   cancellationRate: number;
   returnRate: number;
   ordersGrowthPct: number | null;
@@ -258,6 +260,8 @@ export const adminService = {
       totalOrders: gmvTotals.orderCount,
       totalCustomers: Number(platformCustomers ?? orderRates.customerCount),
       totalVendors: Number(totalVendors ?? 0),
+      placedOrders: orderRates.placedOrders,
+      returnCount: orderRates.returnCount,
       // These rates use placed parts for cancellations and delivered parts for returns.
       cancellationRate: orderRates.cancellationRate,
       returnRate: orderRates.returnRate,

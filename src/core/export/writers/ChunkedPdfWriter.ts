@@ -1,38 +1,45 @@
 import { createBrandedPdfDocument, pipePdfDocument } from '@core/pdf';
-import { formatPdfCellValue } from '@core/pdf/pdfFormatters';
+import { formatPdfCellValue, formatPdfMoney } from '@core/pdf/pdfFormatters';
 import { PdfPageLayout } from '@core/pdf/pdfPageLayout';
-import {
-  buildMeasuredColumns,
-  type PdfColumnSpec,
-} from '@core/pdf/pdfText';
-import {
-  drawContinuationLabel,
-  drawTableHeader,
-  drawTableRow,
-  measureTableRowHeight,
-} from '@core/pdf/pdfTable';
+import type { PdfColumnSpec } from '@core/pdf/pdfText';
+import { measureWrappedColumns, WrappedPdfTable } from './WrappedPdfTable';
 import type { ExportColumn, ExportArtifact, ExportWriter } from '../exportTypes';
 import { yesNo } from '../yesNo';
 import { contentTypeForExportFormat } from '../exportTypes';
+import { exportDate, isExportDateOnly } from '../exportDate';
 
 type PdfColumn = Pick<ExportColumn, 'key' | 'label' | 'format'>;
 
 function isNumericColumn(values: string[]): boolean {
   if (values.length === 0) return false;
-  return values.every((v) => /^-?\d[\d,]*(\.\d+)?$/.test(v) || v === '--');
+  return values.every((v) => /^(?:Rs )?-?\d[\d,]*(\.\d+)?(?: pts)?$/.test(v) || v === '--');
 }
 
 /** One table cell's text. */
 export function pdfCellText(value: unknown, format?: string): string {
-  return formatPdfCellValue(format === 'boolean' && value != null ? yesNo(value) : value);
+  if (value == null || (typeof value === 'string' && !value.trim())) return '--';
+  if (format === 'date') {
+    const date = exportDate(value);
+    if (!date) return String(value);
+    const iso = date.toISOString();
+    return isExportDateOnly(value) ? iso.slice(0, 10) : `${iso.slice(0, 19).replace('T', ' ')} IST`;
+  }
+  if (format === 'currency' && Number.isFinite(Number(value))) return formatPdfMoney(value);
+  if (format === 'points') {
+    const points = Number(value);
+    return Number.isFinite(points) ? `${points.toLocaleString('en-IN')} pts` : String(value);
+  }
+  if (typeof value === 'string' && format !== 'boolean' && format !== 'number' &&
+      format !== 'currency' && format !== 'percent') return value.trim() || '--';
+  if (value && typeof value === 'object' && !(value instanceof Date)) return JSON.stringify(value);
+  return formatPdfCellValue(format === 'boolean' ? yesNo(value) : value);
 }
 
 /** Incremental PDF table writer — pipes PDFKit to the caller-supplied sink as pages are drawn. */
 export class ChunkedPdfWriter implements ExportWriter {
   private doc: PDFKit.PDFDocument;
   private layout: PdfPageLayout;
-  private cols: ReturnType<typeof buildMeasuredColumns> | null = null;
-  private primaryKey: string;
+  private table: WrappedPdfTable | null = null;
   private rowIndex = 0;
   private started = false;
   private finalized = false;
@@ -46,8 +53,11 @@ export class ChunkedPdfWriter implements ExportWriter {
     private readonly title: string,
     private readonly chunkSize: number,
   ) {
-    this.primaryKey = columns[0]?.key ?? 'col0';
-    this.doc = createBrandedPdfDocument({ title: this.title });
+    this.doc = createBrandedPdfDocument({
+      title: this.title,
+      landscape: columns.length >= 7,
+      size: columns.length >= 14 ? 'A3' : 'A4',
+    });
     this.doc.pipe(this.sink);
     this.layout = new PdfPageLayout(this.doc, this.title, this.title);
   }
@@ -68,7 +78,7 @@ export class ChunkedPdfWriter implements ExportWriter {
       format: col.format,
     }));
 
-    if (!this.cols) {
+    if (!this.table) {
       this.pendingRows.push(...rows);
       for (const row of rows) {
         if (this.sampleBuffer.length >= this.sampleTarget) break;
@@ -96,7 +106,7 @@ export class ChunkedPdfWriter implements ExportWriter {
   }
 
   private ensureColumns(pdfColumns: PdfColumn[]) {
-    if (this.cols) return;
+    if (this.table) return;
     const sample = this.sampleBuffer.slice(0, this.sampleTarget);
     const specs: PdfColumnSpec[] = pdfColumns.map((col) => {
       const values = sample.map((row) => row[col.key] ?? '--');
@@ -110,14 +120,9 @@ export class ChunkedPdfWriter implements ExportWriter {
         align: numeric ? ('right' as const) : ('left' as const),
       };
     });
-    this.cols = buildMeasuredColumns(
-      this.layout.doc,
-      this.layout.contentWidth,
-      specs,
-      this.primaryKey,
-      96,
-    );
-    this.paintTableHeader();
+    const cols = measureWrappedColumns(this.layout, specs);
+    this.table = new WrappedPdfTable(this.layout, cols);
+    this.table.paintHeader();
   }
 
   private drawRow(
@@ -128,57 +133,8 @@ export class ChunkedPdfWriter implements ExportWriter {
     for (const col of pdfColumns) {
       values[col.key] = pdfCellText(row[col.key], col.format);
     }
-    const rowGap = 0;
-    const continuationPrefix = 'Table';
-    const rowH = measureTableRowHeight(this.layout.doc, this.cols!, {
-      title: values[this.primaryKey] ?? '',
-    });
-    const available = this.layout.pageBottomY - this.layout.y;
-    const effectiveRowH = Math.min(rowH, Math.max(20, available - 8));
-
-    let pageGuard = 0;
-    while (this.layout.y + effectiveRowH + rowGap > this.layout.pageBottomY) {
-      if (pageGuard >= 50) {
-        throw new Error('PDF export exceeded maximum page count for a single row');
-      }
-      pageGuard += 1;
-      this.layout.addPage();
-      this.layout.y += drawContinuationLabel(
-        this.layout.doc,
-        this.layout.margin,
-        this.layout.y,
-        this.layout.contentWidth,
-        `${continuationPrefix}  ·  ${this.title}`,
-      );
-      this.paintTableHeader();
-    }
-
-    drawTableRow(
-      this.layout.doc,
-      this.layout.margin,
-      this.layout.y,
-      this.layout.contentWidth,
-      effectiveRowH,
-      this.cols!,
-      values,
-      this.rowIndex,
-      { title: values[this.primaryKey] ?? '' },
-    );
-    this.layout.y += effectiveRowH + rowGap;
+    this.table!.paintRow(values, this.rowIndex);
     this.rowIndex += 1;
-  }
-
-  private paintTableHeader() {
-    const tableHeaderH = 16;
-    this.layout.ensure(tableHeaderH + 20);
-    drawTableHeader(
-      this.layout.doc,
-      this.layout.margin,
-      this.layout.y,
-      this.layout.contentWidth,
-      this.cols!,
-    );
-    this.layout.y += tableHeaderH;
   }
 
   async finalize(): Promise<ExportArtifact> {
@@ -187,10 +143,11 @@ export class ChunkedPdfWriter implements ExportWriter {
       return { contentType: contentTypeForExportFormat('pdf'), byteSize };
     }
     if (!this.started) await this.writeHeader();
-    if (!this.cols && this.pendingRows.length > 0) {
+    if (!this.table && this.pendingRows.length > 0) {
       const pdfColumns = this.columns.map((col) => ({
         key: col.key,
         label: col.label,
+        format: col.format,
       }));
       this.ensureColumns(pdfColumns);
       for (const pending of this.pendingRows) this.drawRow(pdfColumns, pending);

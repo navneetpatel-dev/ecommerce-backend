@@ -86,7 +86,7 @@ export class SubordersService {
     const effectiveVendorId = vendorId || query?.vendorId;
     const { rows, count } = await SubOrder.findAndCountAll({
       where,
-      include: suborderListIncludes(effectiveVendorId),
+      include: suborderListIncludes(effectiveVendorId, query),
       order: [['createdAt', 'DESC'], ['id', 'DESC']],
       limit,
       offset,
