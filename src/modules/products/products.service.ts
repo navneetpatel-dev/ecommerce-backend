@@ -439,6 +439,8 @@ export class ProductsService {
   /** Most recently viewed products for the caller, shaped like the product list response. */
   async getRecentlyViewedProducts(userId: string, limit = RECENTLY_VIEWED_LIMIT) {
     const rows = await RecentlyViewedItem.findAll({
+      // Apply shop visibility before limiting so paused listings do not displace visible ones.
+      include: [{ model: Product.scope('customerVisible'), as: 'product', required: true, attributes: [] }],
       where: { userId },
       order: [['viewedAt', 'DESC']],
       limit,

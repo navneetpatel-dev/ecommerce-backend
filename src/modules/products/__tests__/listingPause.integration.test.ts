@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, describe, it, mock } from 'node:test';
 import { notificationsService } from '@modules/notifications/notifications.service';
 import { SKIP_ON_DEV_DB, rows, startCatalogWorld, type CatalogWorld, type Json } from '../../../testHelpers/catalogFixtures';
+import { productsService } from '../products.service';
 
 let world: CatalogWorld;
 type Mail = { type: string; userId?: string | null; templateData?: Record<string, unknown> };
@@ -27,6 +28,20 @@ describe('taking a listing off sale', { skip: SKIP_ON_DEV_DB }, () => {
     ))[0]!;
   const shopperSees = async (slug: string) => (await world.call('GET', `/products/slug/${slug}`)).status;
   const act = (id: string, action: string, who = world.a.owner, body?: unknown) => world.call('POST', `/products/${id}/${action}`, who, body);
+
+  it('fills recent history with visible products after a vendor pauses the latest one', async () => {
+    const earlier = await world.liveProduct(world.a);
+    const latest = await world.liveProduct(world.a);
+    for (const product of [earlier, latest]) {
+      world.expectStatus(await world.call('POST', '/products/recently-viewed', world.customer, { productId: product.id }), 204, 'view');
+    }
+    const first = async () => (await productsService.getRecentlyViewedProducts(world.customer.id, 1)).map((item) => item.id);
+    assert.deepEqual(await first(), [latest.id]);
+    world.expectStatus(await act(latest.id, 'pause'), 200, 'pause');
+    assert.deepEqual(await first(), [earlier.id]);
+    world.expectStatus(await act(latest.id, 'resume'), 200, 'resume');
+    assert.deepEqual(await first(), [latest.id]);
+  });
 
   it('lets the vendor pause and resume without another review', async () => {
     const product = await world.liveProduct(world.a);
