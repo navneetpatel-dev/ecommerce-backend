@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
-import { env } from '@config/env';
+import { auditCarrierSecret } from './auditCarrier';
 import { AuditLog, Coupon, CreditNote, ReturnRequest, WalletLedger } from '@database/models';
 import { computeReconciliationSummary } from '@modules/reports/engine/queryHelpers';
 import { SKIP_ON_DEV_DB, startCatalogWorld, unique, type CatalogWorld, type Json } from '../../../testHelpers/catalogFixtures';
@@ -182,14 +182,12 @@ describe('P0 and P1 operations across admin, seller, and customer', { skip: SKIP
     assert.equal(buyerView.data.refundAmount, 0);
   });
 
-  it('records carrier delivery without claiming COD, and lets admin reconcile it explicitly', async (t) => {
-    const secret = env.SHIPPING_WEBHOOK_SECRETS.auditcarrier;
-    if (!secret) return t.skip('requires the local carrier signing secret');
+  it('records carrier delivery without claiming COD, and lets admin reconcile it explicitly', async () => {
     const order = await buy();
     const trackingNumber = unique();
     world.expectStatus(await dispatch(order.subOrders[0], trackingNumber), 200, 'seller dispatch');
     const payload = { trackingNumber, status: 'DELIVERED' };
-    const signature = createHmac('sha256', secret).update(JSON.stringify(payload)).digest('hex');
+    const signature = createHmac('sha256', auditCarrierSecret).update(JSON.stringify(payload)).digest('hex');
     const carrier = world.expectStatus(await world.call('POST', '/shipping/webhooks/auditcarrier', null, payload, {
       'x-shipping-signature': signature,
     }), 200, 'signed carrier event');
