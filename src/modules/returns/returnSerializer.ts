@@ -3,6 +3,7 @@ import type { ReturnRequest } from '@database/models/returnRequest.model';
 import type { OrderItem } from '@database/models/orderItem.model';
 import { orderReference } from '@modules/orders/orderReference';
 import { toPlain, type PlainRow } from '@core/repository/toPlain';
+import { refundFailureMessage } from './refundRetryPolicy';
 
 type NoteRef = { id: string; number: string; againstInvoiceNumber?: string | null };
 
@@ -20,6 +21,15 @@ type PlainReturn = PlainRow<
     user?: { name?: string | null } | null;
   }
 >;
+
+// Older releases recorded REFUNDED before Razorpay confirmed the transfer.
+function returnStatus(row: PlainReturn) {
+  if (row.status === RETURN_STATUS.REFUNDED && row.refundStatus &&
+      row.refundStatus !== REFUND_STATUS.NONE && row.refundStatus !== REFUND_STATUS.COMPLETED) {
+    return row.receivedAt ? RETURN_STATUS.RECEIVED : RETURN_STATUS.APPROVED;
+  }
+  return row.status;
+}
 
 /** A return as the API sends it, with the customer-facing refund message. */
 export function serializeReturn(
@@ -49,7 +59,7 @@ export function serializeReturn(
   } else if (refundStatus === REFUND_STATUS.INITIATED) {
     refundCustomerMessage = `Refund initiated — bank posting may take ${slaDays} business days.`;
   } else if (refundStatus === REFUND_STATUS.FAILED) {
-    refundCustomerMessage = 'There was an issue processing your bank refund. Our team is retrying.';
+    refundCustomerMessage = refundFailureMessage(plain.refundAttemptCount);
   } else if (refundStatus === REFUND_STATUS.COMPLETED) {
     refundCustomerMessage = Number(plain.refundAmount ?? 0) === 0
       ? 'The return is complete. There is no payment to refund.'
@@ -70,7 +80,7 @@ export function serializeReturn(
     reason: plain.reason,
     reasonCode: plain.reasonCode,
     returnQuantity: plain.returnQuantity != null ? Number(plain.returnQuantity) : null,
-    status: plain.status,
+    status: returnStatus(plain),
     type: plain.type ?? RETURN_TYPE.REFUND,
     rejectionReason: plain.rejectionReason ?? null,
     replacementReservedAt: plain.replacementReservedAt ?? null,
@@ -151,8 +161,11 @@ export function serializeReturnSummary(
     subOrderId: plain.subOrderId ?? null,
     reasonCode: plain.reasonCode,
     type: plain.type ?? RETURN_TYPE.REFUND,
-    status: plain.status,
+    status: returnStatus(plain),
     refundStatus,
+    ...(refundStatus === REFUND_STATUS.FAILED
+      ? { refundCustomerMessage: refundFailureMessage(plain.refundAttemptCount) }
+      : {}),
     refundAmount: plain.refundAmount != null ? Number(plain.refundAmount) : null,
     /** Held back because the items kept no longer qualify for the offer (rupees). */
     offerAdjustment: plain.offerAdjustmentPaise != null ? Number(plain.offerAdjustmentPaise) / 100 : null,

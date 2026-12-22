@@ -1,3 +1,5 @@
+import { releaseOfferHoldBackForPart } from '@modules/returns/returnOfferAdjustment';
+import { allocateSplitRefund } from '@modules/payments/splitRefundAllocation';
 import { Op, type Transaction } from 'sequelize';
 import { logger } from '@core/logger';
 import { NotFoundError } from '@core/errors/NotFoundError';
@@ -223,7 +225,15 @@ export class SubordersService {
           const allCancelled = sisterSubOrders.every(
             (s) => s.id === id || isReversedPart(s.status),
           );
-          const customerRefund = roundMoney(Number(row.customerTotal ?? row.subtotal));
+          const released = parentOrder.paymentStatus === PAYMENT_STATUS.PAID && parentOrder.paymentMethod !== PAYMENT_METHOD.COD
+            ? await releaseOfferHoldBackForPart(parentOrder, transaction)
+            : 0;
+          const customerRefund = roundMoney(Number(row.customerTotal ?? row.subtotal) + fromPaise(released));
+          const split = !allCancelled && parentOrder.paymentMethod === PAYMENT_METHOD.RAZORPAY &&
+            parentOrder.paymentStatus === PAYMENT_STATUS.PAID && parentOrder.razorpayPaymentId &&
+            Number(parentOrder.walletAmountUsed) > 0
+            ? await allocateSplitRefund(parentOrder, toPaise(customerRefund), transaction)
+            : null;
           if (allCancelled) {
             // Whatever wallet spend earlier part cancellations did not already return.
             await rollbackOrderWalletIfNeeded(parentOrder, parentOrder.userId, transaction);
@@ -232,7 +242,7 @@ export class SubordersService {
             await returnWalletShareForCancelledPart(
               parentOrder,
               id,
-              walletShareOfRefundPaise(parentOrder, toPaise(customerRefund)),
+              split?.wallet ?? walletShareOfRefundPaise(parentOrder, toPaise(customerRefund)),
               parentOrder.userId,
               transaction,
             );
@@ -243,7 +253,9 @@ export class SubordersService {
             customerRefund > 0
           ) {
             let cashShare: number;
-            if (allCancelled && sisterSubOrders.length === 1) {
+            if (split) {
+              cashShare = fromPaise(split.card);
+            } else if (allCancelled && sisterSubOrders.length === 1) {
               cashShare = fromPaise(orderRazorpayPaidPaise(parentOrder));
             } else {
               cashShare = suborderCancelCashShare(parentOrder, customerRefund);

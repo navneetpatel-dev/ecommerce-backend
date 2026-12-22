@@ -1,4 +1,6 @@
-import { Op, type Includeable, type WhereOptions } from 'sequelize';
+import { cancellationRefundRetriesExhausted } from '@modules/payments/cancellationRefundPolicy';
+import { col, literal, Op, where, type Includeable, type WhereOptions } from 'sequelize';
+import { PAYMENT_STATUS, REFUND_STATUS, RETURN_TYPE } from '@core/constants/statuses';
 import type { GetSubOrdersQuery } from './suborders.dto';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
@@ -35,12 +37,16 @@ export function suborderCancelCashShare(order: Order, customerRefund: number): n
 export function mapSubOrderRow(row: SubOrder) {
   const plain = (typeof row.get === 'function' ? row.get({ plain: true }) : row) as Record<string, unknown> & {
     order?: {
+      paymentStatus?: string;
+      cancelRefundStatus?: string | null;
+      cancelRefundAttemptCount?: number;
+      cancelRefundAmountPaise?: number | null;
       totalAmount?: unknown;
       walletAmountUsed?: unknown;
       shippingAddress?: unknown;
       user?: { id?: string; name?: string; email?: string };
     };
-    returnRequests?: unknown[];
+    returnRequests?: ReturnRequest[];
   };
   const mapped = mapSubOrder(plain);
   const extra: Record<string, unknown> = {
@@ -48,6 +54,26 @@ export function mapSubOrderRow(row: SubOrder) {
     shippingAddress: plain.order?.shippingAddress ?? null,
     customer: plain.order?.user ?? null,
   };
+  // A whole-order cancellation has one bank refund. Share its state without attributing its total to each seller.
+  if (!mapped.cancelRefundStatus && mapped.status === 'CANCELLED' && Number(plain.order?.cancelRefundAmountPaise) > 0) {
+    extra.cancelRefundStatus = plain.order?.cancelRefundStatus;
+    if (cancellationRefundRetriesExhausted(extra.cancelRefundStatus, plain.order?.cancelRefundAttemptCount)) {
+      extra.cancelRefundRetriesExhausted = true;
+    }
+  }
+  // The parent stays paid while another seller is still fulfilling its share.
+  // Only frozen refund requests reduced customerTotal. A zero balance alone
+  // does not settle a part while even one transfer is still outstanding.
+  const refunds = plain.returnRequests?.filter(request =>
+    request.type === RETURN_TYPE.REFUND && request.refundMerchandiseAmountPaise != null,
+  ) ?? [];
+  const returned = plain.order?.paymentStatus === PAYMENT_STATUS.PAID &&
+    plain.customerTotal != null && Number(plain.customerTotal) === 0 &&
+    refunds.some(request => Number(request.refundAmount) > 0) &&
+    refunds.every(request => request.refundStatus === REFUND_STATUS.COMPLETED);
+  const paymentStatus = mapped.cancelRefundStatus === REFUND_STATUS.COMPLETED || returned
+    ? PAYMENT_STATUS.REFUNDED
+    : plain.order?.paymentStatus;
   if (plain.order) {
     extra.order = {
       ...plain.order,
@@ -55,7 +81,37 @@ export function mapSubOrderRow(row: SubOrder) {
       walletAmountUsed: roundMoney(plain.order.walletAmountUsed),
     };
   }
-  return { ...mapped, ...extra };
+  return { ...mapped, ...extra, paymentStatus };
+}
+
+/** Filter the seller's payment state before counting and paginating the results. */
+function partPaymentFilter(status: GetSubOrdersQuery['paymentStatus']): WhereOptions {
+  if (!status) return {};
+  const refund = col('SubOrder.cancelRefundStatus');
+  // Mirror mapSubOrderRow without filtering the included return history.
+  const returned = `("SubOrder"."customerTotal" IS NOT DISTINCT FROM 0 AND EXISTS (
+    SELECT 1 FROM return_requests rr
+    WHERE rr."subOrderId" = "SubOrder"."id" AND rr."deletedAt" IS NULL
+      AND rr.type = '${RETURN_TYPE.REFUND}' AND rr."refundMerchandiseAmountPaise" IS NOT NULL
+    HAVING BOOL_OR(rr."refundAmount" > 0)
+      AND BOOL_AND(rr."refundStatus" IS NOT DISTINCT FROM '${REFUND_STATUS.COMPLETED}')
+  ))`;
+  const completed = where(refund, Op.eq, REFUND_STATUS.COMPLETED);
+  if (status === PAYMENT_STATUS.REFUNDED) {
+    return { [Op.and]: [{ [Op.or]: [
+      { paymentStatus: status }, completed, { paymentStatus: PAYMENT_STATUS.PAID, [Op.and]: [literal(returned)] },
+    ] }] };
+  }
+  if (status === PAYMENT_STATUS.PAID) {
+    return {
+      paymentStatus: status,
+      [Op.and]: [
+        { [Op.or]: [where(refund, Op.is, null), where(refund, Op.ne, REFUND_STATUS.COMPLETED)] },
+        literal(`NOT ${returned}`),
+      ],
+    };
+  }
+  return { paymentStatus: status };
 }
 
 export function suborderListIncludes(
@@ -71,7 +127,7 @@ export function suborderListIncludes(
     : undefined;
   const orderWhere: WhereOptions = {
     ...(vendorId ? VENDOR_VISIBLE_ORDER_WHERE : {}),
-    ...(paymentStatus ? { paymentStatus } : {}),
+    ...partPaymentFilter(paymentStatus),
     ...(paymentMethod ? { paymentMethod } : {}),
     ...(dateRange ? { createdAt: dateRange } : {}),
   };

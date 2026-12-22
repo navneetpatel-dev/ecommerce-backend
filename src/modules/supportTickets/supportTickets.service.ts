@@ -292,7 +292,7 @@ export class SupportTicketsService {
         {
           ticketId: ticket.id,
           senderId: actor.id,
-          senderRole: TICKET_SENDER_ROLE.CUSTOMER,
+          senderRole: await toTicketSenderRole(actor),
           body: data.description,
           createdBy: recordedActorId,
           updatedBy: null,

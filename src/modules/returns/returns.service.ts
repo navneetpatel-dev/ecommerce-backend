@@ -31,7 +31,7 @@ import { CreditNote } from '@database/models/creditNote.model';
 import { DebitNote } from '@database/models/debitNote.model';
 import { sequelize } from '@database/models';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
-import { fromPaise, roundMoney, sumRupees, toPaise } from '@modules/pricing/money';
+import { fromPaise, toPaise } from '@modules/pricing/money';
 import { frozenPaise } from '@modules/pricing/frozenMoneySql';
 import {
   lineSubtotal,
@@ -43,8 +43,6 @@ import {
 import { splitTaxAmount } from '@modules/pricing/pricing.engine';
 import {
   isWalletFundedOrder,
-  orderRazorpayPaidPaise,
-  walletShareOfRefundPaise,
 } from '@modules/pricing/refundSplit';
 import { pricingService } from '@modules/pricing/pricing.service';
 import {
@@ -77,7 +75,9 @@ import {
   cascadeDeleteEntityMedia,
   S3_ENTITY_TYPES,
 } from '@core/s3';
-import { isReversedPart } from '@modules/pricing/partReversal';
+import { allocateSplitRefund } from '@modules/payments/splitRefundAllocation';
+import { settleOrderWithReturns } from '@modules/payments/orderRefundSettlement';
+import { verifiedRefundStatus } from '@modules/payments/razorpayRefund';
 import { retryReturnCardRefund, sendReturnCardRefund, type PendingReturnCardRefund } from './returnCardRefund';
 import { serializeReturn, serializeReturnSummary } from './returnSerializer';
 import { withoutSellerFigures } from '@modules/orders/sellerFigures';
@@ -270,6 +270,14 @@ async function findReturnForUpdate(id: string, t: Transaction): Promise<ReturnRe
 }
 
 function assertTransition(row: ReturnRequest, to: ReturnStatus) {
+  if (to === RETURN_STATUS.CLOSED && (row.refundStatus === REFUND_STATUS.FAILED ||
+      row.refundStatus === REFUND_STATUS.PENDING || row.refundStatus === REFUND_STATUS.INITIATED)) {
+    throw new ValidationError(ERROR_MESSAGES.RETURN_REFUND_PENDING);
+  }
+  // A refund can settle before collection. Only those returns still need pickup.
+  if (row.receivedAt && (to === RETURN_STATUS.PICKUP_SCHEDULED || to === RETURN_STATUS.RECEIVED)) {
+    throw new ValidationError({ status: ['This return has already been received'] });
+  }
   const allowed = ALLOWED_TRANSITIONS[row.status] ?? [];
   if (!allowed.includes(to) && !canCallOffExchange(row, row.status, to)) {
     throw new ValidationError(ERROR_MESSAGES.RETURN_INVALID_TRANSITION);
@@ -543,6 +551,9 @@ export class ReturnsService {
       const ownsPart = Boolean(actor.vendorId) && orderItem.subOrder.vendorId === actor.vendorId;
       if (!ownsPart && !(await this.canManageRefunds(actor))) {
         throw new ForbiddenError(ERROR_MESSAGES.NO_ACCESS_TO_RETURN);
+      }
+      if (row.restockedAt) {
+        throw new ValidationError({ status: ['A restocked return cannot be disputed'] });
       }
       if (!row.receivedAt && row.status !== RETURN_STATUS.PICKUP_SCHEDULED) {
         throw new ValidationError({ status: ['The item must be in transit or received before it can be disputed'] });
@@ -1195,55 +1206,8 @@ export class ReturnsService {
       };
     }
 
-    // Cap by what is left in each pool after earlier returns on this order and the
-    // cancelled or RTO'd parts, which already got their wallet share and card refund back.
-    const subOrders = await SubOrder.findAll({
-      where: { orderId: order.id },
-      attributes: ['id', 'status', 'customerTotal', 'subtotal', 'cancelRefundAmountPaise'],
-      transaction,
-    });
-    const reversedParts = subOrders.filter((sub) => isReversedPart(sub.status));
-    const partsWalletPaise = reversedParts.reduce(
-      (sum, sub) =>
-        sum + walletShareOfRefundPaise(order, toPaise(Number(sub.customerTotal ?? sub.subtotal ?? 0))),
-      0,
-    );
-    const partsCardPaise = reversedParts.reduce(
-      (sum, sub) => sum + Number(sub.cancelRefundAmountPaise ?? 0),
-      0,
-    );
-    const prior = await ReturnRequest.findAll({
-      where: {
-        subOrderId: { [Op.in]: subOrders.map((s) => s.id) },
-        refundAmount: { [Op.ne]: null },
-      },
-      attributes: ['walletRefundAmount', 'razorpayRefundAmount'],
-      transaction,
-    });
-    const walletAlready = sumRupees(prior.map((r) => r.walletRefundAmount));
-    const razorpayAlready = sumRupees(prior.map((r) => r.razorpayRefundAmount));
-    const walletRemaining = roundMoney(
-      Math.max(0, walletUsed - walletAlready - fromPaise(partsWalletPaise)),
-    );
-    const razorpayRemaining = roundMoney(
-      Math.max(0, fromPaise(orderRazorpayPaidPaise(order) - partsCardPaise) - razorpayAlready),
-    );
-
-    // Same wallet/cash proportion sub-order cancellations use (pricing/refundSplit),
-    // capped by what earlier returns on this order already gave back.
-    // A card share over what the card still holds goes to the wallet, up to what the
-    // wallet still holds; past both, nothing more was paid, so nothing more is refunded
-    // (the caller records wallet + card as the refund).
-    const refundPaise = toPaise(customerRefund);
-    const walletRemainingPaise = toPaise(walletRemaining);
-    const razorpayRemainingPaise = toPaise(razorpayRemaining);
-    let walletSharePaise = Math.min(walletShareOfRefundPaise(order, refundPaise), walletRemainingPaise);
-    let razorpaySharePaise = refundPaise - walletSharePaise;
-    if (razorpaySharePaise > razorpayRemainingPaise) {
-      razorpaySharePaise = razorpayRemainingPaise;
-      walletSharePaise = Math.min(refundPaise - razorpaySharePaise, walletRemainingPaise);
-    }
-
+    const { wallet: walletSharePaise, card: razorpaySharePaise } =
+      await allocateSplitRefund(order, toPaise(customerRefund), transaction);
     return {
       walletRefund: fromPaise(walletSharePaise),
       razorpayRefund: fromPaise(razorpaySharePaise),
@@ -1255,19 +1219,43 @@ export class ReturnsService {
    * Completes the refund track: CreditNote + REFUNDED status + notification.
    * Idempotent when already COMPLETED.
    */
-  async completeRefundTrack(returnRequestId: string, actorId = 'system'): Promise<void> {
+  async completeRefundTrack(
+    returnRequestId: string,
+    actorId = 'system',
+    transfer?: { razorpayRefundId: string; paymentId: string; amountPaise: number },
+  ): Promise<void> {
+    let verifyFailure = false;
+    let confirmed = false;
     const notifyBox: {
       payload: { userId: string; orderId: string; amount: number } | null;
     } = { payload: null };
 
-    await sequelize.transaction(async (t) => {
+    const settle = () => sequelize.transaction(async (t) => {
       const row = await findReturnForUpdate(returnRequestId, t);
       if (!row) return;
 
       const orderItem = (row as ReturnRequest & { orderItem?: unknown }).orderItem as OrderItem & { subOrder: SubOrder };
       if (!orderItem?.subOrder) return;
-      const order = await Order.findByPk(orderItem.subOrder.orderId, { transaction: t });
+      const order = await Order.findByPk(orderItem.subOrder.orderId, { transaction: t, lock: t.LOCK.UPDATE });
       if (!order) return;
+
+      if (row.type !== RETURN_TYPE.REFUND) return;
+      if (transfer) {
+        // Check under the same lock as credit-note issuance. Late events must never replace a retry's ID.
+        if (!transfer.paymentId || order.razorpayPaymentId !== transfer.paymentId ||
+            transfer.amountPaise <= 0 || toPaise(Number(row.razorpayRefundAmount)) !== transfer.amountPaise) return;
+        if ((row.refundStatus === REFUND_STATUS.INITIATED && !row.razorpayRefundId) ||
+            row.refundStatus === REFUND_STATUS.PENDING) {
+          throw new Error('Return refund ID has not been recorded yet');
+        }
+        if (row.razorpayRefundId !== transfer.razorpayRefundId) return;
+        if (row.refundStatus === REFUND_STATUS.FAILED) {
+          if (!confirmed) {
+            verifyFailure = true;
+            return;
+          }
+        } else if (row.refundStatus !== REFUND_STATUS.INITIATED) return;
+      }
 
       const existingCredit = await CreditNote.findOne({
         where: { returnRequestId: row.id },
@@ -1389,6 +1377,7 @@ export class ReturnsService {
         {
           status: nextStatus,
           refundStatus: REFUND_STATUS.COMPLETED,
+          refundFailureReason: null,
           resolvedById: auditActorId ?? row.resolvedById,
           resolvedAt: new Date(),
           updatedBy: auditActorId ?? row.updatedBy,
@@ -1396,6 +1385,7 @@ export class ReturnsService {
         { transaction: t },
       );
 
+      await settleOrderWithReturns(order, t);
       notifyBox.payload = {
         userId: order.userId,
         orderId: order.id,
@@ -1403,6 +1393,13 @@ export class ReturnsService {
       };
     });
 
+    await settle();
+    // Release the row lock during provider I/O, then recheck the attempt under lock.
+    if (verifyFailure && transfer) {
+      const { razorpayRefundId, paymentId, amountPaise } = transfer;
+      confirmed = await verifiedRefundStatus(razorpayRefundId, paymentId, amountPaise) === 'processed';
+      if (confirmed) await settle();
+    }
     if (notifyBox.payload) {
       const payload = notifyBox.payload;
       const orderNumber = orderReference(payload.orderId);
@@ -1542,6 +1539,12 @@ export class ReturnsService {
       ) {
         refundBox.started = await this.startRefund(row, actorId, t);
         Object.assign(patch, refundBox.started.patch);
+        // Releasing a disputed card refund starts payment. Only settlement resolves it.
+        if (status === RETURN_STATUS.REFUNDED && refundBox.started.cardRefund) {
+          patch.status = row.status;
+          patch.resolvedAt = row.resolvedAt;
+          patch.resolvedById = row.resolvedById;
+        }
       }
 
       if (status === RETURN_STATUS.CLOSED) {
@@ -1588,14 +1591,14 @@ export class ReturnsService {
       }
     }
 
-    void notifyReturnStatus(result.id, status, rejectionReason);
+    if (result.status === status) void notifyReturnStatus(result.id, status, rejectionReason);
 
     await logAudit({
       actorId,
       action: 'RETURN_STATUS_TRANSITIONED',
       entityType: 'ReturnRequest',
       entityId: id,
-      metadata: { newStatus: status, rejectionReason, refundStatus: result.refundStatus },
+      metadata: { newStatus: result.status, rejectionReason, refundStatus: result.refundStatus },
     });
 
     return result;
@@ -1603,8 +1606,8 @@ export class ReturnsService {
 
   /** Called from refund.processed webhook — flips refund track when Razorpay portion settles. */
   /** Retry of a return's failed card refund (admin, or the refund-retry job). */
-  retryRazorpayRefund(returnRequestId: string, actorId: string): Promise<void> {
-    return retryReturnCardRefund(returnRequestId, actorId);
+  retryRazorpayRefund(returnRequestId: string, actorId: string, expectedFailures?: number): Promise<boolean> {
+    return retryReturnCardRefund(returnRequestId, actorId, expectedFailures);
   }
 
   async markRazorpayRefundProcessed(input: {
@@ -1613,58 +1616,14 @@ export class ReturnsService {
     amountPaise: number;
     returnRequestId?: string | null;
   }): Promise<void> {
-    let returnRow: ReturnRequest | null = null;
-
-    if (input.returnRequestId) {
-      returnRow = await ReturnRequest.findByPk(input.returnRequestId);
-    }
-
-    if (!returnRow && input.razorpayRefundId) {
-      returnRow = await ReturnRequest.findOne({
-        where: { razorpayRefundId: input.razorpayRefundId },
-      });
-    }
-
-    if (!returnRow) {
-      const order = await Order.findOne({ where: { razorpayPaymentId: input.paymentId } });
-      if (!order) return;
-
-      const subOrders = await SubOrder.findAll({
-        where: { orderId: order.id },
-        attributes: ['id'],
-      });
-      const subOrderIds = subOrders.map((s) => s.id);
-      if (subOrderIds.length === 0) return;
-
-      const amountRupees = roundMoney(input.amountPaise / 100);
-      const candidates = await ReturnRequest.findAll({
-        where: {
-          subOrderId: { [Op.in]: subOrderIds },
-          refundStatus: { [Op.in]: [REFUND_STATUS.PENDING, REFUND_STATUS.INITIATED] },
-          razorpayRefundAmount: amountRupees,
-        },
-        order: [['updatedAt', 'DESC']],
-      });
-      if (candidates.length === 1) {
-        returnRow = candidates[0]!;
-      } else if (candidates.length > 1) {
-        const { logger } = await import('@core/logger');
-        logger.warn('Ambiguous refund webhook match — manual review required', {
-          paymentId: input.paymentId,
-          amountPaise: input.amountPaise,
-          candidateIds: candidates.map((c) => c.id),
-        });
-        return;
-      }
-    }
-
-    if (!returnRow) return;
-
-    if (input.razorpayRefundId && returnRow.razorpayRefundId !== input.razorpayRefundId) {
-      await returnRow.update({ razorpayRefundId: input.razorpayRefundId });
-    }
-
-    await this.completeRefundTrack(returnRow.id, 'system');
+    const { razorpayRefundId, paymentId, amountPaise } = input;
+    if (!razorpayRefundId) return;
+    // Several items on one payment can have equal refunds. Amount alone is not an identity.
+    const id = input.returnRequestId ?? (await ReturnRequest.findOne({
+      attributes: ['id'],
+      where: { type: RETURN_TYPE.REFUND, razorpayRefundId },
+    }))?.id;
+    if (id) await this.completeRefundTrack(id, 'system', { razorpayRefundId, paymentId, amountPaise });
   }
 
   /** Soft-delete a return and cascade S3 photos (prefix + referenced URLs). */

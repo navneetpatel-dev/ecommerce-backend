@@ -4,6 +4,17 @@ import { serializeReturn, serializeReturnSummary } from '../returnSerializer';
 import { RETURN_STATUS, REFUND_STATUS } from '@core/constants/statuses';
 
 describe('serializeReturn', () => {
+  it('keeps a received return open until the disputed card refund settles', () => {
+    for (const refundStatus of [REFUND_STATUS.FAILED, REFUND_STATUS.PENDING, REFUND_STATUS.INITIATED]) {
+      const raw = { id: 'a1b2c3d4', status: RETURN_STATUS.REFUNDED, refundStatus, receivedAt: new Date() };
+      for (const serialize of [serializeReturn, serializeReturnSummary]) {
+        const result = serialize(raw as never, 5);
+        assert.equal(result.status, RETURN_STATUS.RECEIVED);
+        assert.equal(result.refundStatus, refundStatus);
+      }
+    }
+  });
+
   it('harmonizes refundStatus to COMPLETED when status is REFUNDED but refundStatus was NONE', () => {
     const raw = {
       id: 'a1b2c3d4-1111-2222-3333-444455556666',

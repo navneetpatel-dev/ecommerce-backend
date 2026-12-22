@@ -25,9 +25,9 @@ import { toPaise } from '@modules/pricing/money';
 import { checkoutAmountDue } from '@modules/pricing/displayMoney';
 import { notifyOrderConfirmed } from '@modules/notifications/orderNotifications';
 import { notificationsService } from '@modules/notifications/notifications.service';
-import { markPartCardRefundProcessed } from './partCardRefund';
+import { completeCancellationRefund } from './cancellationRefundReconciliation';
 import { notifyCancelRefund } from './cancelRefundNotices';
-import { failedOrderRefundAttempt } from './orderCancelRefund';
+import { failedOrderRefundAttempt, markCancellationRefundFailed } from './orderCancelRefund';
 import { refundIfSupersededRechargePayment } from '@modules/wallet/supersededRechargePayment';
 import { orderReference } from '@modules/orders/orderReference';
 
@@ -114,7 +114,9 @@ export class PaymentsService {
         lock: t.LOCK.UPDATE,
       });
       if (!order) return;
-      if (order.paymentStatus === PAYMENT_STATUS.PAID) {
+      // A capture can arrive after checkout verification and a completed refund.
+      // Only a different payment still needs refunding in either settled state.
+      if (order.paymentStatus === PAYMENT_STATUS.PAID || order.paymentStatus === PAYMENT_STATUS.REFUNDED) {
         if (order.razorpayPaymentId !== payment.id) doublePaidOrderId = order.id;
         return;
       }
@@ -483,10 +485,21 @@ export class PaymentsService {
 
     const eventId = razorpayWebhookEventId(event, bodyString, suppliedEventId);
 
-    const [, created] = await WebhookEvent.findOrCreate({
-      where: { provider: 'razorpay', eventId },
-      defaults: { provider: 'razorpay', eventId, payload: event as unknown as Record<string, unknown> },
+    const where = { provider: 'razorpay', eventId };
+    const record = () => WebhookEvent.findOrCreate({
+      where, defaults: { ...where, payload: event as unknown as Record<string, unknown> },
     });
+    // Cancellation and return transitions use conditional writes or a row lock.
+    // Record success only afterwards: concurrent copies must not acknowledge a
+    // still-pending retry if the first delivery ends up needing redelivery.
+    if ((event.event === 'refund.processed' || event.event === 'refund.failed') &&
+        !event.payload?.refund?.entity?.notes?.rechargeId) {
+      if (await WebhookEvent.findOne({ where, attributes: ['id'] })) return { received: true, duplicate: true };
+      await this.processRazorpayEvent(event);
+      const [, created] = await record();
+      return { received: true, duplicate: !created };
+    }
+    const [, created] = await record();
 
     if (!created) {
       return { received: true, duplicate: true };
@@ -552,6 +565,14 @@ export class PaymentsService {
     if (event.event === 'refund.failed') {
       const refund = event.payload?.refund?.entity;
       if (refund?.id && refund.status === 'failed') {
+        const notes = refund.notes;
+        if (notes?.reason === 'ORDER_CANCEL' || notes?.reason === 'SUBORDER_CANCEL') {
+          const part = notes.reason === 'SUBORDER_CANCEL';
+          if (notes.orderId && (!part || notes.subOrderId)) {
+            await markCancellationRefundFailed(refund.id, notes.orderId, part ? notes.subOrderId : undefined);
+          }
+          return;
+        }
         const { markReturnCardRefundFailed } = await import('@modules/returns/returnCardRefund');
         const returnId = refund.notes?.returnRequestId;
         await markReturnCardRefundFailed(refund.id, typeof returnId === 'string' ? returnId : undefined);
@@ -571,7 +592,7 @@ export class PaymentsService {
       | undefined,
   ): Promise<void> {
     if (!refund?.id || !refund.payment_id) return;
-    // Only `refund.processed` flips status — never on create alone.
+    // A creation response alone cannot settle the refund.
     if (refund.status && refund.status !== 'processed') return;
 
     const notes = refund.notes ?? {};
@@ -586,28 +607,10 @@ export class PaymentsService {
     }
 
     const orderId = typeof notes.orderId === 'string' ? notes.orderId : null;
-    if (orderId && notes.reason === 'ORDER_CANCEL') {
-      await Order.update(
-        {
-          paymentStatus: PAYMENT_STATUS.REFUNDED,
-          cancelRefundStatus: 'COMPLETED' as const,
-          cancelRazorpayRefundId: refund.id,
-        },
-        { where: { id: orderId } },
-      );
-      void notifyCancelRefund('processed', notes, Number(refund.amount ?? 0));
-      return;
-    }
-
-    if (orderId && notes.reason === 'SUBORDER_CANCEL') {
-      // A reversed part's refund (cancelled, or RTO'd). The part records it; the order
-      // is settled once every part's refund has landed. Never a return refund, so don't
-      // fall through to the return matcher (it pairs refunds to returns by amount).
-      const subOrderId = typeof notes.subOrderId === 'string' ? notes.subOrderId : null;
-      if (subOrderId) {
-        await markPartCardRefundProcessed({ orderId, subOrderId, refundId: refund.id });
-        void notifyCancelRefund('processed', notes, Number(refund.amount ?? 0));
-      }
+    if (orderId && (notes.reason === 'ORDER_CANCEL' || notes.reason === 'SUBORDER_CANCEL')) {
+      const part = notes.reason === 'SUBORDER_CANCEL';
+      if (part && !notes.subOrderId) return;
+      await completeCancellationRefund(orderId, refund.id, Number(refund.amount ?? 0), part ? notes.subOrderId : undefined);
       return;
     }
 

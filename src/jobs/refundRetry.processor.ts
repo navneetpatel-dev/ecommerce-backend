@@ -1,23 +1,27 @@
+import { reconcileReturnRefunds } from '@modules/returns/returnRefundReconciliation';
+import { reconcileCancellationRefunds } from '@modules/payments/cancellationRefundReconciliation';
 import { Op } from 'sequelize';
 import { logger } from '@core/logger';
 import { ReturnRequest } from '@database/models/returnRequest.model';
-import { REFUND_STATUS } from '@core/constants/statuses';
+import { REFUND_STATUS, RETURN_TYPE } from '@core/constants/statuses';
 import { returnsService } from '@modules/returns/returns.service';
+import { RETURN_REFUND_MAX_ATTEMPTS } from '@modules/returns/refundRetryPolicy';
 import { retryFailedPartCardRefunds } from '@modules/payments/partCardRefund';
 import { failStalledRefunds, retryFailedOrderCancelRefunds } from '@modules/payments/orderCancelRefund';
 
 export const REFUND_RETRY_JOB = 'refund-retry';
 
-const MAX_ATTEMPTS = 5;
-
 export async function runRefundRetry(): Promise<{ retried: number; failed: number }> {
   // Refunds cut off before they reached Razorpay are retried below like failed ones.
   await failStalledRefunds();
+  await reconcileCancellationRefunds();
+  await reconcileReturnRefunds();
   const rows = await ReturnRequest.findAll({
     where: {
+      type: RETURN_TYPE.REFUND,
       refundStatus: REFUND_STATUS.FAILED,
       razorpayRefundAmount: { [Op.gt]: 0 },
-      refundAttemptCount: { [Op.lt]: MAX_ATTEMPTS },
+      refundAttemptCount: { [Op.lt]: RETURN_REFUND_MAX_ATTEMPTS },
     },
     limit: 50,
     order: [['lastRefundAttemptAt', 'ASC']],
@@ -28,8 +32,9 @@ export async function runRefundRetry(): Promise<{ retried: number; failed: numbe
 
   for (const row of rows) {
     try {
-      await returnsService.retryRazorpayRefund(row.id, 'system');
-      retried += 1;
+      if (await returnsService.retryRazorpayRefund(row.id, 'system', row.refundAttemptCount)) {
+        retried += 1;
+      }
     } catch (err) {
       failed += 1;
       logger.warn('Refund retry failed', {

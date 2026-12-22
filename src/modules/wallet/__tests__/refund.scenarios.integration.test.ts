@@ -16,6 +16,8 @@ import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { OrderItem } from '@database/models/orderItem.model';
 import { ReturnRequest } from '@database/models/returnRequest.model';
+import { razorpay } from '@config/razorpay';
+import { markReturnCardRefundFailed } from '@modules/returns/returnCardRefund';
 import { WalletLedger } from '@database/models/walletLedger.model';
 import { WalletWriteOff } from '@database/models/walletWriteOff.model';
 import { CommissionLedger } from '@database/models/commissionLedger.model';
@@ -30,6 +32,7 @@ import { PlatformSetting } from '@database/models/platformSetting.model';
 import { walletService } from '@modules/wallet/wallet.service';
 import { returnsService } from '@modules/returns/returns.service';
 import { paymentsService } from '@modules/payments/payments.service';
+import { completeCancellationRefund } from '@modules/payments/cancellationRefundReconciliation';
 import { creditPendingCashbackForOrder, clawbackCashbackForReturn, ordersDueForCashbackCredit } from '@modules/wallet/cashback.service';
 import { env } from '@config/env';
 import { Coupon } from '@database/models/coupon.model';
@@ -1076,13 +1079,44 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       paymentId,
       amountPaise: refundPaise,
       returnRequestId: rrB.id,
-      razorpayRefundId: 'rfnd_target_b',
+      razorpayRefundId: 'rfnd_stale',
+    });
+    assert.equal((await ReturnRequest.findByPk(rrB.id))!.refundStatus, REFUND_STATUS.INITIATED);
+
+    await returnsService.markRazorpayRefundProcessed({
+      paymentId,
+      amountPaise: refundPaise,
+      returnRequestId: rrB.id,
+      razorpayRefundId: afterAmbiguousB!.razorpayRefundId!,
     });
 
     const doneB = await ReturnRequest.findByPk(rrB.id);
     const stillA = await ReturnRequest.findByPk(rrA.id);
     assert.equal(doneB!.refundStatus, REFUND_STATUS.COMPLETED);
     assert.equal(stillA!.refundStatus, REFUND_STATUS.INITIATED);
+
+    if (razorpay) {
+      const id = stillA!.razorpayRefundId!;
+      const success = { paymentId, amountPaise: refundPaise, returnRequestId: rrA.id, razorpayRefundId: id };
+      // A retry keeps the old ID while checking whether it can reuse that transfer.
+      await stillA!.update({ refundStatus: REFUND_STATUS.PENDING });
+      await assert.rejects(returnsService.markRazorpayRefundProcessed(success), /not been recorded/);
+      await stillA!.update({ refundStatus: REFUND_STATUS.INITIATED });
+      await markReturnCardRefundFailed(id, rrA.id);
+      let status = 'failed';
+      const lookup = t.mock.method(razorpay.refunds, 'fetch', async () =>
+        ({ id, payment_id: paymentId, amount: refundPaise, status }) as never);
+      await returnsService.markRazorpayRefundProcessed(success);
+      assert.equal(await CreditNote.count({ where: { returnRequestId: rrA.id } }), 0);
+      status = 'processed';
+      await returnsService.markRazorpayRefundProcessed(success);
+      await returnsService.markRazorpayRefundProcessed(success);
+      await markReturnCardRefundFailed(id, rrA.id);
+      assert.equal(lookup.mock.callCount(), 2);
+      assert.equal((await stillA!.reload()).refundStatus, REFUND_STATUS.COMPLETED);
+      assert.equal(stillA!.refundFailureReason, null);
+      assert.equal(await CreditNote.count({ where: { returnRequestId: rrA.id } }), 1);
+    }
 
     void order;
     createRefund.mock.restore();
@@ -1391,10 +1425,14 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       status: 'RTO_INITIATED',
     } as never);
 
+    const processed = t.mock.method(notificationsService, 'sendRefundProcessed');
     const createRefund = mock.method(paymentsService, 'createRazorpayRefund', async () => `rfnd_${randomUUID().slice(0, 8)}`);
     try {
       await shippingService.applyShipmentStatus(shipment, 'RTO_DELIVERED');
 
+      // The bank share has only been initiated. Its completion notice must
+      // stay available for the webhook or hourly reconciliation.
+      assert.equal(processed.mock.calls.some(call => call.arguments[1] === sub.id), false);
       // Its ₹150 wallet share back as spent (not ₹500 of promotional points) ...
       assert.equal(await walletService.getBalance(customer.id), 150);
       const balances = await walletService.getPointSourceBalances(customer.id);
@@ -1415,6 +1453,106 @@ describe('consolidated refund scenarios (seeded)', { skip: SKIP_ON_DEV_DB }, () 
       await Shipment.destroy({ where: { id: shipment.id }, force: true });
     }
   });
+
+  // Independent rounding of the three shares would overpay the wallet by a paisa
+  // in the second case and overdraw Razorpay by a paisa in the third.
+  for (const { wallet, cancelled, returnFirst, offers = false } of [
+    { wallet: 200.01, cancelled: 236, returnFirst: true, offers: true },
+    { wallet: 0, cancelled: 236, returnFirst: false },
+    { wallet: 200.01, cancelled: 236, returnFirst: true },
+    { wallet: 200, cancelled: 118, returnFirst: true },
+    { wallet: 200.01, cancelled: 236, returnFirst: false },
+  ]) {
+    it(`settles concurrent cancellation, RTO and return (wallet ₹${wallet}, return first ${returnFirst}, offers ${offers})`, async (t) => {
+      if (!dbReady) return t.skip('database unavailable');
+      const customer = await createCustomer();
+      const vendor = await createVendor(0);
+      const paymentId = `pay_${randomUUID().slice(0, 10)}`;
+      const { order, sub, item } = await seedFullOrder({
+        userId: customer.id, vendorId: vendor.id, paymentMethod: PAYMENT_METHOD.RAZORPAY,
+        totalAmount: 708, shippingCharged: 0, razorpayPaymentId: paymentId, walletAmountUsed: wallet,
+      });
+      if (wallet) {
+        await walletService.credit(customer.id, wallet, { type: WALLET_REFERENCE_TYPE.TOPUP, id: randomUUID() },
+          'seed', undefined, { pointSource: WALLET_POINT_SOURCE.PURCHASED });
+        await walletService.debit(customer.id, wallet, { type: WALLET_REFERENCE_TYPE.ORDER, id: order.id }, 'checkout');
+      }
+      await order.update({ status: ORDER_STATUS.CONFIRMED });
+      await sub.update({ customerTotal: 118 });
+      const cancel = await addSiblingPart(sub, {
+        vendorId: (await createVendor()).id, status: ORDER_STATUS.CONFIRMED, customerTotal: cancelled,
+      });
+      const rto = await addSiblingPart(sub, {
+        vendorId: (await createVendor()).id, status: ORDER_STATUS.SHIPPED, customerTotal: 590 - cancelled,
+      });
+      if (offers) {
+        const lines = [sub, cancel, rto].map((part, i) => ({
+          variantId: i === 0 ? item.variantId! : randomUUID(), vendorId: part.vendorId, productId: randomUUID(),
+          unitPaise: (i + 1) * 12000, discountPaise: (i + 1) * 200, quantity: 1,
+        }));
+        await item.update({ unitPrice: 101.69, unitPricePaise: 10169, discountAmount: 1.69, discountAmountPaise: 169 });
+        await sub.update({ subtotal: 101.69, subtotalPaise: 10169, discountAmount: 1.69, discountAmountPaise: 169 });
+        await order.update({
+          discountTotal: 10.16, merchandiseSubtotal: 610.16, pendingCashbackAmount: 30,
+          couponLineBreakdown: [{
+            couponId: randomUUID(), type: 'FLAT', value: 12, minQuantity: 3, minOrderValue: null,
+            maxDiscountCap: null, config: {}, vendorId: null, takenPaise: 0, lines,
+          }],
+          cashbackBreakdown: [{
+            couponId: randomUUID(), code: 'CASH', vendorId: null, bearer: 'PLATFORM',
+            amountPaise: 3000, creditedPaise: null, lines: lines.map(line => ({ ...line, basePaise: line.unitPaise })),
+          }],
+        });
+      }
+      const parcel = await createShipment(rto.id, { status: 'RTO_INITIATED' });
+      const duplicate = await Shipment.findByPk(parcel.id);
+      const rr = await returnsService.create(customer.id, {
+        orderItemId: item.id, reasonCode: RETURN_REASON.DAMAGED, reason: 'Damaged',
+      });
+      await returnsService.transition(rr.id, RETURN_STATUS.APPROVED, customer.id);
+      await returnsService.transition(rr.id, RETURN_STATUS.PICKUP_SCHEDULED, customer.id);
+      const issue = t.mock.method(paymentsService, 'createRazorpayRefund',
+        async (_payment: string, amount: number) => `rfnd_${amount}`);
+      const receive = () => returnsService.transition(rr.id, RETURN_STATUS.RECEIVED, customer.id);
+      if (returnFirst) await receive();
+      // The two remaining items lose ₹10 of discount until they too are reversed.
+      if (offers) assert.equal((await order.reload()).couponLineBreakdown?.[0]?.takenPaise, 1000);
+      await Promise.all([
+        subordersService.updateStatus(cancel.id, ORDER_STATUS.CANCELLED, undefined, customer.id),
+        shippingService.applyShipmentStatus(parcel, 'RTO_DELIVERED'),
+        shippingService.applyShipmentStatus(duplicate!, 'RTO_DELIVERED'),
+        ...(returnFirst ? [] : [receive()]),
+      ]);
+      assert.equal((await order.reload()).status, ORDER_STATUS.DELIVERED);
+      if (offers) {
+        assert.equal(order.couponLineBreakdown?.[0]?.takenPaise, 0);
+        assert.equal(Number(order.totalAmount), 590);
+        await creditPendingCashbackForOrder(order.id);
+        assert.equal(Number((await order.reload()).pendingCashbackAmount), 0);
+      }
+      const amounts = issue.mock.calls.map(c => c.arguments[1]);
+      assert.equal(amounts.length, 3);
+      assert.equal(amounts.reduce((sum, amount) => sum + amount, 0), 70800 - toPaise(wallet));
+      assert.equal(await walletService.getBalance(customer.id), wallet);
+      const settlePart = async (part: SubOrder) => {
+        await part.reload();
+        await completeCancellationRefund(order.id, part.cancelRazorpayRefundId!, Number(part.cancelRefundAmountPaise), part.id);
+      };
+      await settlePart(cancel);
+      assert.equal((await order.reload()).paymentStatus, PAYMENT_STATUS.PAID);
+      const returned = await ReturnRequest.findByPk(rr.id);
+      await Promise.all([
+        settlePart(rto),
+        returnsService.markRazorpayRefundProcessed({
+          paymentId, returnRequestId: rr.id, razorpayRefundId: returned!.razorpayRefundId!,
+          amountPaise: toPaise(Number(returned!.razorpayRefundAmount)),
+        }),
+      ]);
+      assert.equal(await walletService.getBalance(customer.id), wallet);
+      assert.equal((await order.reload()).paymentStatus, PAYMENT_STATUS.REFUNDED);
+      assert.equal(await CreditNote.count({ where: { returnRequestId: rr.id } }), 1);
+    });
+  }
 
   it('16e. cashback is paid on the delivered part when a sibling came back undelivered (RTO)', async (t) => {
     if (!dbReady) return t.skip('database unavailable');

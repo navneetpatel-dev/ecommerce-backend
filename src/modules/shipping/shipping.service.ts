@@ -678,6 +678,12 @@ export const shippingService = {
 
   async applyShipmentStatus(shipment: Shipment, status: string, extra: Partial<Shipment> = {}, existingTransaction?: Transaction) {
     const apply = async (transaction: Transaction) => {
+      // Admin and carrier transactions already lock the order before the shipment.
+      // Standalone RTO settlement must serialize with cancellations and return pickups too.
+      if (!existingTransaction && status === 'RTO_DELIVERED') {
+        await lockShipmentOrder(shipment.subOrderId, transaction);
+        await shipment.reload({ transaction, lock: transaction.LOCK.UPDATE });
+      }
       if (shipment.status === status) {
         if (status === 'DELIVERED' && !shipment.codCollected && extra.codCollected === true && shipment.codAmount != null) {
           await shipment.update(extra, { transaction });

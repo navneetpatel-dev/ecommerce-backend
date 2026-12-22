@@ -1,12 +1,16 @@
+import { CANCELLATION_REFUND_MAX_ATTEMPTS, REFUND_RETRY_CONFLICT } from './cancellationRefundPolicy';
 import { literal, Op, type Transaction } from 'sequelize';
 import { ORDER_STATUS, PAYMENT_STATUS, REFUND_STATUS } from '@core/constants/statuses';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { logger } from '@core/logger';
+import { sequelize } from '@database/models';
+import { settleOrderWithReturns } from './orderRefundSettlement';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { isReversedPart } from '@modules/pricing/partReversal';
+import { verifyDelayedCancellationSuccess } from './orderCancelRefund';
 import type { Paise } from '@modules/pricing/money';
 
 /**
@@ -43,7 +47,12 @@ export async function issuePartCardRefund(input: {
   paymentId: string;
   amountPaise: Paise;
   lastPart: boolean;
+  attemptCount?: number;
 }): Promise<string | null> {
+  const claim = {
+    id: input.subOrderId, cancelRefundStatus: REFUND_STATUS.PENDING,
+    ...(input.attemptCount === undefined ? {} : { cancelRefundAttemptCount: input.attemptCount }),
+  };
   try {
     const { paymentsService } = await import('./payments.service');
     const refundId = await paymentsService.createRazorpayRefund(input.paymentId, input.amountPaise, {
@@ -52,14 +61,35 @@ export async function issuePartCardRefund(input: {
       reason: 'SUBORDER_CANCEL',
       subOrderId: input.subOrderId,
     });
-    await SubOrder.update(
+    const [accepted] = await SubOrder.update(
       { cancelRefundStatus: REFUND_STATUS.INITIATED, cancelRazorpayRefundId: refundId },
-      { where: { id: input.subOrderId } },
+      { where: claim },
     );
-    if (input.lastPart) {
+    if (accepted && input.lastPart) {
+      // Accepting the final reversal must not hide an earlier vendor's failed refund.
+      const siblings = await SubOrder.findAll({
+        where: { orderId: input.orderId },
+        attributes: ['id', 'cancelRefundStatus'],
+      });
+      const failed = siblings.some(
+        (part) => part.cancelRefundStatus === REFUND_STATUS.FAILED,
+      );
       await Order.update(
-        { cancelRefundStatus: REFUND_STATUS.INITIATED, cancelRazorpayRefundId: refundId },
-        { where: { id: input.orderId } },
+        {
+          cancelRefundStatus: failed ? REFUND_STATUS.FAILED : REFUND_STATUS.INITIATED,
+          cancelRazorpayRefundId: refundId,
+        },
+        {
+          where: {
+            id: input.orderId,
+            cancelRefundStatus: { [Op.ne]: REFUND_STATUS.COMPLETED },
+            // A failure webhook can land between reading the parts and writing the parent.
+            ...(!failed && { [Op.and]: literal(`NOT EXISTS (
+              SELECT 1 FROM "sub_orders" s WHERE s."orderId" = "orders"."id"
+                AND s."deletedAt" IS NULL AND s."cancelRefundStatus" = 'FAILED'
+            )`) }),
+          },
+        },
       );
     }
     return refundId;
@@ -70,18 +100,18 @@ export async function issuePartCardRefund(input: {
       amountPaise: input.amountPaise,
       reason: error instanceof Error ? error.message : String(error),
     });
-    await SubOrder.update(
+    const [rejected] = await SubOrder.update(
       {
         cancelRefundStatus: REFUND_STATUS.FAILED,
         cancelRefundAttemptCount: literal('"cancelRefundAttemptCount" + 1') as unknown as number,
         cancelRefundLastAttemptAt: new Date(),
       },
-      { where: { id: input.subOrderId } },
+      { where: claim },
     );
-    if (input.lastPart) {
+    if (rejected && input.lastPart) {
       await Order.update(
         { cancelRefundStatus: REFUND_STATUS.FAILED },
-        { where: { id: input.orderId } },
+        { where: { id: input.orderId, cancelRefundStatus: { [Op.ne]: REFUND_STATUS.COMPLETED } } },
       );
     }
     return null;
@@ -96,16 +126,35 @@ export async function markPartCardRefundProcessed(input: {
   orderId: string;
   subOrderId: string;
   refundId: string;
-}): Promise<void> {
-  await SubOrder.update(
+  amount: number;
+}): Promise<boolean> {
+  const settle = (cancelRefundStatus: string) => SubOrder.update(
     { cancelRefundStatus: REFUND_STATUS.COMPLETED },
-    { where: { id: input.subOrderId, orderId: input.orderId, cancelRazorpayRefundId: input.refundId } },
+    {
+      where: {
+        id: input.subOrderId,
+        orderId: input.orderId,
+        cancelRazorpayRefundId: input.refundId,
+        cancelRefundStatus,
+      },
+    },
   );
 
-  const order = await Order.findByPk(input.orderId, { attributes: ['id', 'status', 'cancelRazorpayRefundId'] });
-  if (!order) return;
+  let [changed] = await settle(REFUND_STATUS.INITIATED);
+  if (!changed && await verifyDelayedCancellationSuccess(input.orderId, input.refundId, input.amount, input.subOrderId)) {
+    [changed] = await settle(REFUND_STATUS.FAILED);
+  }
+  const order = await Order.findByPk(input.orderId, { attributes: ['id', 'status', 'cancelRazorpayRefundId', 'cancelRefundStatus'] });
+  if (!order || order.cancelRefundStatus === REFUND_STATUS.COMPLETED) return Boolean(changed);
+  if (order.status === ORDER_STATUS.DELIVERED) {
+    await sequelize.transaction(async transaction => {
+      const parent = await Order.findByPk(input.orderId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (parent) await settleOrderWithReturns(parent, transaction);
+    });
+    return Boolean(changed);
+  }
   // Cancelled, or every part came back undelivered (RTO).
-  if (order.status !== ORDER_STATUS.CANCELLED && order.status !== ORDER_STATUS.RETURNED) return;
+  if (order.status !== ORDER_STATUS.CANCELLED && order.status !== ORDER_STATUS.RETURNED) return Boolean(changed);
   const parts = await SubOrder.findAll({
     where: { orderId: input.orderId },
     attributes: ['id', 'status', 'cancelRefundAmountPaise', 'cancelRefundStatus'],
@@ -121,12 +170,21 @@ export async function markPartCardRefundProcessed(input: {
       { where: { id: input.orderId } },
     );
   }
+  return Boolean(changed);
 }
 
 /** Admin retry of a part's failed card refund. */
-export async function retryPartCardRefund(subOrderId: string): Promise<SubOrder> {
+export function retryPartCardRefund(subOrderId: string): Promise<SubOrder>;
+export function retryPartCardRefund(subOrderId: string, expectedAttempts: number): Promise<SubOrder | null>;
+export async function retryPartCardRefund(subOrderId: string, expectedAttempts?: number): Promise<SubOrder | null> {
   const part = await SubOrder.findByPk(subOrderId);
   if (!part) throw new NotFoundError('SubOrder');
+  // A job may be holding a stale selection after a manual retry. No attempt was made.
+  if (expectedAttempts !== undefined && (
+    part.cancelRefundStatus !== REFUND_STATUS.FAILED ||
+    part.cancelRefundAttemptCount !== expectedAttempts ||
+    expectedAttempts >= PART_REFUND_MAX_ATTEMPTS
+  )) return null;
   if (part.cancelRefundStatus !== REFUND_STATUS.FAILED) {
     throw new ValidationError(ERROR_MESSAGES.PART_REFUND_RETRY_FAILED_ONLY);
   }
@@ -154,9 +212,18 @@ export async function retryPartCardRefund(subOrderId: string): Promise<SubOrder>
   // Claim the retry so two concurrent retries cannot both refund the card.
   const [claimed] = await SubOrder.update(
     { cancelRefundStatus: REFUND_STATUS.PENDING },
-    { where: { id: part.id, cancelRefundStatus: REFUND_STATUS.FAILED } },
+    {
+      where: {
+        id: part.id,
+        cancelRefundStatus: REFUND_STATUS.FAILED,
+        cancelRefundAttemptCount: expectedAttempts ?? part.cancelRefundAttemptCount,
+      },
+    },
   );
-  if (claimed === 0) throw new ValidationError(ERROR_MESSAGES.PART_REFUND_RETRY_FAILED_ONLY);
+  if (claimed === 0) {
+    if (expectedAttempts !== undefined) return null;
+    throw new ValidationError(REFUND_RETRY_CONFLICT);
+  }
 
   const refundId = await issuePartCardRefund({
     orderId: order.id,
@@ -164,13 +231,14 @@ export async function retryPartCardRefund(subOrderId: string): Promise<SubOrder>
     paymentId,
     amountPaise,
     lastPart,
+    attemptCount: part.cancelRefundAttemptCount,
   });
   if (!refundId) throw new ValidationError(ERROR_MESSAGES.PART_REFUND_FAILED);
   return part.reload();
 }
 
 /** How many times the refund-retry job tries a part's card refund before leaving it to an admin. */
-export const PART_REFUND_MAX_ATTEMPTS = 5;
+export const PART_REFUND_MAX_ATTEMPTS = CANCELLATION_REFUND_MAX_ATTEMPTS;
 
 /**
  * Retry failed part card refunds (the refund-retry job), oldest attempt first, up to
@@ -183,7 +251,7 @@ export async function retryFailedPartCardRefunds(limit = 50): Promise<{ retried:
       cancelRefundAmountPaise: { [Op.gt]: 0 },
       cancelRefundAttemptCount: { [Op.lt]: PART_REFUND_MAX_ATTEMPTS },
     },
-    attributes: ['id'],
+    attributes: ['id', 'cancelRefundAttemptCount'],
     order: [['cancelRefundLastAttemptAt', 'ASC']],
     limit,
   });
@@ -191,8 +259,7 @@ export async function retryFailedPartCardRefunds(limit = 50): Promise<{ retried:
   let failed = 0;
   for (const part of parts) {
     try {
-      await retryPartCardRefund(part.id);
-      retried += 1;
+      if (await retryPartCardRefund(part.id, part.cancelRefundAttemptCount)) retried += 1;
     } catch (error) {
       failed += 1;
       logger.warn('Part refund retry failed', {

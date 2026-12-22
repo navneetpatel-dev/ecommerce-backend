@@ -4,13 +4,14 @@ import { ok } from '@core/http/ApiResponse';
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { pageLimitQuerySchema } from '@core/http/pagination';
+import { reviewQueueQuery } from './reviewModerationQueue';
 import { reviewsService } from './reviews.service';
 import { findProductsAwaitingReview, findReviewableOrderItem } from './reviewEligibility';
 import { buildPaginationMeta, paginationOffset } from '@core/http/pagination';
 import { CreateReviewSchema, ProductReviewsQuerySchema, UpdateReviewSchema, VoteReviewSchema } from './reviews.dto';
 
 export const listPending = asyncHandler(async (req: Request, res: Response) => {
-  const query = pageLimitQuerySchema.parse(req.query);
+  const query = reviewQueueQuery.parse(req.query);
   const result = await reviewsService.listPending(query);
   res.json(ok(result.reviews, { pagination: result.pagination }));
 });

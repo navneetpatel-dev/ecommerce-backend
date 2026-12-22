@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { importImages } from './importImageFixture';
 import { after, before, describe, it } from 'node:test';
 import { SKIP_ON_DEV_DB, rows, startCatalogWorld, unique, type CatalogWorld, type Json } from '../../../testHelpers/catalogFixtures';
 
@@ -27,9 +28,10 @@ describe('bulk import', { skip: SKIP_ON_DEV_DB }, () => {
     const extra = await world.category();
     const name = `Imported ${unique()}`;
     const sku = `IMP-${unique()}`;
+    const urls = (await importImages(world.a.owner.id)).map((image) => image.url);
     const [result] = await upload([
       'category,name,description,basePrice,tags,specs,secondaryCategories,sku,stock,variantOptions,weightGrams,imageUrls',
-      `${department.slug}/${shelf.slug},${name},A thing,250,new|gift,"Material: Steel; Capacity: 2 L",${extra.slug},${sku},12,"Colour: Red; Size: M",750,https://example.invalid/1.jpg|https://example.invalid/2.jpg`,
+      `${department.slug}/${shelf.slug},${name},A thing,250,new|gift,"Material: Steel; Capacity: 2 L",${extra.slug},${sku},12,"Colour: Red; Size: M",750,${urls.join('|')}`,
     ].join('\n'));
     assert.equal(result.success, true, result.error);
     const product = (await world.call('GET', `/products/${result.productId}`, world.a.owner)).data;
@@ -40,7 +42,7 @@ describe('bulk import', { skip: SKIP_ON_DEV_DB }, () => {
     assert.deepEqual(product.variants.map((v: Json) => [v.sku, v.stock, v.attributes, v.weightGrams, Number(v.price)]),
       [[sku, 12, { Colour: 'Red', Size: 'M' }, 750, 250]]);
     assert.deepEqual(product.images.map((image: Json) => [image.url, image.isPrimary]).sort(),
-      [['https://example.invalid/1.jpg', true], ['https://example.invalid/2.jpg', false]]);
+      [[urls[0], true], [urls[1], false]].sort());
     assert.equal(product.status, 'DRAFT');
   });
 

@@ -1,3 +1,5 @@
+import { releaseOfferHoldBackForPart } from '@modules/returns/returnOfferAdjustment';
+import { allocateSplitRefund } from '@modules/payments/splitRefundAllocation';
 import type { Transaction } from 'sequelize';
 import {
   PAYMENT_METHOD,
@@ -42,36 +44,35 @@ export async function refundReturnedUndeliveredPart(
   siblings: SubOrder[],
   transaction: Transaction,
 ): Promise<void> {
-  const partPaise = totalPaise(subOrder);
+  const released = order.paymentStatus === PAYMENT_STATUS.PAID && order.paymentMethod !== PAYMENT_METHOD.COD
+    ? await releaseOfferHoldBackForPart(order, transaction)
+    : 0;
+  const partPaise = totalPaise(subOrder) + released;
   const others = siblings.filter((sub) => sub.id !== subOrder.id && isReversedPart(sub.status));
   const lastPart = siblings.every((sub) => sub.id === subOrder.id || isReversedPart(sub.status));
 
   const walletUsedPaise = toPaise(Number(order.walletAmountUsed ?? 0));
+  const split = !lastPart && order.paymentMethod === PAYMENT_METHOD.RAZORPAY &&
+    order.paymentStatus === PAYMENT_STATUS.PAID && order.razorpayPaymentId && walletUsedPaise > 0
+    ? await allocateSplitRefund(order, partPaise, transaction)
+    : null;
   const walletBackPaise = lastPart
     ? Math.max(
         0,
         walletUsedPaise -
           others.reduce((sum, sub) => sum + walletShareOfRefundPaise(order, totalPaise(sub)), 0),
       )
-    : walletShareOfRefundPaise(order, partPaise);
-  if (lastPart) {
-    await rollbackOrderWalletIfNeeded(order, order.userId, transaction);
-  } else {
-    await returnWalletShareForCancelledPart(
-      order,
-      subOrder.id,
-      walletShareOfRefundPaise(order, partPaise),
-      order.userId,
-      transaction,
-    );
-  }
+    : split?.wallet ?? walletShareOfRefundPaise(order, partPaise);
+  const walletCredited = lastPart
+    ? await rollbackOrderWalletIfNeeded(order, order.userId, transaction)
+    : await returnWalletShareForCancelledPart(order, subOrder.id, walletBackPaise, order.userId, transaction);
 
   const paymentId = order.razorpayPaymentId;
   const cashPaise =
     order.paymentMethod !== PAYMENT_METHOD.COD &&
     order.paymentStatus === PAYMENT_STATUS.PAID &&
     paymentId
-      ? reversedPartCashSharePaise(order, partPaise, others.map(totalPaise), lastPart)
+      ? split?.card ?? reversedPartCashSharePaise(order, partPaise, others.map(totalPaise), lastPart)
       : 0;
 
   if (cashPaise > 0 && paymentId) {
@@ -90,14 +91,15 @@ export async function refundReturnedUndeliveredPart(
     });
   }
 
-  const refundedPaise = cashPaise + walletBackPaise;
-  if (refundedPaise > 0) {
-    // Only once the reversal is saved (a rollback must not tell the customer otherwise).
+  // A bank transfer has its own initiated and processed notices. Sending a
+  // completion here would preempt reconciliation for the same sub-order.
+  if (cashPaise === 0 && walletCredited && walletBackPaise > 0) {
     transaction.afterCommit(() => {
       void notificationsService.sendRefundProcessed(order.userId, subOrder.id, {
-        amount: fromPaise(refundedPaise),
+        orderId: order.id,
+        amount: fromPaise(walletBackPaise),
         orderNumber: orderReference(order.id),
-      });
+      }, 'SubOrderWalletRefund');
     });
   }
 }

@@ -1,3 +1,5 @@
+import { z } from 'zod';
+import { pageLimitQuerySchema } from '@core/http/pagination';
 import { QueryTypes } from 'sequelize';
 import { sequelize } from '@database/models';
 import { PRODUCT_ANSWER_STATUS, PRODUCT_QUESTION_STATUS } from '@core/constants/statuses';
@@ -55,14 +57,35 @@ const replacements = {
   answerPending: PRODUCT_ANSWER_STATUS.PENDING,
 };
 
-export async function listQnaModerationQueue(limit: number, offset: number) {
+export const qnaQueueQuery = pageLimitQuerySchema.extend({
+  search: z.string().trim().max(500).optional(),
+  kind: z.enum(['QUESTION', 'ANSWER']).optional(),
+  submission: z.enum(['NEW', 'EDIT']).optional(),
+  authorType: z.enum(['CUSTOMER', 'VENDOR']).optional(),
+});
+
+type QueueFilters = Omit<z.infer<typeof qnaQueueQuery>, 'page' | 'limit'>;
+
+export async function listQnaModerationQueue(limit: number, offset: number, filters: QueueFilters = {}) {
+  const predicates: string[] = [];
+  if (filters.kind) predicates.push('kind = :kind');
+  if (filters.submission) predicates.push('submission = :submission');
+  if (filters.authorType) predicates.push('"authorType" = :authorType');
+  if (filters.search) {
+    predicates.push(`(strpos(lower(text), lower(:search)) > 0
+      OR strpos(lower("productName"), lower(:search)) > 0
+      OR strpos(lower("authorName"), lower(:search)) > 0
+      OR strpos(lower("vendorName"), lower(:search)) > 0)`);
+  }
+  const source = `FROM (${QUEUE}) queue${predicates.length ? ' WHERE ' + predicates.join(' AND ') : ''}`;
+  const params = { ...replacements, ...filters };
   const [items, [countRow]] = await Promise.all([
     sequelize.query<QnaModerationItem>(
-      `SELECT * FROM (${QUEUE}) queue ORDER BY "submittedAt" ASC, id ASC LIMIT :limit OFFSET :offset`,
-      { replacements: { ...replacements, limit, offset }, type: QueryTypes.SELECT },
+      `SELECT * ${source} ORDER BY "submittedAt" ASC, id ASC LIMIT :limit OFFSET :offset`,
+      { replacements: { ...params, limit, offset }, type: QueryTypes.SELECT },
     ),
-    sequelize.query<{ count: number }>(`SELECT COUNT(*)::int AS count FROM (${QUEUE}) queue`, {
-      replacements,
+    sequelize.query<{ count: number }>(`SELECT COUNT(*)::int AS count ${source}`, {
+      replacements: params,
       type: QueryTypes.SELECT,
     }),
   ]);

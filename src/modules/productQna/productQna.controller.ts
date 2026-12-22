@@ -6,7 +6,7 @@ import { updateVendorAnswerOnBehalf } from "./productQnaEdits";
 import { ForbiddenError } from '@core/errors/ForbiddenError';
 import { ERROR_MESSAGES } from '@core/constants/errors';
 import { buildPaginationMeta, pageLimitQuerySchema } from '@core/http/pagination';
-import { listQnaModerationQueue } from './productQnaModeration';
+import { listQnaModerationQueue, qnaQueueQuery } from './productQnaModeration';
 import { productQnaService } from './productQna.service';
 import { canAnswerForProduct } from './buyerCheck';
 import { assertNotDuplicateSubmission } from '@core/http/duplicateSubmitGuard';
@@ -75,8 +75,8 @@ export const listPending = asyncHandler(async (req: Request, res: Response) => {
 
 /** Moderators: new and edited questions and answers awaiting a decision. */
 export const moderationQueue = asyncHandler(async (req: Request, res: Response) => {
-  const { page, limit } = pageLimitQuerySchema.parse(req.query);
-  const { items, count } = await listQnaModerationQueue(limit, (page - 1) * limit);
+  const { page, limit, ...filters } = qnaQueueQuery.parse(req.query);
+  const { items, count } = await listQnaModerationQueue(limit, (page - 1) * limit, filters);
   res.json(ok(items, { pagination: buildPaginationMeta(count, page, limit) }));
 });
 

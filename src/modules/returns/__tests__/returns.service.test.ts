@@ -78,6 +78,44 @@ describe('ReturnsService vendor access', () => {
   });
 });
 
+describe('ReturnsService receipt safeguards', () => {
+  afterEach(() => mock.restoreAll());
+
+  function stubReceipt(restockedAt: Date | null = null, refundStatus: string = REFUND_STATUS.COMPLETED) {
+    mock.method(settingsService, 'getPlatformSettings', async () => ({ refundSlaBusinessDays: 5 }));
+    mock.method(sequelize, 'transaction', async (run: (t: unknown) => Promise<unknown>) =>
+      run({ LOCK: { UPDATE: 'UPDATE' } }));
+    mock.method(ReturnRequest, 'findByPk', async () => ({
+      status: RETURN_STATUS.REFUNDED,
+      refundStatus,
+      receivedAt: new Date(),
+      restockedAt,
+      orderItem: { subOrder: { vendorId: 'v1' } },
+    }) as unknown as ReturnRequest);
+  }
+
+  for (const refund of [REFUND_STATUS.FAILED, REFUND_STATUS.INITIATED, REFUND_STATUS.PENDING]) {
+    it(`blocks closure while refund is ${refund}`, async () => {
+      stubReceipt(null, refund);
+      await assert.rejects(returnsService.transition('rr-1', RETURN_STATUS.CLOSED, 'admin'), /Refund must complete/);
+    });
+  }
+
+  for (const status of [RETURN_STATUS.PICKUP_SCHEDULED, RETURN_STATUS.RECEIVED]) {
+    it(`blocks ${status} when the refunded item has already arrived`, async () => {
+      stubReceipt();
+      await assert.rejects(returnsService.transition('rr-1', status, 'admin'), /already been received/);
+    });
+  }
+
+  it('prevents a dispute after the seller returned the item to stock', async () => {
+    stubReceipt(new Date());
+    await assert.rejects(returnsService.disputeReturn('rr-1', {
+      id: 'seller', roleId: 'role', role: { name: ROLES.VENDOR_OWNER }, vendorId: 'v1',
+    }, { reason: 'Damage', description: 'Broken cover' }), /restocked return/);
+  });
+});
+
 describe('ReturnsService admin refund list', () => {
   afterEach(() => mock.restoreAll());
 

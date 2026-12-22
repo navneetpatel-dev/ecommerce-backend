@@ -19,7 +19,7 @@ import { toPaise } from '@modules/pricing/money';
 /** Units still with the customer, per variant: placed, less refunded returns and this one. */
 async function keptQuantities(
   order: Order,
-  current: { variantId: string; quantity: number },
+  current: { variantId: string; quantity: number } | null,
   returnId: string | null,
   transaction?: Transaction,
 ): Promise<{ kept: Map<string, number>; liveVendors: Set<string | null> }> {
@@ -34,7 +34,7 @@ async function keptQuantities(
     include: [{ model: OrderItem, as: 'orderItem', attributes: ['variantId'] }],
     transaction,
   });
-  const returned = new Map<string, number>([[current.variantId, current.quantity]]);
+  const returned = new Map<string, number>(current ? [[current.variantId, current.quantity]] : []);
   for (const row of prior as Array<ReturnRequest & { orderItem?: OrderItem }>) {
     const variantId = row.orderItem?.variantId;
     if (variantId) returned.set(variantId, (returned.get(variantId) ?? 0) + Number(row.returnQuantity ?? 0));
@@ -70,6 +70,41 @@ function recomputedDiscountPaise(snapshot: CouponLineSnapshot, kept: Map<string,
   if (snapshot.minQuantity != null && quantity < snapshot.minQuantity) return 0;
   const { discount } = computeTypeDiscount(snapshot as unknown as Coupon, lines, 0);
   return toPaise(discount);
+}
+
+function lostDiscountPaise(snapshot: CouponLineSnapshot, kept: Map<string, number>): number {
+  const keptShare = snapshot.lines.reduce(
+    (sum, line) => sum + (line.quantity > 0 ? (line.discountPaise * (kept.get(line.variantId) ?? 0)) / line.quantity : 0),
+    0,
+  );
+  // Total discount forfeited on the remaining items, before prior holds.
+  return Math.max(0, Math.round(keptShare) - recomputedDiscountPaise(snapshot, kept));
+}
+
+/**
+ * A prior return may have forfeited a cart discount on goods now cancelled or
+ * returned undelivered. Release the excess with this part's refund. The caller
+ * holds the order lock and has already marked the part reversed. Vendor offers
+ * only cover their own part, so a sibling reversal cannot change them.
+ */
+export async function releaseOfferHoldBackForPart(order: Order, transaction: Transaction): Promise<number> {
+  const snapshots = order.couponLineBreakdown;
+  if (!snapshots?.some(entry => !entry.vendorId && entry.takenPaise > 0)) return 0;
+  const { kept } = await keptQuantities(order, null, null, transaction);
+  let released = 0;
+  const next = snapshots.map(entry => {
+    if (entry.vendorId || entry.takenPaise <= 0) return entry;
+    const takenPaise = Math.min(entry.takenPaise, lostDiscountPaise(entry, kept));
+    released += entry.takenPaise - takenPaise;
+    return { ...entry, takenPaise };
+  });
+  if (released > 0) {
+    // The return reduced totalAmount only by what it paid out. Display totals
+    // subtract reversed parts separately, at their original checkout amounts.
+    const totalAmount = fromPaise(Math.max(0, toPaise(Number(order.totalAmount)) - released));
+    await order.update({ couponLineBreakdown: next, totalAmount }, { transaction });
+  }
+  return released;
 }
 
 /**
@@ -114,13 +149,7 @@ export async function computeOfferHoldBack(input: {
   const vendorPaise = new Map<string, number>();
   const couponIds: string[] = [];
   const next = snapshots.map((snapshot) => {
-    const keptShare = snapshot.lines.reduce(
-      (sum, line) => sum + (line.quantity > 0 ? (line.discountPaise * (kept.get(line.variantId) ?? 0)) / line.quantity : 0),
-      0,
-    );
-    // What the kept items owe in all, less what earlier returns already held back. It can
-    // fall: once more comes back, the offer may fit again and part of it is returned.
-    const owed = Math.max(0, Math.round(keptShare) - recomputedDiscountPaise(snapshot, kept));
+    const owed = lostDiscountPaise(snapshot, kept);
     const delta = owed - snapshot.takenPaise;
     const applied = delta > 0 ? Math.min(delta, left) : delta;
     left -= applied;

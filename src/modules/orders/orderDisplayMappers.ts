@@ -1,3 +1,4 @@
+import { cancellationRefundRetriesExhausted } from '@modules/payments/cancellationRefundPolicy';
 import { fromPaise, roundMoney, toPaise } from '@modules/pricing/money';
 import {
   checkoutAmountDue,
@@ -82,6 +83,9 @@ export function mapSubOrder(sub: Record<string, unknown>) {
     // The card refund for a cancelled or RTO'd part, and where it stands.
     cancelRefundAmount:
       sub.cancelRefundAmountPaise != null ? fromPaise(Number(sub.cancelRefundAmountPaise)) : null,
+    ...(cancellationRefundRetriesExhausted(sub.cancelRefundStatus, sub.cancelRefundAttemptCount)
+      ? { cancelRefundRetriesExhausted: true }
+      : {}),
     cancelRefundStatus: (sub.cancelRefundStatus as string | null | undefined) ?? null,
     cancellationReason: (sub.cancellationReason as string | null | undefined) ?? null,
     cancelledByRole:
@@ -209,6 +213,10 @@ export function mapOrderResponse(order: Record<string, unknown>) {
     cashbackCreditedAt: plain.cashbackCreditedAt ?? null,
     cashbackDiscountBearer: plain.cashbackDiscountBearer ?? null,
     paymentMethod: plain.paymentMethod ?? null,
+    cancelRefundAmount: plain.cancelRefundAmountPaise == null ? null : fromPaise(Number(plain.cancelRefundAmountPaise)),
+    ...(cancellationRefundRetriesExhausted(plain.cancelRefundStatus, plain.cancelRefundAttemptCount)
+      ? { cancelRefundRetriesExhausted: true }
+      : {}),
     cancelRefundStatus: plain.cancelRefundStatus ?? null,
     cancelRazorpayRefundId: plain.cancelRazorpayRefundId ?? null,
     cancellationRefundAmount: fromPaise(cancellationRefundPaise),

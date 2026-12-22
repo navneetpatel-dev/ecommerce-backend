@@ -97,7 +97,7 @@ function partReturnDescription(subOrderId: string): string {
 }
 
 /** What earlier part cancellations of this order already returned, by point source. */
-async function returnedForCancelledParts(
+export async function returnedForCancelledParts(
   orderId: string,
   transaction: Transaction,
 ): Promise<{ promotional: number; purchased: number }> {

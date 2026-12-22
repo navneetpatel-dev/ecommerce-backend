@@ -5,7 +5,8 @@ import { ReturnRequest } from '@database/models/returnRequest.model';
 import { OrderItem } from '@database/models/orderItem.model';
 import { paymentsService } from '@modules/payments/payments.service';
 import { markReturnCardRefundFailed, retryReturnCardRefund } from '../returnCardRefund';
-import { serializeReturn } from '../returnSerializer';
+import { serializeReturn, serializeReturnSummary } from '../returnSerializer';
+import { RETURN_REFUND_MAX_ATTEMPTS } from '../refundRetryPolicy';
 
 describe('Return card refund failures', () => {
   afterEach(() => mock.restoreAll());
@@ -64,6 +65,49 @@ describe('Return card refund failures', () => {
     assert.equal(state.refundStatus, REFUND_STATUS.INITIATED);
   });
 
+  it('stops automatic retries at the limit while allowing admin recovery', async () => {
+    const { state, readRow, update } = fixture();
+    state.refundStatus = REFUND_STATUS.FAILED;
+    state.refundAttemptCount = RETURN_REFUND_MAX_ATTEMPTS;
+    for (const serialize of [serializeReturn, serializeReturnSummary]) {
+      assert.match(serialize(readRow(), 5).refundCustomerMessage ?? '', /manual review/);
+    }
+    mock.method(OrderItem, 'findByPk', async () => ({ subOrder: { order: { razorpayPaymentId: 'pay_test' } } }));
+    const create = mock.method(paymentsService, 'createRazorpayRefund', async () => 'rfnd_manual');
+    assert.equal(await retryReturnCardRefund(state.id, 'system'), false);
+    assert.equal(update.mock.callCount(), 0);
+    assert.equal(await retryReturnCardRefund(state.id, 'admin-1'), true);
+    assert.equal(create.mock.callCount(), 1);
+    assert.equal(state.razorpayRefundId, 'rfnd_manual');
+  });
+
+  it('discards stale jobs before and during a claim even if the other attempt failed', async () => {
+    const { state } = fixture();
+    state.refundStatus = REFUND_STATUS.FAILED;
+    state.refundAttemptCount = 2;
+    const create = mock.method(paymentsService, 'createRazorpayRefund', async () => 'unexpected');
+    const lookup = mock.method(OrderItem, 'findByPk', async () => {
+      state.refundAttemptCount += 1;
+      return { subOrder: { order: { razorpayPaymentId: 'pay_test' } } };
+    });
+    assert.equal(await retryReturnCardRefund(state.id, 'system', 1), false);
+    assert.equal(lookup.mock.callCount(), 0);
+    assert.equal(await retryReturnCardRefund(state.id, 'system', 2), false);
+    assert.equal(state.refundAttemptCount, 3);
+    assert.equal(state.refundStatus, REFUND_STATUS.FAILED);
+    assert.equal(create.mock.callCount(), 0);
+  });
+
+  it('never treats a replacement exchange as a failed or retryable card refund', async () => {
+    const { state, update } = fixture();
+    Object.assign(state, { type: 'EXCHANGE' });
+    await markReturnCardRefundFailed('rfnd_first', state.id);
+    state.refundStatus = REFUND_STATUS.FAILED;
+    assert.equal(await retryReturnCardRefund(state.id, 'system'), false);
+    await assert.rejects(retryReturnCardRefund(state.id, 'admin-1'));
+    assert.equal(update.mock.callCount(), 0);
+  });
+
   it('ignores a failure for an older attempt or a completed refund', async () => {
     const { state, update } = fixture();
     state.razorpayRefundId = 'rfnd_retry';
@@ -80,7 +124,7 @@ describe('Return card refund failures', () => {
 
     state.refundStatus = REFUND_STATUS.PENDING;
     state.razorpayRefundId = 'rfnd_first';
-    await markReturnCardRefundFailed('rfnd_first', state.id);
+    await assert.rejects(markReturnCardRefundFailed('rfnd_first', state.id), /ID has not been recorded/);
     await assert.rejects(markReturnCardRefundFailed('rfnd_retry', state.id), /ID has not been recorded/);
     assert.equal(update.mock.callCount(), 0);
   });

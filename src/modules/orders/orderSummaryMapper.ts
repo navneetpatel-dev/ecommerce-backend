@@ -1,6 +1,6 @@
 import { toPlain } from '@core/repository/toPlain';
 import { subOrderCustomerTotal } from '@modules/pricing/displayMoney';
-import { toPaise } from '@modules/pricing/money';
+import { fromPaise, toPaise } from '@modules/pricing/money';
 import { orderTotalAfterPartReversals } from '@modules/pricing/partReversal';
 import { orderReference } from './orderReference';
 
@@ -33,6 +33,8 @@ export function mapOrderSummaryResponse(order: Record<string, unknown>) {
     customerName: (plain.user as { name?: string } | undefined)?.name ?? null,
     status: plain.status,
     paymentStatus: plain.paymentStatus,
+    cancelRefundAmount: plain.cancelRefundAmountPaise == null ? null : fromPaise(Number(plain.cancelRefundAmountPaise)),
+    cancelRefundStatus: plain.cancelRefundStatus ?? null,
     paymentMethod: plain.paymentMethod ?? null,
     totalAmount: orderTotalAfterPartReversals(plain.totalAmount, partTotals),
     sellerCount: subOrders.length,

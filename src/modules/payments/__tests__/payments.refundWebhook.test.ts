@@ -6,7 +6,8 @@
  */
 import assert from 'node:assert/strict';
 import crypto from 'crypto';
-import { afterEach, describe, it, mock } from 'node:test';
+import { afterEach, beforeEach, describe, it, mock } from 'node:test';
+import { razorpay } from '@config/razorpay';
 import { env } from '@config/env';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
@@ -40,6 +41,7 @@ function signedRefundEvent(notes: Record<string, string>, status: 'processed' | 
 }
 
 describe('PaymentsService cancellation refund webhook', () => {
+  beforeEach(() => { mock.method(WebhookEvent, 'findOne', async () => null); });
   afterEach(() => mock.restoreAll());
 
   function stubPartRefundRows(parts: Array<Record<string, unknown>>) {
@@ -82,7 +84,10 @@ describe('PaymentsService cancellation refund webhook', () => {
     assert.deepEqual(subOrderUpdates, [
       {
         values: { cancelRefundStatus: 'COMPLETED' },
-        where: { id: 'sub-last', orderId: 'order-cancelled', cancelRazorpayRefundId: 'rfnd_last_cancel' },
+        where: {
+          id: 'sub-last', orderId: 'order-cancelled', cancelRazorpayRefundId: 'rfnd_last_cancel',
+          cancelRefundStatus: REFUND_STATUS.INITIATED,
+        },
       },
     ]);
     assert.deepEqual(orderUpdates, [
@@ -114,6 +119,100 @@ describe('PaymentsService cancellation refund webhook', () => {
     assert.deepEqual(orderUpdates, []);
   });
 
+  for (const reason of ['ORDER_CANCEL', 'SUBORDER_CANCEL']) {
+    it(`marks only the current initiated ${reason} refund retryable after a bank failure`, async (t) => {
+      if (!env.RAZORPAY_WEBHOOK_SECRET) return t.skip('RAZORPAY_WEBHOOK_SECRET unset');
+      const { subOrderUpdates, orderUpdates } = stubPartRefundRows([]);
+      const part = reason === 'SUBORDER_CANCEL';
+      const { body, signature } = signedRefundEvent({ orderId: 'order-cancelled', subOrderId: 'part', reason }, 'failed');
+      await paymentsService.handleRazorpayWebhook(body, signature);
+      const update = (part ? subOrderUpdates : orderUpdates)[0]!;
+      assert.equal(update.where.id, part ? 'part' : 'order-cancelled');
+      assert.equal(update.where.cancelRazorpayRefundId, 'rfnd_last_cancel');
+      assert.equal(update.where.cancelRefundStatus, REFUND_STATUS.INITIATED);
+      assert.equal(update.values.cancelRefundStatus, REFUND_STATUS.FAILED);
+      assert.ok(update.values.cancelRefundAttemptCount);
+      if (part) assert.equal(orderUpdates[0]?.where.cancelRefundAmountPaise, null);
+    });
+  }
+
+  for (const reason of ['ORDER_CANCEL', 'SUBORDER_CANCEL']) {
+    it(`verifies conflicting ${reason} success before settling only the failed attempt`, async (t) => {
+      if (!env.RAZORPAY_WEBHOOK_SECRET || !razorpay) return t.skip('Razorpay unset');
+      const row = {
+        status: ORDER_STATUS.SHIPPED,
+        cancelRefundStatus: REFUND_STATUS.FAILED,
+        cancelRazorpayRefundId: 'rfnd_last_cancel',
+        cancelRefundAmountPaise: 50_000,
+        razorpayPaymentId: 'pay_cancelled',
+      };
+      mock.method(WebhookEvent, 'findOrCreate', async () => [{}, true] as never);
+      mock.method(Order, 'findByPk', async () => row as never);
+      mock.method(SubOrder, 'findOne', async () => row as never);
+      const update = mock.method(reason === 'ORDER_CANCEL' ? Order : SubOrder, 'update',
+        async (_values: object, { where }: { where: Record<string, string> }) =>
+          [where.cancelRefundStatus === REFUND_STATUS.FAILED ? 1 : 0] as never);
+      let status = 'failed';
+      mock.method(razorpay.refunds, 'fetch', async (id: string) =>
+        ({ id, status, payment_id: 'pay_cancelled', amount: 50_000 }) as never);
+      const send = () => {
+        const event = signedRefundEvent({ reason, orderId: 'order', subOrderId: 'part' });
+        return paymentsService.handleRazorpayWebhook(event.body, event.signature);
+      };
+      await send();
+      assert.equal(update.mock.callCount(), 1);
+      status = 'processed';
+      await send();
+      assert.equal(update.mock.callCount(), 3);
+      assert.deepEqual(update.mock.calls[2]?.arguments[1].where, {
+        ...(reason === 'ORDER_CANCEL' ? { id: 'order' } : { id: 'part', orderId: 'order' }),
+        cancelRazorpayRefundId: 'rfnd_last_cancel',
+        cancelRefundStatus: REFUND_STATUS.FAILED,
+      });
+    });
+  }
+
+  it('ignores a stale part failure after a newer attempt', async (t) => {
+    if (!env.RAZORPAY_WEBHOOK_SECRET) return t.skip('RAZORPAY_WEBHOOK_SECRET unset');
+    mock.method(WebhookEvent, 'findOrCreate', async () => [{}, true] as never);
+    mock.method(SubOrder, 'update', async () => [0] as never);
+    mock.method(SubOrder, 'findOne', async () => ({ cancelRefundStatus: REFUND_STATUS.INITIATED }) as never);
+    const parent = mock.method(Order, 'update', async () => [1] as never);
+    const { body, signature } = signedRefundEvent({
+      orderId: 'order-cancelled', subOrderId: 'part', reason: 'SUBORDER_CANCEL',
+    }, 'failed');
+    await paymentsService.handleRazorpayWebhook(body, signature);
+    assert.equal(parent.mock.callCount(), 0);
+  });
+
+  it('settles a whole order only for its currently accepted refund', async (t) => {
+    if (!env.RAZORPAY_WEBHOOK_SECRET) return t.skip('RAZORPAY_WEBHOOK_SECRET unset');
+    const { orderUpdates } = stubPartRefundRows([]);
+    const { body, signature } = signedRefundEvent({ orderId: 'order-cancelled', reason: 'ORDER_CANCEL' });
+    await paymentsService.handleRazorpayWebhook(body, signature);
+    assert.deepEqual(orderUpdates[0]?.where, {
+      id: 'order-cancelled', cancelRazorpayRefundId: 'rfnd_last_cancel', cancelRefundStatus: REFUND_STATUS.INITIATED,
+    });
+  });
+
+  for (const reason of ['ORDER_CANCEL', 'SUBORDER_CANCEL']) {
+    for (const status of ['failed', 'processed'] as const) {
+      it(`allows redelivery of early ${reason} ${status} events`, async (t) => {
+        if (!env.RAZORPAY_WEBHOOK_SECRET) return t.skip('RAZORPAY_WEBHOOK_SECRET unset');
+        const record = mock.method(WebhookEvent, 'findOrCreate', async () => [{}, true] as never);
+        mock.method(Order, 'update', async () => [0] as never);
+        mock.method(SubOrder, 'update', async () => [0] as never);
+        const pending = async () => ({ cancelRefundStatus: REFUND_STATUS.PENDING }) as never;
+        mock.method(Order, 'findByPk', pending);
+        mock.method(SubOrder, 'findOne', pending);
+        const { body, signature } = signedRefundEvent({ orderId: 'order', subOrderId: 'part', reason }, status);
+        const deliver = () => paymentsService.handleRazorpayWebhook(body, signature);
+        await Promise.all([assert.rejects(deliver(), /not been recorded/), assert.rejects(deliver(), /not been recorded/)]);
+        assert.equal(record.mock.callCount(), 0);
+      });
+    }
+  }
+
   it('still routes return refunds to the return matcher', async (t) => {
     if (!env.RAZORPAY_WEBHOOK_SECRET) return t.skip('RAZORPAY_WEBHOOK_SECRET unset');
 
@@ -130,6 +229,7 @@ describe('PaymentsService cancellation refund webhook', () => {
 });
 
 describe('PaymentsService failed return refund webhook', () => {
+  beforeEach(() => { mock.method(WebhookEvent, 'findOne', async () => null); });
   afterEach(() => mock.restoreAll());
 
   it('records the failure against the stored Razorpay refund ID', async (t) => {

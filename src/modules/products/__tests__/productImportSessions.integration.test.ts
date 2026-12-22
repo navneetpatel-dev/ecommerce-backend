@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { s3Client } from '@config/s3';
+import { importImages } from './importImageFixture';
 import { after, before, describe, it } from 'node:test';
 import { randomUUID } from 'node:crypto';
 import ExcelJS from 'exceljs';
@@ -240,17 +242,20 @@ describe('Product import sessions over real HTTP', { skip: SKIP_ON_DEV_DB }, () 
     assert.equal(done.data.groups.filter((g) => g.status === 'CREATED').length, 2);
     assert.equal((await rows('SELECT id FROM products WHERE name=:name', { name: `Good ${key}` })).length, 1);
   });
-  it('matches uploaded image files to product and variant references without image URLs in the source', async () => {
+  it('matches uploaded image files to product and variant references without image URLs in the source', async (t) => {
     const cat = await w.category();
     const key = unique();
     const created = await source(
       `productKey,name,description,category,price,sku,images,variantImages\np,Images ${key},Description,${cat.slug},100,IMAGE-${key},front.jpg,red.jpg`,
       w.a.owner,
     );
-    const assets = [
-      { filename: 'front.jpg', url: 'https://example.invalid/front.jpg' },
-      { filename: 'red.jpg', url: 'https://example.invalid/red.jpg' },
-    ];
+    const assets = await importImages(w.a.owner.id, created.body.data.id);
+    if (s3Client) {
+      t.mock.method(s3Client, 'send', async () => ({
+        ContentType: 'image/jpeg',
+        Body: { transformToByteArray: async () => Buffer.from([0xff, 0xd8, 0xff, 0xe0]) },
+      }));
+    }
     const uploaded = await w.call('PATCH', `/products/imports/${created.body.data.id}/assets`, w.a.owner, {
       revision: created.body.data.data.revision,
       assets,

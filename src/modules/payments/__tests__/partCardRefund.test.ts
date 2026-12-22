@@ -5,6 +5,7 @@ import { SubOrder } from '@database/models/subOrder.model';
 import { ORDER_STATUS, REFUND_STATUS } from '@core/constants/statuses';
 import { paymentsService } from '@modules/payments/payments.service';
 import {
+  issuePartCardRefund,
   PART_REFUND_MAX_ATTEMPTS,
   retryFailedPartCardRefunds,
   retryPartCardRefund,
@@ -19,6 +20,7 @@ describe('retryPartCardRefund', () => {
       orderId: 'order-1',
       status: ORDER_STATUS.CANCELLED,
       cancelRefundAmountPaise: 25_000,
+      cancelRefundAttemptCount: 4,
       cancelRefundStatus: input.partStatus,
       reload: async () => part,
     };
@@ -34,8 +36,11 @@ describe('retryPartCardRefund', () => {
     ] as never);
     const subOrderUpdates: Array<Record<string, unknown>> = [];
     let claims = 0;
-    mock.method(SubOrder, 'update', async (values: Record<string, unknown>) => {
+    mock.method(SubOrder, 'update', async (values: Record<string, unknown>, { where }: { where: { id: string } }) => {
       subOrderUpdates.push(values);
+      if (values.cancelRefundStatus === REFUND_STATUS.INITIATED && where.id === part.id) {
+        input.partStatus = REFUND_STATUS.INITIATED;
+      }
       if (values.cancelRefundStatus === REFUND_STATUS.PENDING) {
         claims += 1;
         return [input.claimed ?? 1] as never;
@@ -66,6 +71,26 @@ describe('retryPartCardRefund', () => {
     ]);
   });
 
+  it('keeps a sibling failure visible when the final RTO refund is accepted', async () => {
+    const rows = stubRows({ partStatus: REFUND_STATUS.FAILED, orderRefundStatus: REFUND_STATUS.PENDING });
+    mock.method(paymentsService, 'createRazorpayRefund', async () => 'rfnd_rto');
+    await issuePartCardRefund({
+      orderId: 'order-1', subOrderId: 'sub-2', paymentId: 'pay_1', amountPaise: 36560, lastPart: true,
+    });
+    assert.equal(rows.subOrderUpdates.at(-1)?.cancelRefundStatus, REFUND_STATUS.INITIATED);
+    assert.equal(rows.orderUpdates.at(-1)?.cancelRefundStatus, REFUND_STATUS.FAILED);
+  });
+
+  it('keeps a failure on the current part when the webhook beats the parent update', async () => {
+    const rows = stubRows({ partStatus: REFUND_STATUS.FAILED, orderRefundStatus: REFUND_STATUS.FAILED });
+    mock.method(paymentsService, 'createRazorpayRefund', async () => 'rfnd_rto');
+    mock.method(SubOrder, 'findAll', async () => [
+      { id: 'sub-1', status: ORDER_STATUS.RETURNED, cancelRefundStatus: REFUND_STATUS.FAILED },
+    ] as never);
+    await retryPartCardRefund('sub-1');
+    assert.equal(rows.orderUpdates.at(-1)?.cancelRefundStatus, REFUND_STATUS.FAILED);
+  });
+
   it('refuses a part whose refund has not failed', async () => {
     stubRows({ partStatus: REFUND_STATUS.INITIATED, orderRefundStatus: REFUND_STATUS.INITIATED });
     const refund = mock.method(paymentsService, 'createRazorpayRefund', async () => 'rfnd_x');
@@ -73,10 +98,19 @@ describe('retryPartCardRefund', () => {
     assert.equal(refund.mock.callCount(), 0);
   });
 
+  it('skips stale jobs and lost automatic claims without a provider call', async () => {
+    const rows = stubRows({ partStatus: REFUND_STATUS.FAILED, orderRefundStatus: REFUND_STATUS.FAILED, claimed: 0 });
+    const refund = mock.method(paymentsService, 'createRazorpayRefund', async () => 'unexpected');
+    assert.equal(await retryPartCardRefund('sub-1', 3), null);
+    assert.equal(await retryPartCardRefund('sub-1', 4), null);
+    assert.equal(rows.claimCount(), 1);
+    assert.equal(refund.mock.callCount(), 0);
+  });
+
   it('does not refund twice when another retry claimed it first', async () => {
     stubRows({ partStatus: REFUND_STATUS.FAILED, orderRefundStatus: REFUND_STATUS.INITIATED, claimed: 0 });
     const refund = mock.method(paymentsService, 'createRazorpayRefund', async () => 'rfnd_x');
-    await assert.rejects(retryPartCardRefund('sub-1'));
+    await assert.rejects(retryPartCardRefund('sub-1'), /Another attempt changed/);
     assert.equal(refund.mock.callCount(), 0);
   });
 

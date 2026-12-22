@@ -292,7 +292,7 @@ export class ReviewsService {
     return review;
   }
 
-  async listPending(query: { page: number; limit: number }) {
+  async listPending(query: Parameters<typeof listPendingReviews>[0]) {
     return listPendingReviews(query);
   }
 

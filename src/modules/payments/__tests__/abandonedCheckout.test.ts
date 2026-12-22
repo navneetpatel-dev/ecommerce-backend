@@ -98,6 +98,28 @@ describe('expireAbandonedCheckouts', () => {
 describe('payment captured on a cancelled order', () => {
   afterEach(() => mock.restoreAll());
 
+  it('does not reopen a settled refund when its capture arrives late', async () => {
+    mock.method(sequelize, 'transaction', async (callback: (tx: unknown) => Promise<unknown>) =>
+      callback({ LOCK: { UPDATE: 'UPDATE' } }),
+    );
+    const update = mock.fn(async () => undefined);
+    mock.method(Order, 'findOne', async () => ({
+      id: 'order-settled',
+      status: ORDER_STATUS.CANCELLED,
+      paymentStatus: PAYMENT_STATUS.REFUNDED,
+      razorpayPaymentId: 'pay_original',
+      update,
+    }) as never);
+    const refund = mock.method(paymentsService, 'createRazorpayRefund', async () => 'rfnd_extra');
+    const payment = { id: 'pay_original', order_id: 'order_rzp', amount: 36560 };
+    await paymentsService.confirmCapturedPayment(payment);
+    assert.equal(refund.mock.callCount(), 0);
+    await paymentsService.confirmCapturedPayment({ ...payment, id: 'pay_extra' });
+    assert.equal(refund.mock.callCount(), 1);
+    assert.equal(refund.mock.calls[0]?.arguments[0], 'pay_extra');
+    assert.equal(update.mock.callCount(), 0);
+  });
+
   it('refunds the card instead of reviving the order', async (t) => {
     if (!env.RAZORPAY_WEBHOOK_SECRET) return t.skip('RAZORPAY_WEBHOOK_SECRET unset');
     mock.method(WebhookEvent, 'findOrCreate', async () => [{}, true] as never);

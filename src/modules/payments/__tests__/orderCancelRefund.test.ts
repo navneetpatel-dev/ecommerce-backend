@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
+import { Op } from 'sequelize';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { ReturnRequest } from '@database/models/returnRequest.model';
@@ -12,7 +13,7 @@ function failedOrder(fields: Record<string, unknown> = {}) {
     id: 'order-1',
     razorpayPaymentId: 'pay_1',
     cancelRefundStatus: REFUND_STATUS.FAILED,
-    cancelRefundAmountPaise: 50_000,
+    cancelRefundAmountPaise: 50_000, cancelRefundAttemptCount: 2,
     reload: async function reload() {
       return this;
     },
@@ -41,7 +42,7 @@ describe('retryOrderCancelRefund', () => {
 
     assert.deepEqual(updates[0], {
       values: { cancelRefundStatus: REFUND_STATUS.PENDING },
-      where: { id: 'order-1', cancelRefundStatus: REFUND_STATUS.FAILED },
+      where: { id: 'order-1', cancelRefundStatus: REFUND_STATUS.FAILED, cancelRefundAttemptCount: 2 },
     });
     assert.deepEqual(refunds, [['pay_1', 50_000, { orderId: 'order-1', reason: 'ORDER_CANCEL' }]]);
     assert.deepEqual(updates[1]?.values, {
@@ -50,13 +51,21 @@ describe('retryOrderCancelRefund', () => {
     });
   });
 
+  it('skips stale or exhausted automatic claims without charging a failure', async () => {
+    mock.method(Order, 'findByPk', async () => failedOrder({ cancelRefundAttemptCount: 5 }) as never);
+    const refund = mock.method(paymentsService, 'createRazorpayRefund', async () => 'unexpected');
+    assert.equal(await retryOrderCancelRefund('order-1', 4), null);
+    assert.equal(await retryOrderCancelRefund('order-1', 5), null);
+    assert.equal(refund.mock.callCount(), 0);
+  });
+
   it('refuses when another retry already claimed it, without refunding', async () => {
     mock.method(Order, 'findByPk', async () => failedOrder() as never);
     mock.method(SubOrder, 'count', async () => 0);
     mock.method(Order, 'update', async () => [0] as never);
     const refund = mock.method(paymentsService, 'createRazorpayRefund', async () => 'rfnd_x');
 
-    await assert.rejects(retryOrderCancelRefund('order-1'));
+    await assert.rejects(retryOrderCancelRefund('order-1'), /Another attempt changed/);
     assert.equal(refund.mock.callCount(), 0);
   });
 
@@ -90,9 +99,9 @@ describe('retryOrderCancelRefund', () => {
 describe('failStalledRefunds', () => {
   afterEach(() => mock.restoreAll());
 
-  it('marks refunds started long ago with no Razorpay id as FAILED for the retry job', async () => {
-    const wheres: Array<Record<string, unknown>> = [];
-    const capture = async (_values: unknown, options: { where: Record<string, unknown> }) => {
+  it('recovers interrupted claims with an old refund ID but leaves tracked transfers alone', async () => {
+    const wheres: Array<Record<PropertyKey, unknown>> = [];
+    const capture = async (_values: unknown, options: { where: Record<PropertyKey, unknown> }) => {
       wheres.push(options.where);
       return [1] as never;
     };
@@ -110,6 +119,14 @@ describe('failStalledRefunds', () => {
       ];
       assert.equal(cutoff.getTime(), now.getTime() - 30 * 60 * 1000);
     }
-    assert.equal(wheres[1]?.cancelRazorpayRefundId, null);
+    assert.equal(wheres[0]?.razorpayRefundId, undefined);
+    assert.deepEqual(wheres[0]?.[Op.or], [
+      { refundStatus: REFUND_STATUS.PENDING },
+      { refundStatus: REFUND_STATUS.INITIATED, razorpayRefundId: null },
+    ]);
+    for (const where of wheres.slice(1)) {
+      assert.equal(where.cancelRefundStatus, REFUND_STATUS.PENDING);
+      assert.equal(where.cancelRazorpayRefundId, undefined);
+    }
   });
 });

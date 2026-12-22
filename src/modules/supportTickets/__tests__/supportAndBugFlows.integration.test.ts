@@ -26,6 +26,8 @@ describe('seller, admin and customer support workflows', { skip: SKIP_ON_DEV_DB 
       subject: 'Seller question for admin', description: 'Please check my fulfillment dashboard.', category: 'OTHER',
     }), 201, 'vendor ticket').data;
     const path = `/support-tickets/${ticket.id}`;
+    const messages = world.expectStatus(await world.call('GET', `${path}/messages`, world.admin), 200, 'seller opening message').data;
+    assert.equal(messages[0].senderRole, 'VENDOR');
     const followUp = world.expectStatus(await world.call('POST', `${path}/messages`, world.a.owner, {
       body: 'I can provide more details.',
     }), 200, 'vendor follow-up').data;
@@ -39,6 +41,8 @@ describe('seller, admin and customer support workflows', { skip: SKIP_ON_DEV_DB 
     const customerTicket = world.expectStatus(await world.call('POST', '/support-tickets', world.customer, {
       subject: 'Question resolved', description: 'I have a payment question.', category: 'PAYMENT',
     }), 201, 'customer ticket').data;
+    const customerMessages = world.expectStatus(await world.call('GET', `/support-tickets/${customerTicket.id}/messages`, world.admin), 200, 'customer opening message').data;
+    assert.equal(customerMessages[0].senderRole, 'CUSTOMER');
     const resolved = world.expectStatus(await world.call('POST', `/support-tickets/${customerTicket.id}/resolve`, world.customer), 200, 'self resolution').data;
     assert.equal(resolved.firstResponseAt, null);
   });

@@ -17,7 +17,7 @@ export const PAYOUT_PAYMENT_METHOD_VALUES = [
 export const MarkPayoutPaidSchema = z.object({
   paymentMethod: z.enum(PAYOUT_PAYMENT_METHOD_VALUES),
   paymentReferenceNumber: textField('Payment reference number', { max: 120 }),
-  paidAt: z.coerce.date().max(new Date(), 'Paid date cannot be in the future').optional(),
+  paidAt: z.coerce.date().refine((date) => date.getTime() <= Date.now(), 'Paid date cannot be in the future').optional(),
   proofOfPaymentUrl: urlField('Proof of payment URL', 255).optional(),
   remarks: optionalTextField('Remarks', 2000),
 });
