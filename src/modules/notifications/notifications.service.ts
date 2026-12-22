@@ -1,5 +1,5 @@
 import { getRequestContext } from '@core/context/requestContext';
-import { Op } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { randomUUID } from 'crypto';
 import { NotificationLog, type NotificationType } from '@database/models/notificationLog.model';
 import { User } from '@database/models/user.model';
@@ -268,9 +268,11 @@ export class NotificationsService {
     referenceId: string,
     templateData: EmailTemplateData = {},
     referenceType = 'ReturnRequest',
+    transaction?: Transaction,
   ) {
     return this.enqueue({
       userId,
+      transaction,
       type: 'REFUND_PROCESSED',
       referenceType,
       referenceId,

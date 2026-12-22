@@ -1,11 +1,10 @@
 import type { Transaction } from 'sequelize';
-import { Op } from 'sequelize';
 import { WalletLedger } from '@database/models/walletLedger.model';
 import {
   WALLET_LEDGER_TYPE,
   WALLET_POINT_SOURCE,
 } from '@core/constants/statuses';
-import { roundMoney, sumRupees } from '@modules/pricing/money';
+import { roundMoney } from '@modules/pricing/money';
 
 export type PointSourceBalances = {
   purchased: number;
@@ -67,39 +66,12 @@ export function allocateDebitFromBalances(
   return { promotional: fromPromotional, purchased: fromPurchased };
 }
 
-export async function sumExpiredPromotionalCredits(
-  userId: string,
-  asOf: Date,
-  transaction?: Transaction,
-): Promise<number> {
-  const rows = await WalletLedger.findAll({
-    where: {
-      userId,
-      type: WALLET_LEDGER_TYPE.CREDIT,
-      pointSource: WALLET_POINT_SOURCE.PROMOTIONAL,
-      expiresAt: { [Op.lte]: asOf },
-    },
+/** Load in ledger order so spending cannot consume a later promotional grant. */
+export function promotionalHistory(userId: string, transaction?: Transaction) {
+  return WalletLedger.findAll({
+    where: { userId },
+    attributes: ['amount', 'type', 'pointSource', 'pointSourceBreakdown', 'expiresAt', 'referenceType', 'referenceId'],
+    order: [['createdAt', 'ASC']],
     transaction,
   });
-  return sumRupees(rows.map((row) => row.amount));
-}
-
-/** Every promotional credit the user ever received (credits not marked purchased). */
-export async function sumPromotionalCredits(
-  userId: string,
-  transaction?: Transaction,
-): Promise<number> {
-  const rows = await WalletLedger.findAll({
-    where: {
-      userId,
-      type: WALLET_LEDGER_TYPE.CREDIT,
-      [Op.or]: [
-        { pointSource: { [Op.ne]: WALLET_POINT_SOURCE.PURCHASED } },
-        { pointSource: null },
-      ],
-    },
-    attributes: ['amount'],
-    transaction,
-  });
-  return sumRupees(rows.map((row) => row.amount));
 }

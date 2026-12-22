@@ -1,3 +1,4 @@
+import type { Transaction } from 'sequelize';
 import { Order } from '@database/models/order.model';
 import { logger } from '@core/logger';
 import { notificationsService } from '@modules/notifications/notifications.service';
@@ -21,10 +22,11 @@ export async function notifyCancelRefund(
   stage: 'started' | 'processed',
   notes: Record<string, string>,
   amountPaise: number,
+  transaction?: Transaction,
 ): Promise<void> {
   if (!isCancelRefund(notes)) return;
   try {
-    const order = await Order.findByPk(notes.orderId, { attributes: ['id', 'userId'] });
+    const order = await Order.findByPk(notes.orderId, { attributes: ['id', 'userId'], transaction });
     if (!order?.userId) return;
     const forPart = notes.reason === 'SUBORDER_CANCEL' && notes.subOrderId;
     const referenceType = forPart ? 'SubOrderCancelRefund' : 'OrderCancelRefund';
@@ -37,9 +39,10 @@ export async function notifyCancelRefund(
     if (stage === 'started') {
       await notificationsService.sendRefundInitiated(order.userId, referenceId, templateData, referenceType);
     } else {
-      await notificationsService.sendRefundProcessed(order.userId, referenceId, templateData, referenceType);
+      await notificationsService.sendRefundProcessed(order.userId, referenceId, templateData, referenceType, transaction);
     }
   } catch (error) {
+    if (transaction) throw error;
     logger.warn('Cancel refund email not sent', { notes, stage, reason: error instanceof Error ? error.message : String(error) });
   }
 }

@@ -25,6 +25,12 @@ async function pdfBuffer(
   return done;
 }
 
+export function noteReferences(note: { orderId: string; returnRequestId: string | null }): string[] {
+  const lines = [`Order: ${note.orderId}`];
+  if (note.returnRequestId) lines.push(`Return: ${note.returnRequestId}`);
+  return lines;
+}
+
 export async function renderCreditNotePdf(note: CreditNote, meta: {
   vendorName?: string | null;
   vendorGstin?: string | null;
@@ -36,6 +42,7 @@ export async function renderCreditNotePdf(note: CreditNote, meta: {
     doc.moveDown(0.5);
     doc.fontSize(10);
     doc.text(`Credit Note No: ${note.number}`);
+    for (const line of noteReferences(note)) doc.text(line);
     if (note.againstInvoiceNumber) {
       doc.text(`Against Invoice: ${note.againstInvoiceNumber}`);
     }
@@ -70,6 +77,7 @@ export async function renderDebitNotePdf(note: DebitNote, meta: {
     doc.moveDown(0.5);
     doc.fontSize(10);
     doc.text(`Debit Note No: ${note.number}`);
+    for (const line of noteReferences(note)) doc.text(line);
     if (note.againstInvoiceNumber) {
       doc.text(`Against Invoice: ${note.againstInvoiceNumber}`);
     }

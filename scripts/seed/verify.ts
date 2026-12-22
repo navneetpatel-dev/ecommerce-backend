@@ -15,6 +15,14 @@ const LEAVES = `SELECT c.id, c.slug FROM categories c WHERE c."deletedAt" IS NUL
   AND NOT EXISTS (SELECT 1 FROM categories k WHERE k."parentId" = c.id AND k."deletedAt" IS NULL)`;
 const ON_SALE = `p.status = 'LIVE' AND p."deletedAt" IS NULL AND p."aboveMrp" = false`;
 
+// The catalog seeder inserts products without a creating actor. A later listing
+// created through the app can legitimately sell out and accept stock alerts.
+// Both kinds still need an active variant, and seeded products need positive stock.
+export const LIVE_STOCK_CHECK = `SELECT p.id FROM products p WHERE ${ON_SALE} AND NOT EXISTS (
+  SELECT 1 FROM product_variants v WHERE v."productId" = p.id AND v."deletedAt" IS NULL
+    AND (v.stock > 0 OR (p."createdBy" IS NOT NULL AND v.stock = 0))
+)`;
+
 /** Queries that must return no rows. */
 const EMPTY: Check[] = [
   { name: 'roles other than the three', sql: `SELECT name FROM roles WHERE name NOT IN ('SUPER_ADMIN', 'VENDOR_OWNER', 'CUSTOMER')` },
@@ -36,7 +44,7 @@ const EMPTY: Check[] = [
   },
   { name: 'categories without a GST rule', sql: `SELECT l.slug FROM (${LEAVES}) l WHERE NOT EXISTS (SELECT 1 FROM tax_rules t WHERE t."categoryId" = l.id AND t."deletedAt" IS NULL)` },
   { name: 'live products without an image', sql: `SELECT p.id FROM products p WHERE ${ON_SALE} AND NOT EXISTS (SELECT 1 FROM product_images i WHERE i."productId" = p.id AND i."deletedAt" IS NULL)` },
-  { name: 'live products with nothing in stock', sql: `SELECT p.id FROM products p WHERE ${ON_SALE} AND NOT EXISTS (SELECT 1 FROM product_variants v WHERE v."productId" = p.id AND v."deletedAt" IS NULL AND v.stock > 0)` },
+  { name: 'live products without an active variant or seeded stock', sql: LIVE_STOCK_CHECK },
   { name: 'variants priced above the MRP', sql: `SELECT id FROM product_variants WHERE "aboveMrp" = true` },
   { name: 'unpriced orders', sql: `SELECT id FROM orders WHERE "taxTotal" IS NULL` },
   { name: 'order parts without money', sql: `SELECT id FROM sub_orders WHERE "customerTotal" IS NULL` },

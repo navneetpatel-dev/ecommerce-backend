@@ -81,6 +81,21 @@ function lostDiscountPaise(snapshot: CouponLineSnapshot, kept: Map<string, numbe
   return Math.max(0, Math.round(keptShare) - recomputedDiscountPaise(snapshot, kept));
 }
 
+/** Seller reversals can release a platform offer hold, but never create one.
+ * Cap the loss on the remaining items by what the customer's returns alone
+ * would have forfeited, just as if those returns had been processed first. */
+export function returnOfferLossPaise(
+  snapshot: CouponLineSnapshot, kept: Map<string, number>, liveVendors: Set<string | null>,
+): number {
+  const loss = lostDiscountPaise(snapshot, kept);
+  if (loss === 0 || snapshot.vendorId) return loss;
+  const reversed = snapshot.lines.filter(line => !liveVendors.has(line.vendorId));
+  if (!reversed.length) return loss;
+  const beforeReversals = new Map(kept);
+  for (const line of reversed) beforeReversals.set(line.variantId, line.quantity);
+  return Math.min(loss, lostDiscountPaise(snapshot, beforeReversals));
+}
+
 /**
  * A prior return may have forfeited a cart discount on goods now cancelled or
  * returned undelivered. Release the excess with this part's refund. The caller
@@ -90,11 +105,11 @@ function lostDiscountPaise(snapshot: CouponLineSnapshot, kept: Map<string, numbe
 export async function releaseOfferHoldBackForPart(order: Order, transaction: Transaction): Promise<number> {
   const snapshots = order.couponLineBreakdown;
   if (!snapshots?.some(entry => !entry.vendorId && entry.takenPaise > 0)) return 0;
-  const { kept } = await keptQuantities(order, null, null, transaction);
+  const { kept, liveVendors } = await keptQuantities(order, null, null, transaction);
   let released = 0;
   const next = snapshots.map(entry => {
     if (entry.vendorId || entry.takenPaise <= 0) return entry;
-    const takenPaise = Math.min(entry.takenPaise, lostDiscountPaise(entry, kept));
+    const takenPaise = Math.min(entry.takenPaise, returnOfferLossPaise(entry, kept, liveVendors));
     released += entry.takenPaise - takenPaise;
     return { ...entry, takenPaise };
   });
@@ -139,7 +154,7 @@ export async function computeOfferHoldBack(input: {
   const none = { heldBackPaise: 0, next: snapshots, vendorPaise: new Map<string, number>(), couponIds: [] };
   const touched = snapshots.some((snapshot) => snapshot.lines.some((line) => line.variantId === input.variantId));
   if (!touched) return none;
-  const { kept } = await keptQuantities(
+  const { kept, liveVendors } = await keptQuantities(
     input.order,
     { variantId: input.variantId, quantity: input.returnQuantity },
     input.returnId,
@@ -149,7 +164,7 @@ export async function computeOfferHoldBack(input: {
   const vendorPaise = new Map<string, number>();
   const couponIds: string[] = [];
   const next = snapshots.map((snapshot) => {
-    const owed = lostDiscountPaise(snapshot, kept);
+    const owed = returnOfferLossPaise(snapshot, kept, liveVendors);
     const delta = owed - snapshot.takenPaise;
     const applied = delta > 0 ? Math.min(delta, left) : delta;
     left -= applied;

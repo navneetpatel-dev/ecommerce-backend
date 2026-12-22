@@ -7,8 +7,16 @@ import { VendorInvoiceSequence } from '@database/models/vendorInvoiceSequence.mo
 import { settingsService } from '@modules/settings/settings.service';
 import {
   createCommissionInvoiceForPayout,
+  commissionInvoicePeriod,
   isCommissionCreditNote,
 } from '../commissionInvoice.service';
+
+it('renders both commission period dates in IST with PDF-safe text', () => {
+  assert.equal(
+    commissionInvoicePeriod(new Date('2026-11-06T18:30:00Z'), new Date('2026-12-22T00:00:00Z')),
+    '2026-11-07 to 2026-12-22',
+  );
+});
 
 const transaction = {
   LOCK: { UPDATE: 'UPDATE', SHARE: 'SHARE' },

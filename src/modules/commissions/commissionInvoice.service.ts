@@ -107,6 +107,11 @@ export async function createCommissionInvoiceForPayout(
   return invoice;
 }
 
+export function commissionInvoicePeriod(start: Date, end: Date): string {
+  // PDFKit's built-in Helvetica cannot represent a right arrow.
+  return `${istDateString(start)} to ${istDateString(end)}`;
+}
+
 export async function renderCommissionInvoicePdf(
   invoice: CommissionInvoice,
   vendor: { businessName?: string | null; gstNumber?: string | null; state?: string | null },
@@ -144,7 +149,7 @@ export async function renderCommissionInvoicePdf(
   if (vendor.gstNumber) doc.text(`GSTIN: ${vendor.gstNumber}`);
   if (vendor.state) doc.text(`State: ${vendor.state}`);
   doc.moveDown();
-  doc.text(`Period: ${istDateString(invoice.periodStart)} → ${istDateString(invoice.periodEnd)}`);
+  doc.text(`Period: ${commissionInvoicePeriod(invoice.periodStart, invoice.periodEnd)}`);
   doc.moveDown();
   doc.text(`Taxable commission: Rs ${fromPaise(Number(invoice.taxablePaise)).toFixed(2)}`);
   doc.text(`GST @ ${Number(invoice.gstRatePercent)}%: Rs ${fromPaise(Number(invoice.gstPaise)).toFixed(2)}`);

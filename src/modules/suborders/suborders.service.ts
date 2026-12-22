@@ -120,6 +120,7 @@ export class SubordersService {
     let razorpayDue = 0;
     let razorpayPaymentId: string | null = null;
     let refundOrderId: string | null = null;
+    let unchanged = false;
     let orderFullyCancelled = false;
 
     const update = async (transaction: Transaction) => {
@@ -144,6 +145,17 @@ export class SubordersService {
       assertPartPaidFor(
         await Order.findByPk(row.orderId, { attributes: ['paymentMethod', 'paymentStatus'], transaction }),
       );
+      const withDetails = () => row.reload({
+        include: [
+          { model: Order, as: 'order' },
+          { model: OrderItem, as: 'items' },
+          { model: Shipment, as: 'shipment' },
+          returnRequestInclude,
+        ],
+        transaction,
+      });
+      unchanged = status === row.status && (status !== ORDER_STATUS.SHIPPED || shipmentTracking === row.trackingId);
+      if (unchanged) return withDetails();
       // Who moved the part, and from what: a cancel here restocks and refunds.
       await logAudit({
         actorId: updatedBy,
@@ -342,20 +354,13 @@ export class SubordersService {
       if (status === ORDER_STATUS.SHIPPED && shipmentTracking) {
         await recordPartShipment(id, row.orderId, shipmentTracking, transaction);
       }
-      return row.reload({
-        include: [
-          { model: Order, as: 'order' },
-          { model: OrderItem, as: 'items' },
-          { model: Shipment, as: 'shipment' },
-          returnRequestInclude,
-        ],
-        transaction,
-      });
+      return withDetails();
     };
     const suborder = cancellationTransaction
       ? await update(cancellationTransaction)
       : await sequelize.transaction(update);
 
+    if (unchanged) return mapSubOrderRow(suborder);
     const finish = async () => {
       if (razorpayPaymentId && razorpayDue > 0 && refundOrderId) {
         await issuePartCardRefund({

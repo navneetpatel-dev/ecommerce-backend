@@ -8,9 +8,9 @@ import { SubOrder } from '@database/models/subOrder.model';
 import { Order } from '@database/models/order.model';
 import { Coupon } from '@database/models/coupon.model';
 import { fromPaise } from '@modules/pricing/money';
-import { frozenPaise } from '@modules/pricing/frozenMoneySql';
 import { customerCouponName } from '@modules/coupons/coupon.utils';
-import { estimateCashbackClawbackPaise } from '@modules/wallet/cashbackBreakdown';
+import { cashbackMerchandisePaise, estimateCashbackClawbackPaise } from '@modules/wallet/cashbackBreakdown';
+import { recoverableCashbackPaise } from '@modules/wallet/walletExpiry';
 import { computeOfferHoldBack } from './returnOfferAdjustment';
 import { reverseReturnLine } from './returnReversal';
 import { codReturnFunding } from './codReturnRefund';
@@ -68,11 +68,14 @@ export async function estimateReturnRefund(userId: string, query: ReturnEstimate
   const coupons = hold.couponIds.length
     ? await Coupon.findAll({ where: { id: hold.couponIds }, attributes: ['code', 'type', 'value'] })
     : [];
+  const parts = order.cashbackCreditedAt && !order.cashbackBreakdown?.length
+    ? await SubOrder.findAll({ where: { orderId: order.id }, attributes: ['status', 'taxableAmountPaise'] })
+    : [];
   const clawbackPaise = estimateCashbackClawbackPaise(order, {
     variantId: item.variantId,
     returnQuantity: returnQty,
     refundMerchandisePaise: reversal.refundMerchandisePaise,
-    orderMerchandiseBeforePaise: frozenPaise(item.subOrder.taxableAmountPaise),
+    orderMerchandiseBeforePaise: cashbackMerchandisePaise(parts),
   });
   const refundPaise = Math.max(0, reversal.customerRefundPaise - hold.heldBackPaise);
   const funding = order.paymentMethod === PAYMENT_METHOD.COD
@@ -82,7 +85,7 @@ export async function estimateReturnRefund(userId: string, query: ReturnEstimate
     refund: fromPaise(funding ? funding.prepaid + funding.cash : refundPaise),
     offerAdjustment: fromPaise(Math.max(0, hold.heldBackPaise)),
     offerNames: coupons.map((coupon) => customerCouponName(coupon)),
-    cashbackClawback: fromPaise(clawbackPaise),
+    cashbackClawback: fromPaise(Math.min(clawbackPaise, await recoverableCashbackPaise(order))),
     returnShippingFee: fromPaise(reversal.returnShippingFeePaise),
   };
 }

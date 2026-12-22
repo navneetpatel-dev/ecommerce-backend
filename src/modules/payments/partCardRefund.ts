@@ -5,12 +5,10 @@ import { ERROR_MESSAGES } from '@core/constants/errors';
 import { NotFoundError } from '@core/errors/NotFoundError';
 import { ValidationError } from '@core/errors/ValidationError';
 import { logger } from '@core/logger';
-import { sequelize } from '@database/models';
 import { settleOrderWithReturns } from './orderRefundSettlement';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
 import { isReversedPart } from '@modules/pricing/partReversal';
-import { verifyDelayedCancellationSuccess } from './orderCancelRefund';
 import type { Paise } from '@modules/pricing/money';
 
 /**
@@ -126,36 +124,31 @@ export async function markPartCardRefundProcessed(input: {
   orderId: string;
   subOrderId: string;
   refundId: string;
-  amount: number;
-}): Promise<boolean> {
-  const settle = (cancelRefundStatus: string) => SubOrder.update(
+  cancelRefundStatus: string;
+}, transaction: Transaction): Promise<boolean> {
+  // Match the cancellation lock order and serialize sibling completions.
+  const order = await Order.findByPk(input.orderId, { transaction, lock: transaction.LOCK.UPDATE });
+  const [changed] = await SubOrder.update(
     { cancelRefundStatus: REFUND_STATUS.COMPLETED },
     {
+      transaction,
       where: {
         id: input.subOrderId,
         orderId: input.orderId,
         cancelRazorpayRefundId: input.refundId,
-        cancelRefundStatus,
+        cancelRefundStatus: input.cancelRefundStatus,
       },
     },
   );
-
-  let [changed] = await settle(REFUND_STATUS.INITIATED);
-  if (!changed && await verifyDelayedCancellationSuccess(input.orderId, input.refundId, input.amount, input.subOrderId)) {
-    [changed] = await settle(REFUND_STATUS.FAILED);
-  }
-  const order = await Order.findByPk(input.orderId, { attributes: ['id', 'status', 'cancelRazorpayRefundId', 'cancelRefundStatus'] });
   if (!order || order.cancelRefundStatus === REFUND_STATUS.COMPLETED) return Boolean(changed);
   if (order.status === ORDER_STATUS.DELIVERED) {
-    await sequelize.transaction(async transaction => {
-      const parent = await Order.findByPk(input.orderId, { transaction, lock: transaction.LOCK.UPDATE });
-      if (parent) await settleOrderWithReturns(parent, transaction);
-    });
+    await settleOrderWithReturns(order, transaction);
     return Boolean(changed);
   }
   // Cancelled, or every part came back undelivered (RTO).
   if (order.status !== ORDER_STATUS.CANCELLED && order.status !== ORDER_STATUS.RETURNED) return Boolean(changed);
   const parts = await SubOrder.findAll({
+    transaction,
     where: { orderId: input.orderId },
     attributes: ['id', 'status', 'cancelRefundAmountPaise', 'cancelRefundStatus'],
   });
@@ -167,7 +160,7 @@ export async function markPartCardRefundProcessed(input: {
   if (allSettled && (tracked.length > 0 || order.cancelRazorpayRefundId === input.refundId)) {
     await Order.update(
       { paymentStatus: PAYMENT_STATUS.REFUNDED, cancelRefundStatus: REFUND_STATUS.COMPLETED },
-      { where: { id: input.orderId } },
+      { transaction, where: { id: input.orderId } },
     );
   }
   return Boolean(changed);

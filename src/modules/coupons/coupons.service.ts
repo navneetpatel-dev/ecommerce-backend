@@ -246,8 +246,8 @@ function mapCouponResponse(coupon: Coupon) {
 
 type CouponResponse = ReturnType<typeof mapCouponResponse>;
 
-async function findCouponOrThrow(id: string, opts: { forceVendorId?: string | null } = {}) {
-  const coupon = await Coupon.findByPk(id);
+async function findCouponOrThrow(id: string, opts: { forceVendorId?: string | null } = {}, transaction?: Transaction) {
+  const coupon = await Coupon.findByPk(id, transaction ? { transaction, lock: transaction.LOCK.UPDATE } : {});
   if (!coupon) throw new NotFoundError('Coupon');
   if (opts.forceVendorId && coupon.vendorId !== opts.forceVendorId) {
     throw new ForbiddenError(ERROR_MESSAGES.NOT_YOUR_PRODUCT);
@@ -642,25 +642,29 @@ export class CouponsService {
     if (dto.status === COUPON_STATUS.REJECTED && opts.forceVendorId) {
       throw new ForbiddenError(ERROR_MESSAGES.AUTH_REQUIRED);
     }
-    const coupon = await findCouponOrThrow(id, opts);
-    if (dto.status === COUPON_STATUS.REJECTED && !coupon.vendorId) {
-      throw new ValidationError(ERROR_MESSAGES.COUPON_NOT_APPLICABLE);
-    }
-    const from = coupon.status;
-    if (!canMoveCouponStatus(from, dto.status, opts.forceVendorId ? 'vendor' : 'admin')) {
-      throw new ValidationError(ERROR_MESSAGES.COUPON_STATUS_NOT_ALLOWED);
-    }
-    await coupon.update({
-      status: dto.status,
-      rejectionNote: dto.status === COUPON_STATUS.REJECTED ? (dto.note ?? null) : null,
-      updatedBy: actorId,
-    });
-    await logAudit({
-      actorId,
-      action: `COUPON_${dto.status}`,
-      entityType: 'Coupon',
-      entityId: coupon.id,
-      metadata: { code: coupon.code, status: dto.status, from, note: dto.note ?? null },
+    const { coupon, from } = await sequelize.transaction(async (transaction) => {
+      const coupon = await findCouponOrThrow(id, opts, transaction);
+      if (dto.status === COUPON_STATUS.REJECTED && !coupon.vendorId) {
+        throw new ValidationError(ERROR_MESSAGES.COUPON_NOT_APPLICABLE);
+      }
+      const from = coupon.status;
+      if (!canMoveCouponStatus(from, dto.status, opts.forceVendorId ? 'vendor' : 'admin')) {
+        throw new ValidationError(ERROR_MESSAGES.COUPON_STATUS_NOT_ALLOWED);
+      }
+      await coupon.update({
+        status: dto.status,
+        rejectionNote: dto.status === COUPON_STATUS.REJECTED ? (dto.note ?? null) : null,
+        updatedBy: actorId,
+      }, { transaction });
+      await logAudit({
+        transaction,
+        actorId,
+        action: `COUPON_${dto.status}`,
+        entityType: 'Coupon',
+        entityId: coupon.id,
+        metadata: { code: coupon.code, status: dto.status, from, note: dto.note ?? null },
+      });
+      return { coupon, from };
     });
     await notifyVendorOfDecision(coupon, from, dto, opts);
     return mapCouponResponse(coupon);
@@ -878,24 +882,29 @@ export class CouponsService {
     status: 'ACTIVE' | 'PAUSED',
     actorId: string,
   ): Promise<{ updated: number }> {
-    const batch = await CouponBatch.findByPk(batchId);
-    if (!batch) throw new NotFoundError('Coupon batch');
-    const coupons = await Coupon.findAll({ where: { batchId } });
-    const movable = coupons.filter((coupon) => canMoveCouponStatus(coupon.status, status, 'admin'));
-    if (movable.length > 0) {
-      await Coupon.update(
-        { status, updatedBy: actorId },
-        { where: { id: movable.map((coupon) => coupon.id) } },
-      );
-    }
-    await logAudit({
-      actorId,
-      action: `COUPON_BATCH_${status}`,
-      entityType: 'CouponBatch',
-      entityId: batchId,
-      metadata: { updated: movable.length },
+    return sequelize.transaction(async (transaction) => {
+      const batch = await CouponBatch.findByPk(batchId, { transaction });
+      if (!batch) throw new NotFoundError('Coupon batch');
+      const coupons = await Coupon.findAll({
+        where: { batchId }, order: [['id', 'ASC']], transaction, lock: transaction.LOCK.UPDATE,
+      });
+      const movable = coupons.filter((coupon) => canMoveCouponStatus(coupon.status, status, 'admin'));
+      if (movable.length > 0) {
+        await Coupon.update(
+          { status, updatedBy: actorId },
+          { transaction, where: { id: movable.map((coupon) => coupon.id) } },
+        );
+      }
+      await logAudit({
+        transaction,
+        actorId,
+        action: `COUPON_BATCH_${status}`,
+        entityType: 'CouponBatch',
+        entityId: batchId,
+        metadata: { updated: movable.length },
+      });
+      return { updated: movable.length };
     });
-    return { updated: movable.length };
   }
 }
 

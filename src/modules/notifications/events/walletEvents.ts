@@ -4,7 +4,7 @@ import { WalletLedger } from '@database/models/walletLedger.model';
 import { WalletRechargeOrder } from '@database/models/walletRechargeOrder.model';
 import { WALLET_LEDGER_TYPE, WALLET_POINT_SOURCE } from '@core/constants/statuses';
 import { walletService } from '@modules/wallet/wallet.service';
-import { getPointSourceBalances, sumExpiredPromotionalCredits, sumPromotionalCredits } from '@modules/wallet/walletBalances';
+import { promotionalHistory } from '@modules/wallet/walletBalances';
 import { promotionalExpiryDebitAmount } from '@modules/wallet/walletExpiry';
 import { orderReference } from '@modules/orders/orderReference';
 import { notificationsService } from '../notifications.service';
@@ -79,15 +79,8 @@ export async function processExpiringPointsReminders(now: Date = new Date(), win
   let queued = 0;
   for (const [userId, expiresAt] of firstExpiry) {
     try {
-      const [expiredNow, expiredByHorizon, credits, balances] = await Promise.all([
-        sumExpiredPromotionalCredits(userId, now),
-        sumExpiredPromotionalCredits(userId, horizon),
-        sumPromotionalCredits(userId),
-        getPointSourceBalances(userId),
-      ]);
-      const debitAt = (expiredLots: number) =>
-        promotionalExpiryDebitAmount({ expiredLots, promotionalCredits: credits, netPromotional: balances.promotional });
-      const expiring = debitAt(expiredByHorizon) - debitAt(expiredNow);
+      const history = await promotionalHistory(userId);
+      const expiring = promotionalExpiryDebitAmount(history, horizon) - promotionalExpiryDebitAmount(history, now);
       if (expiring <= 0) continue;
       const day = expiresAt.toISOString().slice(0, 10);
       const log = await notificationsService.enqueue({

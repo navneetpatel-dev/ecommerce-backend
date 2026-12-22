@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import { after, before, describe, it } from 'node:test';
 import { env } from '@config/env';
+import { AuditLog, Coupon, CreditNote, ReturnRequest, WalletLedger } from '@database/models';
+import { computeReconciliationSummary } from '@modules/reports/engine/queryHelpers';
 import { SKIP_ON_DEV_DB, startCatalogWorld, unique, type CatalogWorld, type Json } from '../../../testHelpers/catalogFixtures';
 
 let world: CatalogWorld;
 
-async function buy(quantity = 1, both = false) {
+async function buy(quantity = 1, both = false, couponCode?: string) {
   const category = await world.category({ returnWindowDays: 30 });
   const sellers = both ? [world.a, world.b] : [world.a];
   for (const seller of sellers) {
@@ -14,7 +16,7 @@ async function buy(quantity = 1, both = false) {
     world.expectStatus(await world.call('POST', '/cart/items', world.customer, { variantId: product.variantId, quantity }), 201, 'cart');
   }
   const checkedOut = world.expectStatus(await world.call('POST', '/checkout', world.customer, {
-    shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD',
+    shippingAddressId: world.addressId, billingAddressId: world.addressId, paymentMethod: 'COD', couponCode,
   }, { 'idempotency-key': world.requestId() }), 201, 'checkout').data;
   return readOrder(checkedOut.orderId);
 }
@@ -32,8 +34,8 @@ function shipmentStatus(id: string, status: string, extra: Record<string, unknow
   return world.call('PATCH', `/shipping/admin/shipments/${id}/status`, world.admin, { status, ...extra });
 }
 
-async function delivered(quantity = 1, codCollected = true) {
-  const order = await buy(quantity);
+async function delivered(quantity = 1, codCollected = true, couponCode?: string) {
+  const order = await buy(quantity, false, couponCode);
   const trackingId = unique();
   world.expectStatus(await dispatch(order.subOrders[0], trackingId), 200, 'vendor dispatch');
   const { shipment } = (await readOrder(order.id)).subOrders[0];
@@ -61,6 +63,96 @@ async function scheduled(itemId: string, type: 'REFUND' | 'EXCHANGE' = 'REFUND')
 describe('P0 and P1 operations across admin, seller, and customer', { skip: SKIP_ON_DEV_DB }, () => {
   before(async () => { world = await startCatalogWorld(); });
   after(async () => { await world?.close(); });
+
+  it('serializes approval with customer withdrawal', async () => {
+    const part = await delivered();
+    const { id } = world.expectStatus(await requestReturn(part.items[0].id), 201, 'request').data;
+    const [approval, withdrawal] = await Promise.all([
+      moveReturn(id, 'APPROVED'),
+      world.call('POST', `/returns/${id}/cancel`, world.customer, {}),
+    ]);
+    const row = await ReturnRequest.findByPk(id, { paranoid: false });
+    assert.ok(row);
+    if (approval.status === 200) {
+      assert.equal(withdrawal.status, 422);
+      assert.equal(row.status, 'APPROVED');
+      assert.equal(row.deletedAt, null);
+    } else {
+      assert.equal(approval.status, 404);
+      assert.equal(withdrawal.status, 200);
+      assert.ok(row.deletedAt);
+      assert.equal(row.status, 'REQUESTED');
+    }
+  });
+
+  it('records identical concurrent dispatches once and permits a tracking correction', async () => {
+    const part = (await buy()).subOrders[0];
+    const tracking = unique();
+    const audits = () => AuditLog.count({ where: { action: 'SUBORDER_STATUS_UPDATED', entityId: part.id } });
+    const results = await Promise.all([dispatch(part, tracking), dispatch(part, tracking)]);
+    assert.deepEqual(results.map((r) => r.status), [200, 200]);
+    assert.equal(await audits(), 1);
+    world.expectStatus(await dispatch(part, unique()), 200, 'correction');
+    assert.equal(await audits(), 2);
+  });
+
+  it('preserves an individual archive racing a batch pause', async () => {
+    const { batch, coupons } = world.expectStatus(await world.call('POST', '/coupons/bulk', world.admin, {
+      name: unique(), count: 2, template: {
+        type: 'PERCENTAGE', value: 5, status: 'ACTIVE',
+        startDate: new Date().toISOString(), endDate: new Date(Date.now() + 86400000).toISOString(),
+      },
+    }), 201, 'batch').data;
+    const results = await Promise.all([
+      world.call('PATCH', `/coupons/batches/${batch.id}/status`, world.admin, { status: 'PAUSED' }),
+      world.call('PATCH', `/coupons/${coupons[0].id}/status`, world.admin, { status: 'ARCHIVED' }),
+    ]);
+    assert.deepEqual(results.map((r) => r.status), [200, 200]);
+    assert.equal((await Coupon.findByPk(coupons[0].id))?.status, 'ARCHIVED');
+    assert.equal((await Coupon.findByPk(coupons[1].id))?.status, 'PAUSED');
+  });
+
+  it('counts a recovered vendor coupon in earnings without reporting a return fee', async () => {
+    const code = unique().toUpperCase();
+    const coupon = world.expectStatus(await world.call('POST', '/coupons/vendor', world.a.owner, {
+      code, type: 'PERCENTAGE', value: 10, minQuantity: 2, startDate: new Date().toISOString(),
+      endDate: new Date(Date.now() + 86_400_000).toISOString(),
+    }), 201, 'create vendor offer').data;
+    world.expectStatus(await world.call('PATCH', `/coupons/${coupon.id}/status`, world.admin, {
+      status: 'ACTIVE',
+    }), 200, 'approve offer');
+    const from = new Date();
+    const part = await delivered(2, true, code);
+    const request = await scheduled(part.items[0].id);
+    world.expectStatus(await moveReturn(request.id, 'RECEIVED'), 200, 'return one unit');
+    const row = await ReturnRequest.findByPk(request.id);
+    assert.ok(Number(row?.offerAdjustmentPaise) > 0);
+    const summary = await computeReconciliationSummary({ vendorId: world.a.id, from, to: new Date() });
+    assert.equal(summary.returnFeesKeptPaise, 0);
+    assert.equal(summary.platformFundedDiscountPaise, 0);
+    assert.equal(summary.accountedPaise, summary.customerPaymentsPaise);
+  });
+
+  it('rolls back a wallet refund if its credit note cannot commit and allows one retry', async () => {
+    const part = await delivered();
+    const request = await scheduled(part.items[0].id);
+    const credits = () => WalletLedger.count({ where: { referenceId: request.id, type: 'CREDIT' } });
+    const notes = () => CreditNote.count({ where: { returnRequestId: request.id } });
+    CreditNote.addHook('afterCreate', 'interruptReturnNote', (note) => {
+      if (note.returnRequestId === request.id) throw new Error('Interrupted credit note');
+    });
+    try {
+      assert.equal((await moveReturn(request.id, 'RECEIVED')).status, 500);
+    } finally {
+      CreditNote.removeHook('afterCreate', 'interruptReturnNote');
+    }
+    assert.equal((await ReturnRequest.findByPk(request.id))?.status, 'PICKUP_SCHEDULED');
+    assert.equal(await credits(), 0);
+    assert.equal(await notes(), 0);
+    world.expectStatus(await moveReturn(request.id, 'RECEIVED'), 200, 'retry pickup');
+    assert.equal(await credits(), 1);
+    assert.equal(await notes(), 1);
+  });
 
   it('dispatches both vendor parcels concurrently and corrects tracking without moving the parcel backward', async () => {
     const order = await buy(1, true);

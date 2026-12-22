@@ -1,41 +1,54 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { promotionalExpiryDebitAmount } from '../walletExpiry';
+import { expiredCashbackPaise, promotionalExpiryDebitAmount } from '../walletExpiry';
+
+const now = new Date();
+const later = new Date(now.getTime() + 60_000);
+const credit = (amount: number, expiresAt: Date | null = now) => ({
+  amount, expiresAt, type: 'CREDIT' as const, pointSource: 'PROMOTIONAL' as const, pointSourceBreakdown: null,
+});
+const debit = (amount: number, promotional = amount) => ({
+  amount, type: 'DEBIT' as const, pointSource: null, expiresAt: null,
+  pointSourceBreakdown: { promotional, purchased: amount - promotional },
+});
 
 describe('promotionalExpiryDebitAmount', () => {
-  it('expires an expired lot that is still unused', () => {
-    // ₹100 promo credited, now past its expiry, nothing spent.
-    assert.equal(
-      promotionalExpiryDebitAmount({ expiredLots: 100, promotionalCredits: 100, netPromotional: 100 }),
-      100,
-    );
+  it('expires an unused lot at the expiry boundary', () => {
+    assert.equal(promotionalExpiryDebitAmount([credit(100)], now), 100);
   });
 
-  it('expires only what is left of an expired lot after spending', () => {
-    // ₹100 lot, ₹60 of it spent before expiry: ₹40 expires.
-    assert.equal(
-      promotionalExpiryDebitAmount({ expiredLots: 100, promotionalCredits: 100, netPromotional: 40 }),
-      40,
-    );
+  it('expires only what is left after spending', () => {
+    assert.equal(promotionalExpiryDebitAmount([credit(100), debit(60)], now), 40);
   });
 
-  it('never re-expires a lot on a later run, so newer points are kept', () => {
-    // ₹100 expired yesterday (already debited); ₹50 new cashback still valid.
-    // Credits ₹150, balance ₹50: all ₹100 of the expired lot is used.
-    assert.equal(
-      promotionalExpiryDebitAmount({ expiredLots: 100, promotionalCredits: 150, netPromotional: 50 }),
-      0,
-    );
+  it('never re-expires a lot on a later run', () => {
+    assert.equal(promotionalExpiryDebitAmount([credit(100), debit(100), credit(50, later)], now), 0);
   });
 
   it('expires nothing when nothing expired or no promo is left', () => {
-    assert.equal(
-      promotionalExpiryDebitAmount({ expiredLots: 0, promotionalCredits: 100, netPromotional: 100 }),
-      0,
-    );
-    assert.equal(
-      promotionalExpiryDebitAmount({ expiredLots: 50, promotionalCredits: 50, netPromotional: 0 }),
-      0,
-    );
+    assert.equal(promotionalExpiryDebitAmount([credit(100, null)], now), 0);
+    assert.equal(promotionalExpiryDebitAmount([credit(50), debit(50)], now), 0);
   });
+
+  it('does not apply earlier spending to a later grant', () => {
+    const rows = [credit(200, null), debit(200), credit(92.50)];
+    assert.equal(promotionalExpiryDebitAmount(rows, now), 92.50);
+    assert.equal(promotionalExpiryDebitAmount([...rows, debit(92.50)], now), 0);
+  });
+
+  it('uses the earliest expiry first and respects purchased funding', () => {
+    const rows = [credit(40, later), credit(19.01), debit(12, 10)];
+    assert.equal(promotionalExpiryDebitAmount(rows, now), 9.01);
+    assert.equal(promotionalExpiryDebitAmount(rows, later), 49.01);
+  });
+});
+
+it('counts only actual expiry withdrawals for the returned order, not spending or other lots', () => {
+  const grant = { ...credit(92.50), referenceType: 'CASHBACK', referenceId: 'order' };
+  const expiry = { ...debit(92.50), referenceType: 'EXPIRY' };
+  assert.equal(expiredCashbackPaise([grant, expiry], 'order'), 9250);
+  assert.equal(expiredCashbackPaise([grant, debit(92.50)], 'order'), 0);
+  const rows = [credit(20), grant, credit(50, later), debit(30), expiry];
+  assert.equal(expiredCashbackPaise(rows, 'order'), 8250);
+  assert.equal(expiredCashbackPaise(rows, 'another'), 0);
 });

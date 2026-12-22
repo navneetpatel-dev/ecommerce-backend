@@ -476,7 +476,13 @@ export function reverseFrozenLine(input: RefundReversalInput): RefundReversalBre
       : 2 * Math.round((supplyTax.total * ratioNum) / (2 * ratioDen));
   const refundCommissionPaise = scale(line.commissionPaise);
   const refundTcsPaise = scale(line.tcsPaise);
-  const refundNetClawbackPaise = scale(line.netPayoutPaise);
+  // Use the rounded debit-note components. Rounding the net separately can
+  // reverse an extra paise when, for example, the TCS share is half a paise.
+  const refundNetClawbackPaise = qty === line.quantity ? line.netPayoutPaise
+    : Math.min(line.netPayoutPaise, lineNetPayoutPaise({
+      supplyTaxablePaise: refundSupplyTaxablePaise, supplyTax: { total: refundSupplyTaxPaise },
+      commissionPaise: refundCommissionPaise, tcsPaise: refundTcsPaise,
+    }));
 
   let shippingRefundPaise = 0;
   let returnShippingFeePaise = 0;

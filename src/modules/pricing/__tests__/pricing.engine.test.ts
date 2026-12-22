@@ -184,6 +184,26 @@ describe('PricingEngine', () => {
     assert.equal(result.commissionPaise, 2500);
   });
 
+  it('balances a partial seller debit when half the TCS is a fractional paise', () => {
+    const { lines } = computeSubOrderBreakdown({
+      lines: [{ key: 'books', unitPricePaise: 20000, quantity: 2 }],
+      merchandiseDiscountPaise: 5000,
+      shippingDiscountPaise: 0,
+      shippingCostPaise: 5900,
+      gstPercentage: 5,
+      intraState: false,
+      commissionRatePercent: 10,
+      discountBearer: DISCOUNT_BEARER.VENDOR,
+      tcsRatePercent: 0.5,
+    });
+    const line = lines[0]!;
+    const half = reverseFrozenLine({ line, returnQuantity: 1 });
+    assert.equal(half.refundTcsPaise, 88);
+    assert.equal(half.refundNetClawbackPaise, 16537);
+    assert.equal(line.netPayoutPaise - half.refundNetClawbackPaise, 16538);
+    assert.equal(reverseFrozenLine({ line, returnQuantity: 2 }).refundNetClawbackPaise, line.netPayoutPaise);
+  });
+
   it('reverses frozen line proportionally for partial returns', () => {
     const priced = computeSubOrderBreakdown({
       lines: [{ key: 'a', unitPricePaise: 10000, quantity: 2 }],

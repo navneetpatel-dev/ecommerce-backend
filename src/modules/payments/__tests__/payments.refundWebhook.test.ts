@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import crypto from 'crypto';
 import { afterEach, beforeEach, describe, it, mock } from 'node:test';
 import { razorpay } from '@config/razorpay';
+import { sequelize } from '@config/db';
 import { env } from '@config/env';
 import { Order } from '@database/models/order.model';
 import { SubOrder } from '@database/models/subOrder.model';
@@ -41,7 +42,12 @@ function signedRefundEvent(notes: Record<string, string>, status: 'processed' | 
 }
 
 describe('PaymentsService cancellation refund webhook', () => {
-  beforeEach(() => { mock.method(WebhookEvent, 'findOne', async () => null); });
+  beforeEach(() => {
+    mock.method(WebhookEvent, 'findOne', async () => null);
+    mock.method(sequelize, 'transaction', async (run: (tx: unknown) => Promise<unknown>) =>
+      run({ LOCK: { UPDATE: 'UPDATE' } }),
+    );
+  });
   afterEach(() => mock.restoreAll());
 
   function stubPartRefundRows(parts: Array<Record<string, unknown>>) {

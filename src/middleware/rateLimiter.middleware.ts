@@ -1,7 +1,7 @@
 import type { RequestHandler } from 'express';
 import rateLimit, { type Options } from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
-import Redis from 'ioredis';
+import { createRateLimitClient } from './rateLimitRedis';
 import { env } from '@config/env';
 import { AppError } from '@core/errors/AppError';
 import { ERROR_CODES, ERROR_MESSAGES } from '@core/constants/errors';
@@ -12,22 +12,21 @@ const isDev = env.NODE_ENV === 'development';
 const rateLimitRedisClient =
   env.NODE_ENV === 'test'
     ? null
-    : new Redis(env.REDIS_URL, {
-        maxRetriesPerRequest: 1,
-        enableOfflineQueue: true,
-        retryStrategy() {
-          return null;
-        },
-      });
+    : createRateLimitClient(env.REDIS_URL);
 rateLimitRedisClient?.on('error', () => {});
 
 function redisRateLimitStore(prefix: string) {
   // Tests use express-rate-limit's isolated memory store; production always uses Redis.
   if (!rateLimitRedisClient) return undefined;
-  return new RedisStore({
+  const store = new RedisStore({
     prefix: `rate-limit:${prefix}:`,
     sendCommand: (...args: string[]) => rateLimitRedisClient!.call(args[0]!, ...args.slice(1)) as Promise<RedisReply>,
   });
+  // The store loads both scripts eagerly. Observe startup failures even when
+  // no request is waiting. The store retries the load on its next operation.
+  void store.incrementScriptSha.catch(() => undefined);
+  void store.getScriptSha.catch(() => undefined);
+  return store;
 }
 
 const jsonRateLimitHandler: Options['handler'] = (_req, res, _next, options) => {
@@ -122,25 +121,21 @@ export const couponApplyRateLimiter = rateLimit({
  * Checkout quotes that carry coupon codes. The quote is re-run on every checkout change,
  * so this is looser than /coupons/apply, but still stops codes being guessed through it.
  */
-let couponQuoteLimiter: RequestHandler | null = null;
-// Built on first use, not at import: its store opens a Redis connection.
-const buildCouponQuoteLimiter = (): RequestHandler =>
-  rateLimit({
-    store: redisRateLimitStore('coupon-quote'),
-    passOnStoreError: true,
-    windowMs: 60 * 1000,
-    limit: isDev ? 120 : 30,
-    standardHeaders: true,
-    legacyHeaders: false,
-    handler: jsonRateLimitHandler,
-    message: ERROR_MESSAGES.COUPON_APPLY_RATE_LIMITED,
-  });
+const couponQuoteLimiter = rateLimit({
+  store: redisRateLimitStore('coupon-quote'),
+  passOnStoreError: true,
+  windowMs: 60 * 1000,
+  limit: isDev ? 120 : 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: jsonRateLimitHandler,
+  message: ERROR_MESSAGES.COUPON_APPLY_RATE_LIMITED,
+});
 
 export const couponQuoteRateLimiter: RequestHandler = (req, res, next) => {
   const body = req.body as { couponCode?: unknown; couponCodes?: unknown } | undefined;
   const hasCodes = Boolean(body?.couponCode) || (Array.isArray(body?.couponCodes) && body.couponCodes.length > 0);
   if (!hasCodes) return next();
-  couponQuoteLimiter ??= buildCouponQuoteLimiter();
   return couponQuoteLimiter(req, res, next);
 };
 

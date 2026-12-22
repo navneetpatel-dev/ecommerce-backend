@@ -70,6 +70,7 @@ import {
   clawbackCashbackForReturn,
   shrinkPendingCashbackForReturn,
 } from '@modules/wallet/cashback.service';
+import { cashbackMerchandisePaise } from '@modules/wallet/cashbackBreakdown';
 import { logAudit } from '@modules/audit/audit.service';
 import {
   cascadeDeleteEntityMedia,
@@ -1161,8 +1162,8 @@ export class ReturnsService {
       actorId,
       transaction: t,
       refundMerchandisePaise: reversal.refundMerchandisePaise,
-      orderMerchandiseBeforePaise:
-        frozenPaise(orderItem.subOrder.taxableAmountPaise) + reversal.refundMerchandisePaise,
+      // allSubs already reflects the current return. Restore its share for the denominator.
+      orderMerchandiseBeforePaise: cashbackMerchandisePaise(allSubs) + reversal.refundMerchandisePaise,
       variantId: orderItem.variantId,
       returnQuantity: Number(row.returnQuantity),
     });
@@ -1222,15 +1223,12 @@ export class ReturnsService {
   async completeRefundTrack(
     returnRequestId: string,
     actorId = 'system',
-    transfer?: { razorpayRefundId: string; paymentId: string; amountPaise: number },
+    context?: { razorpayRefundId: string; paymentId: string; amountPaise: number } | { transaction: Transaction },
   ): Promise<void> {
+    const transfer = context && 'razorpayRefundId' in context ? context : undefined;
     let verifyFailure = false;
     let confirmed = false;
-    const notifyBox: {
-      payload: { userId: string; orderId: string; amount: number } | null;
-    } = { payload: null };
-
-    const settle = () => sequelize.transaction(async (t) => {
+    const settle = async (t: Transaction) => {
       const row = await findReturnForUpdate(returnRequestId, t);
       if (!row) return;
 
@@ -1386,28 +1384,20 @@ export class ReturnsService {
       );
 
       await settleOrderWithReturns(order, t);
-      notifyBox.payload = {
-        userId: order.userId,
+      await notificationsService.sendRefundProcessed(order.userId, returnRequestId, {
         orderId: order.id,
+        orderNumber: orderReference(order.id),
         amount: Number(row.refundAmount ?? 0),
-      };
-    });
+      }, 'ReturnRequest', t);
+    };
 
-    await settle();
+    if (context && 'transaction' in context) return settle(context.transaction);
+    await sequelize.transaction(settle);
     // Release the row lock during provider I/O, then recheck the attempt under lock.
     if (verifyFailure && transfer) {
       const { razorpayRefundId, paymentId, amountPaise } = transfer;
       confirmed = await verifiedRefundStatus(razorpayRefundId, paymentId, amountPaise) === 'processed';
-      if (confirmed) await settle();
-    }
-    if (notifyBox.payload) {
-      const payload = notifyBox.payload;
-      const orderNumber = orderReference(payload.orderId);
-      void notificationsService.sendRefundProcessed(payload.userId, returnRequestId, {
-        orderId: payload.orderId,
-        orderNumber,
-        amount: payload.amount,
-      });
+      if (confirmed) await sequelize.transaction(settle);
     }
   }
 
@@ -1575,6 +1565,12 @@ export class ReturnsService {
       }
 
       await row.update(patch, { transaction: t });
+      // A wallet credit must commit together with its credit note and processed notice.
+      const started = refundBox.started;
+      if (started ? started.completeImmediately : status === RETURN_STATUS.REFUNDED) {
+        await this.completeRefundTrack(id, actorId, { transaction: t });
+        await row.reload({ include: returnListInclude, transaction: t });
+      }
       return serializeReturn(row as ReturnRequest & { orderItem?: OrderItem }, slaDays);
     });
 
@@ -1583,14 +1579,7 @@ export class ReturnsService {
       await sendReturnCardRefund(started.cardRefund, result.orderItemId, slaDays);
     }
 
-    if (started ? started.completeImmediately : status === RETURN_STATUS.REFUNDED) {
-      await this.completeRefundTrack(id, actorId);
-      const refreshed = await ReturnRequest.findByPk(id, { include: returnListInclude });
-      if (refreshed) {
-        return serializeReturn(refreshed as ReturnRequest & { orderItem?: OrderItem }, slaDays);
-      }
-    }
-
+    if (started ? started.completeImmediately : status === RETURN_STATUS.REFUNDED) return result;
     if (result.status === status) void notifyReturnStatus(result.id, status, rejectionReason);
 
     await logAudit({
@@ -1627,29 +1616,34 @@ export class ReturnsService {
   }
 
   /** Soft-delete a return and cascade S3 photos (prefix + referenced URLs). */
-  async delete(returnId: string, actorUserId: string) {
-    const row = await ReturnRequest.findByPk(returnId);
-    if (!row) throw new NotFoundError('ReturnRequest');
-    // Only a request nothing came of: once approved it carries refunds, credit notes and
-    // ledger entries, and deleting it would hide them from the customer and from admins.
-    const deletable =
-      (row.status === RETURN_STATUS.REQUESTED || row.status === RETURN_STATUS.REJECTED) &&
-      row.refundAmount == null && !row.disputedAt && Number(row.pickupFailureCount ?? 0) === 0;
-    if (!deletable) {
-      throw new ValidationError({ status: ['Only a return that was never approved can be deleted'] });
-    }
+  async delete(returnId: string, actorUserId: string, withdrawal = false) {
+    const photoUrls = await sequelize.transaction(async (transaction) => {
+      const row = await ReturnRequest.findByPk(returnId, { transaction, lock: transaction.LOCK.UPDATE });
+      if (!row) throw new NotFoundError('ReturnRequest');
+      if (withdrawal && row.userId !== actorUserId) throw new ForbiddenError(ERROR_MESSAGES.NO_ACCESS_TO_RETURN);
+      // Only a request nothing came of: once approved it carries refunds, credit notes and
+      // ledger entries, and deleting it would hide them from the customer and from admins.
+      const deletable =
+        (row.status === RETURN_STATUS.REQUESTED || (!withdrawal && row.status === RETURN_STATUS.REJECTED)) &&
+        row.refundAmount == null && !row.disputedAt && Number(row.pickupFailureCount ?? 0) === 0;
+      if (!deletable) {
+        throw new ValidationError({ status: ['Only a return that was never approved can be deleted'] });
+      }
 
-    const photoUrls = Array.isArray(row.photoUrls) ? row.photoUrls : [];
-    await row.update({ deletedBy: actorUserId });
-    await row.destroy();
-    await cascadeDeleteEntityMedia(S3_ENTITY_TYPES.RETURNS, returnId, photoUrls);
+      const urls = Array.isArray(row.photoUrls) ? row.photoUrls : [];
+      await row.update({ deletedBy: actorUserId }, { transaction });
+      await row.destroy({ transaction });
 
-    await logAudit({
-      actorId: actorUserId,
-      action: 'RETURN_REQUEST_DELETED',
-      entityType: 'ReturnRequest',
-      entityId: returnId,
+      await logAudit({
+        transaction,
+        actorId: actorUserId,
+        action: 'RETURN_REQUEST_DELETED',
+        entityType: 'ReturnRequest',
+        entityId: returnId,
+      });
+      return urls;
     });
+    await cascadeDeleteEntityMedia(S3_ENTITY_TYPES.RETURNS, returnId, photoUrls);
   }
 }
 

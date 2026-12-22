@@ -1,3 +1,4 @@
+import { sequelize } from '@config/db';
 import { Op } from 'sequelize';
 import { razorpay } from '@config/razorpay';
 import { PAYMENT_STATUS, REFUND_STATUS } from '@core/constants/statuses';
@@ -11,21 +12,28 @@ import { verifiedRefundStatus, type RefundLookup } from './razorpayRefund';
 
 /** Webhooks and provider lookups share the same conditional transition and notification. */
 export async function completeCancellationRefund(orderId: string, refundId: string, amount: number, subOrderId?: string) {
-  if (subOrderId) {
-    const changed = await markPartCardRefundProcessed({ orderId, subOrderId, refundId, amount });
-    if (changed) void notifyCancelRefund('processed', { orderId, subOrderId, reason: 'SUBORDER_CANCEL' }, amount);
-    return;
+  // A worker can exit at any await. Persist the notice and the refund in the same
+  // transaction so a retry never finds a completed refund with no notification.
+  const settle = (cancelRefundStatus: string) => sequelize.transaction(async (transaction) => {
+    if (subOrderId) {
+      const changed = await markPartCardRefundProcessed({ orderId, subOrderId, refundId, cancelRefundStatus }, transaction);
+      if (changed) {
+        await notifyCancelRefund('processed', { orderId, subOrderId, reason: 'SUBORDER_CANCEL' }, amount, transaction);
+      }
+      return changed;
+    }
+    const [changed] = await Order.update(
+      { paymentStatus: PAYMENT_STATUS.REFUNDED, cancelRefundStatus: REFUND_STATUS.COMPLETED },
+      { transaction, where: { id: orderId, cancelRefundStatus, cancelRazorpayRefundId: refundId } },
+    );
+    if (changed) await notifyCancelRefund('processed', { orderId, reason: 'ORDER_CANCEL' }, amount, transaction);
+    return Boolean(changed);
+  });
+
+  // Release locks before checking a late success with the provider.
+  if (!await settle(REFUND_STATUS.INITIATED) && await verifyDelayedCancellationSuccess(orderId, refundId, amount, subOrderId)) {
+    await settle(REFUND_STATUS.FAILED);
   }
-  const settle = (cancelRefundStatus: string) => Order.update(
-    { paymentStatus: PAYMENT_STATUS.REFUNDED, cancelRefundStatus: REFUND_STATUS.COMPLETED },
-    { where: { id: orderId, cancelRefundStatus, cancelRazorpayRefundId: refundId } },
-  );
-  let [changed] = await settle(REFUND_STATUS.INITIATED);
-  if (!changed && await verifyDelayedCancellationSuccess(orderId, refundId, amount)) {
-    [changed] = await settle(REFUND_STATUS.FAILED);
-  }
-  if (!changed) return;
-  void notifyCancelRefund('processed', { orderId, reason: 'ORDER_CANCEL' }, amount);
 }
 
 type Transfer = {

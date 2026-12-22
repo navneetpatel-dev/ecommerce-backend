@@ -21,8 +21,7 @@ import { roundMoney } from '@modules/pricing/money';
 import {
   allocateDebitFromBalances,
   getPointSourceBalances,
-  sumExpiredPromotionalCredits,
-  sumPromotionalCredits,
+  promotionalHistory,
   type PointSourceBalances,
 } from './walletBalances';
 import { promotionalCreditExpiryDate, promotionalExpiryDebitAmount } from './walletExpiry';
@@ -217,16 +216,7 @@ export class WalletService {
   async expirePromotionalPoints(userId: string, asOf: Date): Promise<number> {
     return sequelize.transaction(async (transaction) => {
       await acquireUserWalletLock(userId, transaction);
-      const [expiredLots, promotionalCredits, balances] = await Promise.all([
-        sumExpiredPromotionalCredits(userId, asOf, transaction),
-        sumPromotionalCredits(userId, transaction),
-        getPointSourceBalances(userId, transaction),
-      ]);
-      const amount = promotionalExpiryDebitAmount({
-        expiredLots,
-        promotionalCredits,
-        netPromotional: balances.promotional,
-      });
+      const amount = promotionalExpiryDebitAmount(await promotionalHistory(userId, transaction), asOf);
       if (amount <= 0) return 0;
       await this.debit(
         userId,

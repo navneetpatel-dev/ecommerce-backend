@@ -12,6 +12,7 @@ import {
   type DiscountBearer,
 } from '@core/constants/statuses';
 import { fromPaise, toPaise } from '@modules/pricing/money';
+import { recoverableCashbackPaise } from './walletExpiry';
 import { walletService } from '@modules/wallet/wallet.service';
 import { WALLET_DESCRIPTIONS } from '@modules/wallet/wallet.constants';
 import { notifyCashbackCredited } from '@modules/notifications/events/walletEvents';
@@ -19,6 +20,7 @@ import { ReturnRequest } from '@database/models/returnRequest.model';
 import { OrderItem } from '@database/models/orderItem.model';
 import { RETURN_STATUS } from '@core/constants/statuses';
 import { isReversedPart } from '@modules/pricing/partReversal';
+import { frozenPaise } from '@modules/pricing/frozenMoneySql';
 
 /** A vendor's adjustment row on their own part: a cashback cost (negative) or its reversal. */
 export function cashbackLedgerRow(input: {
@@ -183,7 +185,11 @@ export async function clawbackCashbackBreakdown(input: {
   for (const { entry, clawPaise } of claws) {
     if (clawPaise > 0) byBearer.set(entry.bearer, (byBearer.get(entry.bearer) ?? 0) + clawPaise);
   }
-  for (const [bearer, paise] of byBearer) {
+  let available = await recoverableCashbackPaise(order, transaction);
+  for (const [bearer, share] of byBearer) {
+    const paise = Math.min(available, share);
+    if (!paise) break;
+    available -= paise;
     await walletService.clawback(
       order.userId,
       fromPaise(paise),
@@ -219,6 +225,12 @@ export async function clawbackCashbackBreakdown(input: {
     },
     { transaction },
   );
+}
+
+/** Order-wide cashback covers the remaining taxable goods across all participating sellers. */
+export function cashbackMerchandisePaise(parts: Pick<SubOrder, 'status' | 'taxableAmountPaise'>[]): number {
+  return parts.reduce((sum, part) =>
+    isReversedPart(part.status) ? sum : sum + frozenPaise(part.taxableAmountPaise), 0);
 }
 
 /**

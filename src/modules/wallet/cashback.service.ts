@@ -15,11 +15,14 @@ import {
 import { fromPaise, roundMoney, sumRupees, toPaise } from '@modules/pricing/money';
 import { frozenPaise } from '@modules/pricing/frozenMoneySql';
 import { isReversedPart } from '@modules/pricing/partReversal';
+import { recoverableCashbackPaise } from './walletExpiry';
 import { walletService } from '@modules/wallet/wallet.service';
 import { WALLET_DESCRIPTIONS } from '@modules/wallet/wallet.constants';
 import { env } from '@config/env';
 import { notifyCashbackCredited } from '@modules/notifications/events/walletEvents';
-import { cashbackLedgerRow, clawbackCashbackBreakdown, creditCashbackBreakdown } from './cashbackBreakdown';
+import {
+  cashbackLedgerRow, clawbackCashbackBreakdown, creditCashbackBreakdown, estimateCashbackClawbackPaise,
+} from './cashbackBreakdown';
 
 /**
  * Credits pending cashback once per order (idempotent via cashbackCreditedAt).
@@ -198,17 +201,18 @@ export async function clawbackCashbackForReturn(input: {
   const remainingCashback = Number(order.pendingCashbackAmount ?? 0);
   if (remainingCashback <= 0) return;
 
-  const denom = Math.max(1, orderMerchandiseBeforePaise);
-  const ratio = Math.min(1, Math.max(0, refundMerchandisePaise / denom));
-  const clawAmount = fromPaise(Math.round(toPaise(remainingCashback) * ratio));
+  const clawAmount = fromPaise(estimateCashbackClawbackPaise(order, {
+    variantId, returnQuantity, refundMerchandisePaise, orderMerchandiseBeforePaise,
+  }));
   if (clawAmount <= 0) return;
 
   const bearer = (order.cashbackDiscountBearer as DiscountBearer | null) ?? DISCOUNT_BEARER.PLATFORM;
   const isFullClawback = clawAmount >= remainingCashback - 0.001;
 
-  await walletService.clawback(
+  const debit = Math.min(toPaise(clawAmount), await recoverableCashbackPaise(order, transaction));
+  if (debit > 0) await walletService.clawback(
     order.userId,
-    clawAmount,
+    fromPaise(debit),
     { type: WALLET_REFERENCE_TYPE.CLAWBACK, id: returnRequestId },
     WALLET_DESCRIPTIONS.CASHBACK_CLAWBACK,
     bearer,

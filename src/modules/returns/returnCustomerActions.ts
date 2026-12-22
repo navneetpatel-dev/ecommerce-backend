@@ -19,7 +19,7 @@ export async function cancelReturnByCustomer(returnId: string, userId: string): 
   if (!row) throw new NotFoundError('ReturnRequest');
   if (row.userId !== userId) throw new ForbiddenError('You do not have access to this return');
   if (row.status !== RETURN_STATUS.REQUESTED) throw new ValidationError({ status: [RETURN_CANCEL_TOO_LATE] });
-  await returnsService.delete(returnId, userId);
+  await returnsService.delete(returnId, userId, true);
   return { cancelled: true };
 }
 

@@ -217,7 +217,7 @@ export async function computeReconciliationSummary(filters: {
       FROM scoped_subs s
     ),
     ledger_totals AS (
-      -- Sale ledgers and returns after payout; not a vendor-borne cashback cost, which
+      -- Sales, returns after payout and recovered vendor offers. Exclude cashback, which
       -- is paid to the customer's wallet, not out of what the customer paid.
       SELECT
         COALESCE(SUM(cl."commissionAmountPaise"), 0)::bigint AS "commissionPaise",
@@ -231,13 +231,17 @@ export async function computeReconciliationSummary(filters: {
       FROM commission_ledgers cl
       INNER JOIN scoped_subs s ON s.id = cl."subOrderId"
       WHERE cl."deletedAt" IS NULL
-        AND (cl."referenceType" IS NULL OR cl."referenceType" = '${COMMISSION_REFERENCE_TYPE.RETURN_CLAWBACK}')
+        AND (cl."referenceType" IS NULL OR cl."referenceType" IN (
+          '${COMMISSION_REFERENCE_TYPE.RETURN_CLAWBACK}', '${COMMISSION_REFERENCE_TYPE.OFFER_ADJUSTMENT}'
+        ))
     ),
     return_totals AS (
       -- Approved returns on these parts: what goes back to the customer, the goods and
-      -- tax reversed, the shipping refunded, and the fee kept (the difference).
+      -- tax reversed, shipping and actual fees. A lost coupon isn't a shipping fee.
       SELECT
         COALESCE(SUM(ROUND(rr."refundAmount"::numeric * 100)), 0)::bigint AS "refundsPaise",
+        COALESCE(SUM(rr."offerAdjustmentPaise"), 0)::bigint AS "offersRecoveredPaise",
+        COALESCE(SUM(ROUND(rr."returnShippingFeeAmount"::numeric * 100)), 0)::bigint AS "feesPaise",
         COALESCE(SUM(COALESCE(rr."refundMerchandiseAmountPaise", 0)
           + ROUND(COALESCE(rr."refundTaxAmount", 0)::numeric * 100)), 0)::bigint AS "returnedGoodsPaise",
         COALESCE(SUM(ROUND(COALESCE(rr."shippingRefundAmount", 0)::numeric * 100)), 0)::bigint AS "shippingRefundedPaise"
@@ -263,14 +267,16 @@ export async function computeReconciliationSummary(filters: {
       p."customerPaymentsPaise",
       p."giftWrapPaise",
       l."netPaise" AS "vendorNetPayoutsPaise",
-      l."platformFundedPaise" AS "platformFundedDiscountPaise",
+      -- The net-based expression includes vendor recoveries. Subtracting all
+      -- holdbacks cancels those and reduces platform funding by its own recovery.
+      (l."platformFundedPaise" - r."offersRecoveredPaise") AS "platformFundedDiscountPaise",
       l."commissionPaise" AS "platformCommissionPaise",
       l."tcsPaise" AS "tcsCollectedPaise",
       s."taxPaise" AS "taxCollectedPaise",
       s."platformGoodsPaise",
       s."shippingPaise" AS "shippingCollectedPaise",
       r."shippingRefundedPaise",
-      (r."returnedGoodsPaise" + r."shippingRefundedPaise" - r."refundsPaise")::bigint AS "returnFeesKeptPaise",
+      r."feesPaise" AS "returnFeesKeptPaise",
       r."refundsPaise",
       s."gmvPaise",
       s."merchandiseDiscountPaise",
